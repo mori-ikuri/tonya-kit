@@ -9,11 +9,13 @@
     <link rel="stylesheet" href="@Assets["_content/TonyaKit.Web.Shared/lib/bootstrap/dist/css/bootstrap.min.css"]" />
     <link rel="stylesheet" href="@Assets["_content/TonyaKit.Web.Shared/tonyakit.css"]" />
     <link rel="stylesheet" href="@Assets["TonyaKit.Portal.styles.css"]" />
+    <link rel="icon" type="image/svg+xml" href="@Assets["favicon.svg"]" />
     <ImportMap />
     <HeadOutlet />
 </head>
 
 <body>
+    @* 窓口は、静的なサーバー描画を基本にする。対話型が要る画面だけ、その画面で指定する *@
     <Routes />
     <ReconnectModal />
     <script src="@Assets["_framework/blazor.web.js"]"></script>

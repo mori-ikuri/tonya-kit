@@ -1,23 +1,27 @@
+using TonyaKit.Application;
+using TonyaKit.Infrastructure;
 using TonyaKit.Portal.Components;
-using TonyaKit.Web.Shared.Layout;
+using TonyaKit.Web.Shared;
 
 var builder = WebApplication.CreateBuilder(args);
+var profile = AppProfile.Portal;
+
+builder.Services.AddTonyaKitApplication();
+builder.Services.AddTonyaKitInfrastructure(builder.Configuration, builder.Environment);
+builder.Services.AddTonyaKitSignIn(profile.SignInCookieName, AppRoutes.Login);
+builder.Services.AddTonyaKitWeb(profile);
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
 var app = builder.Build();
 
-if (!app.Environment.IsDevelopment())
-{
-    app.UseExceptionHandler("/Error", createScopeForErrors: true);
-}
-app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
-app.UseAntiforgery();
+app.UseTonyaKitWeb();
 
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()
-    .AddAdditionalAssemblies(typeof(MainLayout).Assembly);
+    .AddAdditionalAssemblies(typeof(AppProfile).Assembly);
+app.MapTonyaKitSignOut();
 
 app.Run();

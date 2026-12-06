@@ -51,7 +51,8 @@ public static class InfrastructureServiceCollectionExtensions
 
         services.AddIdentityCore<AppUser>()
             .AddRoles<IdentityRole<Guid>>()
-            .AddEntityFrameworkStores<TonyaKitDbContext>();
+            .AddEntityFrameworkStores<TonyaKitDbContext>()
+            .AddClaimsPrincipalFactory<AppUserClaimsPrincipalFactory>();
 
         services.AddSingleton<IUnitOfWorkFactory, EfUnitOfWorkFactory>();
         services.AddSingleton<ISalesOrderQueries, SalesOrderQueries>();
@@ -75,18 +76,18 @@ public static class InfrastructureServiceCollectionExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(cookieName);
         ArgumentException.ThrowIfNullOrWhiteSpace(loginPath);
 
+        // ログインのクッキーだけを使う(外部のログインや二要素認証のクッキーは、作らないので登録しない)
         services.AddAuthentication(IdentityConstants.ApplicationScheme)
-            .AddIdentityCookies();
+            .AddApplicationCookie()
+            .Configure(options =>
+            {
+                options.Cookie.Name = cookieName;
+                options.LoginPath = loginPath;
+                options.AccessDeniedPath = loginPath;
+            });
 
         new IdentityBuilder(typeof(AppUser), typeof(IdentityRole<Guid>), services)
             .AddSignInManager();
-
-        services.ConfigureApplicationCookie(options =>
-        {
-            options.Cookie.Name = cookieName;
-            options.LoginPath = loginPath;
-            options.AccessDeniedPath = loginPath;
-        });
 
         services.AddScoped<ISignInService, SignInService>();
 

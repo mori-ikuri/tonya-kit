@@ -19,18 +19,59 @@ h1:focus {
     flex-direction: column;
 }
 
+/* どのアプリにいるかが分かるように、上の帯の色をアプリごとに変える */
+.tk-app-office {
+    --tk-accent: #1d4e89;
+}
+
+.tk-app-warehouse {
+    --tk-accent: #1e6b45;
+}
+
+.tk-app-portal {
+    --tk-accent: #9a4a12;
+}
+
 .tk-header {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem 1.25rem;
+    gap: 0.5rem 1rem;
     padding: 0.6rem 1rem;
     color: #fff;
-    background-color: #495057;
+    background-color: var(--tk-accent, #495057);
 }
 
 .tk-header__company {
     font-weight: 700;
+}
+
+.tk-header__app {
+    padding: 0.1rem 0.6rem;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 999px;
+    font-size: 0.875rem;
+}
+
+.tk-header__user {
+    margin-left: auto;
+    font-size: 0.875rem;
+}
+
+.tk-header__logout {
+    margin: 0;
+}
+
+.tk-login {
+    max-width: 24rem;
+    margin: 2rem auto 0;
+}
+
+/* 倉庫のアプリは、スマホの画面の幅を基準にする */
+.tk-app-warehouse .tk-main {
+    width: 100%;
+    max-width: 34rem;
+    margin: 0 auto;
 }
 
 .tk-main {
