@@ -1,0 +1,52 @@
+using TonyaKit.Domain.Auth;
+using TonyaKit.Domain.MasterData;
+
+namespace TonyaKit.Infrastructure.SampleData;
+
+/// <summary>
+/// 見本データの中身。会社・店・商品は、すべて架空(docs/02-company.md の決まりで作る)。
+/// 期0は、会社の設定1・得意先3・商品10(8%と10%が混ざる)・利用者5。
+/// </summary>
+internal static class SampleDataSet
+{
+    public const string CompanyName = "株式会社みなも商会";
+
+    /// <summary>得意先。筋書き(docs/04-scenario.md)の、得意先A・B・C に当たる。</summary>
+    public static readonly IReadOnlyList<SampleCustomer> Customers =
+    [
+        new("C0001", "みなも東町ストア"), // 得意先A(小売店)
+        new("C0002", "食堂みなも亭"),     // 得意先B(飲食店)
+        new("C0003", "みなも西口商店"),   // 得意先C(小売店)
+    ];
+
+    /// <summary>商品。飲食料品は軽減(8%)、酒類と日用雑貨は標準(10%)。単価は税抜。</summary>
+    public static readonly IReadOnlyList<SampleProduct> Products =
+    [
+        new("P0001", "緑茶 500ml", TaxCategory.Reduced, 89.50m),
+        new("P0002", "麦茶 2L", TaxCategory.Reduced, 158m),
+        new("P0003", "食塩 1kg", TaxCategory.Reduced, 128m),
+        new("P0004", "上白糖 1kg", TaxCategory.Reduced, 228m),
+        new("P0005", "濃口しょうゆ 1L", TaxCategory.Reduced, 298m),
+        new("P0006", "サラダ油 1kg", TaxCategory.Reduced, 398m),
+        new("P0007", "清酒 1.8L", TaxCategory.Standard, 1980m),
+        new("P0008", "食器用洗剤 詰替", TaxCategory.Standard, 178m),
+        new("P0009", "ティッシュペーパー 5箱", TaxCategory.Standard, 328m),
+        new("P0010", "食品用ラップ 30cm", TaxCategory.Standard, 198m),
+    ];
+
+    /// <summary>利用者。取引先の2人は、別々の得意先に結びつける。</summary>
+    public static readonly IReadOnlyList<SampleUser> Users =
+    [
+        new(SampleAccounts.Office, "事務(見本)", UserRole.Office, null),
+        new(SampleAccounts.Warehouse, "倉庫(見本)", UserRole.Warehouse, null),
+        new(SampleAccounts.Admin, "管理者(見本)", UserRole.Admin, null),
+        new(SampleAccounts.PartnerA, "得意先Aの担当(見本)", UserRole.Partner, "C0001"),
+        new(SampleAccounts.PartnerB, "得意先Bの担当(見本)", UserRole.Partner, "C0002"),
+    ];
+}
+
+internal sealed record SampleCustomer(string Code, string Name);
+
+internal sealed record SampleProduct(string Code, string Name, TaxCategory TaxCategory, decimal UnitPrice);
+
+internal sealed record SampleUser(string UserName, string DisplayName, string Role, string? CustomerCode);

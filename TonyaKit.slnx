@@ -1,0 +1,19 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TonyaKit.Application/TonyaKit.Application.csproj" />
+    <Project Path="src/TonyaKit.Domain/TonyaKit.Domain.csproj" />
+    <Project Path="src/TonyaKit.Infrastructure/TonyaKit.Infrastructure.csproj" />
+    <Project Path="src/TonyaKit.Office/TonyaKit.Office.csproj" />
+    <Project Path="src/TonyaKit.Portal/TonyaKit.Portal.csproj" />
+    <Project Path="src/TonyaKit.Warehouse/TonyaKit.Warehouse.csproj" />
+    <Project Path="src/TonyaKit.Web.Shared/TonyaKit.Web.Shared.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TonyaKit.Domain.Tests/TonyaKit.Domain.Tests.csproj" />
+    <Project Path="tests/TonyaKit.Integration.Tests/TonyaKit.Integration.Tests.csproj" />
+    <Project Path="tests/TonyaKit.Scenario.Tests/TonyaKit.Scenario.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/TonyaKit.DevTools/TonyaKit.DevTools.csproj" />
+  </Folder>
+</Solution>

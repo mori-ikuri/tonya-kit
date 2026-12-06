@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 業務の決まり。外の部品に頼らない(PackageReference と ProjectReference を足さない)。 -->
+
+</Project>

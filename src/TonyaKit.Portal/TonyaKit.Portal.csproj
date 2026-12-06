@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <!-- 静的なサーバー描画での画面の移動を、例外ではなく、ふつうの戻り方にする(.NET 10 のひな形の既定) -->
+    <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../TonyaKit.Application/TonyaKit.Application.csproj" />
+    <ProjectReference Include="../TonyaKit.Infrastructure/TonyaKit.Infrastructure.csproj" />
+    <ProjectReference Include="../TonyaKit.Web.Shared/TonyaKit.Web.Shared.csproj" />
+  </ItemGroup>
+
+</Project>

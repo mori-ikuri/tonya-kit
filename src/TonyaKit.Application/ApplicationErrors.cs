@@ -1,0 +1,31 @@
+using TonyaKit.Domain;
+
+namespace TonyaKit.Application;
+
+/// <summary>ユースケースが返す失敗。Domain の決まりではなく、「見つからない」「ぶつかった」などの失敗。</summary>
+public static class ApplicationErrors
+{
+    public static readonly Error SalesOrderNotFound =
+        new("sales_order.not_found", "受注が見つかりません。");
+
+    public static readonly Error ShipmentNotFound =
+        new("shipment.not_found", "出荷が見つかりません。");
+
+    public static readonly Error CustomerNotFound =
+        new("customer.not_found", "得意先が見つかりません。");
+
+    public static readonly Error ProductNotFound =
+        new("product.not_found", "商品が見つかりません。");
+
+    public static readonly Error Conflict =
+        new("common.conflict", "ほかの人が先に更新しました。画面を読み込み直して、もう一度試してください。");
+
+    public static readonly Error InvalidCredentials =
+        new("auth.invalid_credentials", "利用者名かパスワードが違います。");
+
+    public static readonly Error LockedOut =
+        new("auth.locked_out", "まちがいが続いたので、しばらくログインできません。少し待ってから試してください。");
+
+    public static readonly Error AppNotAllowed =
+        new("auth.app_not_allowed", "この利用者は、このアプリを使えません。");
+}

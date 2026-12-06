@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 使い方(ユースケース)と、外への口(インターフェース)。頼ってよいのは Domain だけ。 -->
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../TonyaKit.Domain/TonyaKit.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,40 @@
+@inherits LayoutComponentBase
+@inject AppProfile Profile
+@inject MasterDataService MasterData
+
+<div class="tk-page @Profile.CssClass">
+    <header class="tk-header">
+        <span class="tk-header__company" data-testid="company-name">@companyName</span>
+        <span class="tk-header__app" data-testid="app-name">@Profile.AppName</span>
+        <AuthorizeView>
+            <Authorized>
+                <span class="tk-header__user" data-testid="user-name">@context.User.DisplayName()</span>
+                <form method="post" action="@AppRoutes.Logout" class="tk-header__logout">
+                    <AntiforgeryToken />
+                    <button type="submit" class="btn btn-sm btn-outline-light">ログアウト</button>
+                </form>
+            </Authorized>
+        </AuthorizeView>
+    </header>
+
+    <main class="tk-main">
+        @Body
+    </main>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    思いがけないエラーが起きました。
+    <a href="." class="reload">読み込み直す</a>
+    <span class="dismiss">🗙</span>
+</div>
+
+@code {
+    private string? companyName;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // 会社名は、コードに埋め込まず、会社の設定から読む
+        var profile = await MasterData.FindCompanyProfileAsync();
+        companyName = profile?.CompanyName ?? "(会社名が、まだ設定されていません)";
+    }
+}

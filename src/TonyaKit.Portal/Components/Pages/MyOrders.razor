@@ -1,0 +1,70 @@
+@page "/"
+@page "/orders"
+@inject PartnerOrderService PartnerOrders
+
+<PageTitle>注文の状況 - 取引先の窓口</PageTitle>
+
+<h1>注文の状況</h1>
+
+@if (list is null)
+{
+    <p>この利用者は、得意先に結びついていません。担当の者にお問い合わせください。</p>
+}
+else
+{
+    <p data-testid="customer-name">@list.CustomerName 様</p>
+
+    @if (orders is null || list.Orders.Count == 0)
+    {
+        <p>注文は、まだありません。</p>
+    }
+    else
+    {
+        <QuickGrid Items="orders" Class="table align-middle">
+            <PropertyColumn Title="注文番号" Property="@(order => order.Number)" />
+            <TemplateColumn Title="注文日">@DisplayFormat.Date(context.OrderDate)</TemplateColumn>
+            <TemplateColumn Title="内容">
+                <ul class="list-unstyled mb-0">
+                    @foreach (var line in context.Lines)
+                    {
+                        <li>@line.ProductName × @line.Quantity</li>
+                    }
+                </ul>
+            </TemplateColumn>
+            <TemplateColumn Title="状態">@StatusText(context.Status)</TemplateColumn>
+        </QuickGrid>
+    }
+}
+
+@code {
+    private PartnerOrderList? list;
+    private IQueryable<PartnerOrder>? orders;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await AuthenticationState).User;
+        if (user.FindUserId() is { } userId)
+        {
+            // 「自分の会社の分だけ」と「下書きは見せない」の絞り込みは、Application の側で行う。
+            // 画面からは、利用者の Id を渡すだけ
+            list = await PartnerOrders.ListForUserAsync(userId);
+            orders = list?.Orders.AsQueryable();
+        }
+    }
+
+    /// <summary>
+    /// 取引先に見せる、状態の言葉(docs/04-scenario.md の S03)。確定は「受付」と出す。
+    /// 事務と倉庫の言葉(DisplayFormat.Status)とは、別にしてある。
+    /// </summary>
+    private static string StatusText(SalesOrderStatus status) => status switch
+    {
+        SalesOrderStatus.Confirmed => "受付",
+        SalesOrderStatus.Shipped => "出荷済み",
+
+        // 下書きは、Application が窓口に返さない。ここに来たら作りのまちがいなので、中の言葉を出さずに止める
+        _ => throw new System.Diagnostics.UnreachableException($"取引先には見せない状態です:{status}"),
+    };
+}

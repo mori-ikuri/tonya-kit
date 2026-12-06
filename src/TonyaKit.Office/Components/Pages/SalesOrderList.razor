@@ -1,0 +1,40 @@
+@page "/"
+@page "/sales-orders"
+@inject SalesOrderService Orders
+
+<PageTitle>受注の一覧 - 事務</PageTitle>
+
+<h1>受注の一覧</h1>
+
+<p>
+    <a class="btn btn-primary" href="sales-orders/new">受注を登録する</a>
+</p>
+
+@if (orders is null)
+{
+    <p>読み込み中…</p>
+}
+else if (!orders.Any())
+{
+    <p>受注は、まだありません。</p>
+}
+else
+{
+    <QuickGrid Items="orders" Class="table table-hover align-middle">
+        <TemplateColumn Title="受注番号">
+            <a href="sales-orders/@context.Id">@context.Number</a>
+        </TemplateColumn>
+        <TemplateColumn Title="受注日">@DisplayFormat.Date(context.OrderDate)</TemplateColumn>
+        <PropertyColumn Title="得意先" Property="@(order => order.CustomerName)" />
+        <TemplateColumn Title="状態">@DisplayFormat.Status(context.Status)</TemplateColumn>
+        <PropertyColumn Title="明細の数" Property="@(order => order.LineCount)" Align="Align.End" />
+        <PropertyColumn Title="数量の合計" Property="@(order => order.TotalQuantity)" Align="Align.End" />
+    </QuickGrid>
+}
+
+@code {
+    private IQueryable<SalesOrderSummary>? orders;
+
+    protected override async Task OnInitializedAsync() =>
+        orders = (await Orders.ListAsync()).AsQueryable();
+}

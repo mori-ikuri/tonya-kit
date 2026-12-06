@@ -1,0 +1,275 @@
+@page "/sales-orders/new"
+@page "/sales-orders/{Id:guid}"
+@inject SalesOrderService Orders
+@inject MasterDataService MasterData
+@inject NavigationManager Navigation
+
+<PageTitle>@Title - 事務</PageTitle>
+
+<h1>@Title</h1>
+
+@if (notice is not null)
+{
+    <div class="alert alert-success" role="status" data-testid="notice">@notice</div>
+}
+
+@if (error is not null)
+{
+    <div class="alert alert-danger" role="alert" data-testid="error">@error</div>
+}
+
+@if (!loaded)
+{
+    <p>読み込み中…</p>
+}
+else if (Id is not null && detail is null)
+{
+    <p>この受注は、見つかりませんでした。</p>
+}
+else
+{
+    @if (detail is not null)
+    {
+        <dl class="row">
+            <dt class="col-sm-2">受注番号</dt>
+            <dd class="col-sm-10" data-testid="order-number">@detail.Number</dd>
+            <dt class="col-sm-2">受注日</dt>
+            <dd class="col-sm-10">@DisplayFormat.Date(detail.OrderDate)</dd>
+            <dt class="col-sm-2">状態</dt>
+            <dd class="col-sm-10" data-testid="order-status">@DisplayFormat.Status(detail.Status)</dd>
+        </dl>
+    }
+
+    @if (detail is { Status: not SalesOrderStatus.Draft })
+    {
+        @* 確定した伝票は書き換えない。中身を見せるだけにする *@
+        <dl class="row">
+            <dt class="col-sm-2">得意先</dt>
+            <dd class="col-sm-10">@detail.CustomerName</dd>
+        </dl>
+
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th>商品コード</th>
+                    <th>商品</th>
+                    <th class="text-end">数量</th>
+                    <th class="text-end">単価(税抜)</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var line in detail.Lines)
+                {
+                    <tr>
+                        <td>@line.ProductCode</td>
+                        <td>@line.ProductName</td>
+                        <td class="text-end">@line.Quantity</td>
+                        <td class="text-end">@DisplayFormat.UnitPrice(line.UnitPrice)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+    else
+    {
+        <div class="mb-3">
+            <label for="order-customer" class="form-label">得意先</label>
+            <select id="order-customer" class="form-select" @bind="customerId">
+                <option value="">(選んでください)</option>
+                @foreach (var customer in customers)
+                {
+                    <option value="@customer.Id">@customer.Code @customer.Name</option>
+                }
+            </select>
+        </div>
+
+        <h2 class="h5">明細</h2>
+
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th>商品</th>
+                    <th class="text-end">単価(税抜)</th>
+                    <th class="text-end">数量</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var line in lines)
+                {
+                    <tr @key="line" data-testid="order-line">
+                        <td>
+                            <select class="form-select" aria-label="商品" @bind="line.ProductId">
+                                <option value="">(選んでください)</option>
+                                @foreach (var product in products)
+                                {
+                                    <option value="@product.Id">@product.Code @product.Name</option>
+                                }
+                            </select>
+                        </td>
+                        <td class="text-end">@UnitPriceOf(line)</td>
+                        <td>
+                            <input type="number" class="form-control text-end" aria-label="数量" min="1" step="1"
+                                   @bind="line.Quantity" />
+                        </td>
+                        <td class="text-end">
+                            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => lines.Remove(line)">
+                                明細を消す
+                            </button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        <p>
+            <button type="button" class="btn btn-outline-primary" @onclick="AddLine">明細を足す</button>
+        </p>
+
+        <div class="d-flex gap-2">
+            <button type="button" class="btn btn-secondary" disabled="@busy" @onclick="SaveDraftAsync">下書きで保存</button>
+            <button type="button" class="btn btn-primary" disabled="@busy" @onclick="ConfirmAsync">確定する</button>
+        </div>
+    }
+}
+
+<p class="mt-4">
+    <a href="sales-orders">受注の一覧に戻る</a>
+</p>
+
+@code {
+    private IReadOnlyList<CustomerOption> customers = [];
+    private IReadOnlyList<ProductOption> products = [];
+    private SalesOrderDetail? detail;
+    private Guid? customerId;
+    private List<LineInput> lines = [];
+    private bool optionsLoaded;
+    private bool loaded;
+    private Guid? loadedId;
+    private bool keepMessages;
+    private bool busy;
+    private string? notice;
+    private string? error;
+
+    /// <summary>受注の Id。新しく登録するときは、ない。</summary>
+    [Parameter]
+    public Guid? Id { get; set; }
+
+    private string Title => Id is null ? "受注の登録" : detail is null ? "受注" : $"受注 {detail.Number}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded && loadedId == Id)
+        {
+            return;
+        }
+
+        // 保存のあとに、番号のついた場所へ移ったときは、「保存しました」を残す
+        if (!keepMessages)
+        {
+            notice = null;
+            error = null;
+        }
+
+        keepMessages = false;
+
+        // 別の受注に移ったので、読み終わるまでは「読み込み中…」を出す(前の受注の中身を、一瞬でも見せない)
+        loaded = false;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (!optionsLoaded)
+        {
+            customers = await MasterData.ListCustomersAsync();
+            products = await MasterData.ListProductsAsync();
+            optionsLoaded = true;
+        }
+
+        detail = Id is null ? null : await Orders.FindAsync(Id.Value);
+        customerId = detail?.CustomerId;
+        lines = detail is null
+            ? [new LineInput()]
+            : detail.Lines.Select(line => new LineInput { ProductId = line.ProductId, Quantity = line.Quantity }).ToList();
+
+        loadedId = Id;
+        loaded = true;
+    }
+
+    private void AddLine() => lines.Add(new LineInput());
+
+    private string UnitPriceOf(LineInput line) =>
+        products.FirstOrDefault(product => product.Id == line.ProductId) is { } product
+            ? DisplayFormat.UnitPrice(product.UnitPrice)
+            : "";
+
+    private Task SaveDraftAsync() => SendAsync(confirm: false);
+
+    private Task ConfirmAsync() => SendAsync(confirm: true);
+
+    /// <summary>
+    /// 画面の中身を送る。下書きで保存するか、保存して続けて確定するか(確定は、保存と1つのまとまり)。
+    /// </summary>
+    private async Task SendAsync(bool confirm)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        notice = null;
+        error = null;
+        try
+        {
+            // すでにある受注は、この画面に読み出したときの版を付けて送る。
+            // その後にほかの人が更新していたら、「ぶつかった」が返り、何も変わらない
+            var draft = new SalesOrderDraft(
+                Id,
+                detail?.Version,
+                customerId ?? Guid.Empty,
+                lines.Select(line => new SalesOrderDraftLine(line.ProductId ?? Guid.Empty, line.Quantity)).ToList());
+
+            var saved = confirm ? await Orders.ConfirmAsync(draft) : await Orders.SaveDraftAsync(draft);
+            if (saved.IsFailure)
+            {
+                // 失敗したとき(ほかの人とぶつかったときも)は、理由を出すだけにする。
+                // 打った中身は消さず、自動では読み直さない(読み直すかどうかは、使う人が決める)
+                error = saved.Error.Message;
+                return;
+            }
+
+            notice = confirm ? "確定しました。倉庫のアプリの「出荷待ち」に出ます。" : "下書きで保存しました。";
+            await ShowAsync(saved.Value.Id);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    /// <summary>
+    /// 保存した受注を、DBから読み直して出す(版も、保存したあとのものになるので、続けて保存や確定ができる)。
+    /// 新しい受注なら、番号のついた場所へ移る。
+    /// </summary>
+    private async Task ShowAsync(Guid id)
+    {
+        if (Id == id)
+        {
+            await LoadAsync();
+        }
+        else
+        {
+            keepMessages = true;
+            Navigation.NavigateTo($"sales-orders/{id}");
+        }
+    }
+
+    private sealed class LineInput
+    {
+        public Guid? ProductId { get; set; }
+
+        public int Quantity { get; set; } = 1;
+    }
+}

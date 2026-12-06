@@ -32,6 +32,7 @@
 - 自分でmergeしない。force pushしない。枝やタグを消さない。
 - リポジトリの設定・公開の範囲・Actionsの設定・secretsに触らない。
 - コミットは、意味のまとまりごとに小さく分ける。メッセージは日本語で、何をなぜ変えたかを書く。
+- コミットのメッセージとPRの説明に、作業の記録のURL(Claude-Session の行など)を付けない。Co-Authored-By の行は付けてよい。
 
 ## 品質の線(PRを出す前に)
 
@@ -39,6 +40,28 @@
 - テストが全部緑(単体・DBつき・筋書き)
 - 足した機能には、同じPRでテストを足す
 - 手順書(README)に書いたコマンドは、実際に打って確かめる
+
+## コマンド
+
+リポジトリのいちばん上のフォルダで打つ。くわしい説明と、見本の利用者・パスワードは、`README.md` の「動かし方」にある。
+
+| すること | コマンド |
+| --- | --- |
+| ビルド | `dotnet build` |
+| テスト(全部) | `dotnet test` |
+| テスト(単体だけ) | `dotnet test tests/TonyaKit.Domain.Tests` |
+| テスト(DBつきだけ) | `dotnet test tests/TonyaKit.Integration.Tests` |
+| テスト(筋書きだけ) | `dotnet test tests/TonyaKit.Scenario.Tests` |
+| DBの準備 | `dotnet run --project tools/TonyaKit.DevTools -- prepare-db` |
+| 起動(3つのアプリ) | `dotnet run --project tools/TonyaKit.DevTools -- start` |
+| マイグレーションを足す | `dotnet tool restore` のあとに `dotnet ef migrations add <名前> --project src/TonyaKit.Infrastructure` |
+
+- ビルドと単体のテストのほかは、PostgreSQL が要る。クラウドの作業場は、始めるたびに新しくなるので、最初に次の2つを打つ(2つめは、開発用の利用者を作る。見本の値)。
+  - `service postgresql start`
+  - `sudo -u postgres psql -c "CREATE ROLE tonyakit LOGIN CREATEDB PASSWORD 'tonyakit_dev_only'"`
+- CIと同じ確かめ方にするときは、`dotnet build --configuration Release -warnaserror` でビルドし、テストにも `--configuration Release` を付ける。
+- 起動したアプリは、事務が 5101、倉庫が 5102、取引先の窓口が 5103 番で動く。止めるときは Ctrl+C。
+- 筋書きのテストのブラウザは、環境変数 `CHROME_PATH` があればそのChrome、なければ Playwright の Chromium を使う。
 
 ## 置かないもの
 
@@ -50,7 +73,7 @@
 ## 外に出る操作をしない
 
 - 指示書に書いていない外のサービスやAPIを呼ばない。お金のかかるAPIや、鍵が要る作業は、止まって報告する。
-- パッケージは、NuGet の公式の配布元から取る。ライセンスは MIT・Apache-2.0・BSD のものだけ使う。それ以外が要るときは、止まって報告する。
+- パッケージは、NuGet の公式の配布元から取る。ライセンスは MIT・Apache-2.0・BSD・PostgreSQL License のものだけ使う。それ以外が要るときは、止まって報告する。
 - メールの送信・外への投稿・公開の操作をしない。
 
 ## 言葉の決まり

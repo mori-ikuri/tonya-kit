@@ -1,0 +1,38 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+using TonyaKit.Domain.MasterData;
+using TonyaKit.Domain.Sales;
+using TonyaKit.Infrastructure.Auth;
+using TonyaKit.Infrastructure.Persistence.Configurations;
+
+namespace TonyaKit.Infrastructure.Persistence;
+
+/// <summary>
+/// DBの入口。Infrastructure の外には見せない(画面はDBを直接さわらず、Application のユースケースを通す)。
+/// </summary>
+internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> options)
+    : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>(options)
+{
+    public DbSet<CompanySettings> CompanySettings => Set<CompanySettings>();
+
+    public DbSet<Customer> Customers => Set<Customer>();
+
+    public DbSet<Product> Products => Set<Product>();
+
+    public DbSet<SalesOrder> SalesOrders => Set<SalesOrder>();
+
+    public DbSet<Shipment> Shipments => Set<Shipment>();
+
+    protected override void OnModelCreating(ModelBuilder builder)
+    {
+        base.OnModelCreating(builder);
+
+        // 伝票の連番。種類ごとに1つのシーケンスで採番する
+        builder.HasSequence<long>(Sequences.SalesOrderNumber);
+        builder.HasSequence<long>(Sequences.ShipmentNumber);
+
+        builder.ConfigureIdentityTables();
+        builder.ApplyConfigurationsFromAssembly(typeof(TonyaKitDbContext).Assembly);
+    }
+}

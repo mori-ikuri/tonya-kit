@@ -1,0 +1,66 @@
+@attribute [Route(AppRoutes.Login)]
+@* クッキーを書くので、対話型ではなく、ふつうのフォームの送信で動かす *@
+@attribute [ExcludeFromInteractiveRouting]
+@attribute [AllowAnonymous]
+@inject ISignInService SignIn
+@inject AppProfile Profile
+@inject NavigationManager Navigation
+
+<PageTitle>ログイン - @Profile.AppName</PageTitle>
+
+<div class="tk-login">
+    <h1>ログイン</h1>
+
+    @if (errorMessage is not null)
+    {
+        <div class="alert alert-danger" role="alert">@errorMessage</div>
+    }
+
+    <EditForm Model="Input" method="post" OnSubmit="SignInAsync" FormName="login">
+        <div class="mb-3">
+            <label for="login-user-name" class="form-label">利用者名</label>
+            <InputText @bind-Value="Input.UserName" id="login-user-name" class="form-control"
+                       autocomplete="username" autocapitalize="none" spellcheck="false" />
+        </div>
+        <div class="mb-3">
+            <label for="login-password" class="form-label">パスワード</label>
+            <InputText @bind-Value="Input.Password" id="login-password" type="password" class="form-control"
+                       autocomplete="current-password" />
+        </div>
+        <button type="submit" class="btn btn-primary w-100">ログインする</button>
+    </EditForm>
+</div>
+
+@code {
+    private string? errorMessage;
+
+    [SupplyParameterFromForm]
+    private LoginInput Input { get; set; } = default!;
+
+    [SupplyParameterFromQuery(Name = "ReturnUrl")]
+    private string? ReturnUrl { get; set; }
+
+    protected override void OnInitialized() => Input ??= new();
+
+    private async Task SignInAsync()
+    {
+        var result = await SignIn.SignInAsync(Input.UserName, Input.Password, Profile.Kind);
+        if (result.IsFailure)
+        {
+            errorMessage = result.Error.Message;
+
+            // 打ったパスワードを、画面に書き戻さない
+            Input.Password = "";
+            return;
+        }
+
+        Navigation.NavigateTo(LocalUrl.OrRoot(ReturnUrl));
+    }
+
+    private sealed class LoginInput
+    {
+        public string UserName { get; set; } = "";
+
+        public string Password { get; set; } = "";
+    }
+}

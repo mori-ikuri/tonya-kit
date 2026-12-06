@@ -1,0 +1,137 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Npgsql;
+using TonyaKit.Application;
+using TonyaKit.Application.MasterData;
+using TonyaKit.Application.Sales;
+using TonyaKit.Domain;
+using TonyaKit.Infrastructure;
+using TonyaKit.Infrastructure.Auth;
+using TonyaKit.Infrastructure.Persistence;
+using TonyaKit.Tests.Shared;
+
+namespace TonyaKit.Integration.Tests;
+
+/// <summary>
+/// DBつきのテストの土台。テストごとに別のDBを使い、アプリと同じ登録(Application と Infrastructure)で動かす。
+/// 画面とログインのクッキーは含まない(それは筋書きのテストで確かめる)。
+/// </summary>
+internal sealed class TestApp : IAsyncDisposable
+{
+    /// <summary>テストの時計の初めの時刻。UTC では 1/4、日本時間では 1/5(日付が変わった後)。</summary>
+    public static readonly DateTimeOffset StartTime = new(2026, 1, 4, 16, 30, 0, TimeSpan.Zero);
+
+    private readonly TestDatabase _database = new();
+    private readonly ServiceProvider _provider;
+    private readonly AsyncServiceScope _scope;
+
+    public TestApp(string environmentName = "Development")
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IHostEnvironment>(new FakeHostEnvironment(environmentName));
+        services.AddSingleton<TimeProvider>(Clock);
+        services.AddTonyaKitApplication();
+        services.AddTonyaKitInfrastructure(_database.ConnectionString);
+
+        _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+        _scope = _provider.CreateAsyncScope();
+    }
+
+    public TestClock Clock { get; } = new(StartTime);
+
+    public string ConnectionString => _database.ConnectionString;
+
+    public SalesOrderService SalesOrders => Get<SalesOrderService>();
+
+    public ShipmentService Shipments => Get<ShipmentService>();
+
+    public PartnerOrderService PartnerOrders => Get<PartnerOrderService>();
+
+    public MasterDataService MasterData => Get<MasterDataService>();
+
+    public UserManager<AppUser> Users => Get<UserManager<AppUser>>();
+
+    public T Get<T>()
+        where T : notnull => _scope.ServiceProvider.GetRequiredService<T>();
+
+    /// <summary>DBを準備する(マイグレーションと、開発の環境なら見本データ)。</summary>
+    public Task<DatabasePreparation> PrepareDatabaseAsync() => Get<IDatabasePreparer>().PrepareAsync();
+
+    public TonyaKitDbContext CreateDbContext() => Get<IDbContextFactory<TonyaKitDbContext>>().CreateDbContext();
+
+    public async Task<Guid> CustomerIdAsync(string code) =>
+        (await MasterData.ListCustomersAsync()).Single(customer => customer.Code == code).Id;
+
+    public async Task<ProductOption> ProductAsync(string code) =>
+        (await MasterData.ListProductsAsync()).Single(product => product.Code == code);
+
+    public async Task<Guid> UserIdAsync(string userName) =>
+        (await Users.FindByNameAsync(userName))?.Id
+        ?? throw new InvalidOperationException($"利用者「{userName}」がいません。");
+
+    /// <summary>下書きを保存して、その Id を返す。失敗したら、テストを失敗させる。</summary>
+    public async Task<Guid> SaveDraftAsync(string customerCode, params (string ProductCode, int Quantity)[] lines)
+    {
+        var draftLines = new List<SalesOrderDraftLine>();
+        foreach (var (productCode, quantity) in lines)
+        {
+            draftLines.Add(new SalesOrderDraftLine((await ProductAsync(productCode)).Id, quantity));
+        }
+
+        var saved = await SalesOrders.SaveDraftAsync(
+            new SalesOrderDraft(null, null, await CustomerIdAsync(customerCode), draftLines));
+        Assert.True(saved.IsSuccess, saved.Error?.Message);
+        return saved.Value.Id;
+    }
+
+    /// <summary>
+    /// 事務の画面を開いたときと同じように、受注を読み出して、その中身と版を持った入力にする。
+    /// ここで返したものを持ったままにしておくと、「古い画面」になる。
+    /// </summary>
+    public async Task<SalesOrderDraft> OpenAsync(Guid id)
+    {
+        var detail = await SalesOrders.FindAsync(id);
+        Assert.NotNull(detail);
+        return new SalesOrderDraft(
+            detail.Id,
+            detail.Version,
+            detail.CustomerId,
+            detail.Lines.Select(line => new SalesOrderDraftLine(line.ProductId, line.Quantity)).ToList());
+    }
+
+    /// <summary>事務の画面の「確定する」と同じことをする:受注を開き、その中身と版のまま、確定を頼む。</summary>
+    public async Task<Result<SalesOrderSaved>> ConfirmAsync(Guid id) =>
+        await SalesOrders.ConfirmAsync(await OpenAsync(id));
+
+    /// <summary>入力の明細を1行作る(商品は、見本のコードで選ぶ)。</summary>
+    public async Task<SalesOrderDraftLine> LineAsync(string productCode, int quantity) =>
+        new((await ProductAsync(productCode)).Id, quantity);
+
+    /// <summary>SQLをじかに打って、1列目を文字で返す(テーブルの形を確かめるときに使う)。</summary>
+    public async Task<List<string>> QueryStringsAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+
+        var values = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            values.Add(reader.GetString(0));
+        }
+
+        return values;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _scope.DisposeAsync();
+        await _provider.DisposeAsync();
+        await _database.DisposeAsync();
+    }
+}
