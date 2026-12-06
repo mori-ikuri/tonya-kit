@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 開発のための小さな道具(DBの準備)。製品のアプリには含めない。 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/TonyaKit.Infrastructure/TonyaKit.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
