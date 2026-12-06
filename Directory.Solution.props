@@ -1,0 +1,13 @@
+<Project>
+
+  <!--
+    ソリューション(TonyaKit.slnx)をまとめてビルドするときにだけ読まれる設定。
+    NuGet の弱点の知らせ(NU1900〜NU1904)を、「dotnet build -warnaserror」でも警告のままにする(理由は Directory.Build.props と同じ)。
+    パッケージを取る段の警告は、ソリューションの側で出て、Directory.Build.props の設定が効かないので、同じ番号をここにも置く。
+    番号を変えるときは、両方を変える。
+  -->
+  <PropertyGroup>
+    <MSBuildWarningsNotAsErrors>$(MSBuildWarningsNotAsErrors);NU1900;NU1901;NU1902;NU1903;NU1904</MSBuildWarningsNotAsErrors>
+  </PropertyGroup>
+
+</Project>
