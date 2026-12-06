@@ -87,15 +87,7 @@ public sealed class ScenarioFixture : IAsyncLifetime
     /// </summary>
     public async Task RunAsync(string name, Func<IPage, Task> scenario)
     {
-        var browser = _browser ?? throw new InvalidOperationException("ブラウザが開いていません。");
-
-        await using var context = await browser.NewContextAsync(new BrowserNewContextOptions
-        {
-            Locale = "ja-JP",
-            TimezoneId = "Asia/Tokyo",
-            ViewportSize = new ViewportSize { Width = 1100, Height = 800 },
-        });
-        context.SetDefaultTimeout(20_000);
+        await using var context = await NewContextAsync();
 
         var page = await context.NewPageAsync();
         try
@@ -104,14 +96,57 @@ public sealed class ScenarioFixture : IAsyncLifetime
         }
         catch
         {
-            Directory.CreateDirectory(ArtifactsDirectory);
-            await page.ScreenshotAsync(new PageScreenshotOptions
-            {
-                Path = Path.Combine(ArtifactsDirectory, $"{name}.png"),
-                FullPage = true,
-            });
+            await SaveScreenshotAsync(page, name);
             throw;
         }
+    }
+
+    /// <summary>
+    /// 2人が同じときに使う筋書きを、1本通す。クッキーを分けた2つのブラウザ(別々の人)を開く。
+    /// 失敗したら、そのときの2つの画面を写して残す。
+    /// </summary>
+    public async Task RunAsync(string name, Func<IPage, IPage, Task> scenario)
+    {
+        await using var firstContext = await NewContextAsync();
+        await using var secondContext = await NewContextAsync();
+
+        var first = await firstContext.NewPageAsync();
+        var second = await secondContext.NewPageAsync();
+        try
+        {
+            await scenario(first, second);
+        }
+        catch
+        {
+            await SaveScreenshotAsync(first, $"{name}-1");
+            await SaveScreenshotAsync(second, $"{name}-2");
+            throw;
+        }
+    }
+
+    /// <summary>新しいブラウザ(クッキーが空。ほかのものとは、クッキーを分ける)を開く。</summary>
+    private async Task<IBrowserContext> NewContextAsync()
+    {
+        var browser = _browser ?? throw new InvalidOperationException("ブラウザが開いていません。");
+
+        var context = await browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            Locale = "ja-JP",
+            TimezoneId = "Asia/Tokyo",
+            ViewportSize = new ViewportSize { Width = 1100, Height = 800 },
+        });
+        context.SetDefaultTimeout(20_000);
+        return context;
+    }
+
+    private static async Task SaveScreenshotAsync(IPage page, string name)
+    {
+        Directory.CreateDirectory(ArtifactsDirectory);
+        await page.ScreenshotAsync(new PageScreenshotOptions
+        {
+            Path = Path.Combine(ArtifactsDirectory, $"{name}.png"),
+            FullPage = true,
+        });
     }
 
     private async Task<AppProcess> StartAppAsync(string name, string project)
