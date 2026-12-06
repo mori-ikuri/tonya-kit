@@ -2,7 +2,7 @@
 
 小さな卸売の会社のための、販売管理(販売・購買・在庫)の土台です。事務・倉庫・取引先の窓口の、3つのアプリでできています。会社名やロゴを設定で差し替えて、そのまま自分の会社用に使えることを目指しています。
 
-> **いまの状態:準備中(期0)。** まだ動くものはありません。進み具合は [docs/06-phases.md](docs/06-phases.md) にあります。
+> **いまの状態:期0(土台)。** 3つのアプリの入口(ログイン)と、いちばん細い一本(事務で受注を登録して確定 → 倉庫で出荷を確定 → 取引先の窓口で「出荷済み」と見える)だけが動きます。業務の機能は、期1から作ります。進み具合は [docs/06-phases.md](docs/06-phases.md) にあります。
 
 **In English:** tonya-kit is an open-source starter for a small Japanese wholesaler's back office: sales, purchasing and inventory, delivered as three web apps (office, warehouse, partner portal) on .NET 10, Blazor and PostgreSQL. It is also an experiment in AI-driven development: one person decides and accepts, while AI agents design, build and review. Status: phase 0 (scaffolding). The docs are in Japanese.
 
@@ -35,7 +35,87 @@ C# / .NET 10 / Blazor / PostgreSQL / EF Core / xUnit / Playwright / GitHub Actio
 
 ## 動かし方
 
-期0でここに書きます。
+要るものは、[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) と、PostgreSQL 16以上です。PostgreSQL は、Docker で起こすか、手元に入れてあるものを使います。
+
+コマンドは、リポジトリを取ってきたフォルダ(このファイルがある場所)で打ちます。Windows・Mac・Linux で同じになるように作ってあります(いまのところ、打って確かめてあるのは Linux です)。
+
+### Docker で PostgreSQL を起こす場合
+
+```bash
+docker compose up -d --wait
+```
+
+```bash
+dotnet run --project tools/TonyaKit.DevTools -- prepare-db
+```
+
+```bash
+dotnet run --project tools/TonyaKit.DevTools -- start
+```
+
+1. PostgreSQL 16 を、このPCの 5432 番に起こします。
+2. DBを作り、表を作り(マイグレーション)、見本データを入れます。何度打っても、同じ結果になります。
+3. 3つのアプリを起こします。止めるときは Ctrl+C です。
+
+PostgreSQL を止めるときは `docker compose down`(データは残ります)、データも消すときは `docker compose down -v` です。
+
+### 手元の PostgreSQL を使う場合
+
+PostgreSQL 16以上が、このPCの 5432 番で動いているものとします。最初の1回だけ、PostgreSQL の管理者(ふつうは `postgres`)で、開発用の利用者 `tonyakit` を作ります。DBは、次の `prepare-db` が作ります。
+
+```bash
+psql -U postgres -c "CREATE ROLE tonyakit LOGIN CREATEDB PASSWORD 'tonyakit_dev_only'"
+```
+
+Linux で、管理者 `postgres` にパスワードを決めていないときは、頭を `sudo -u postgres psql -c` に替えて、同じ中身を打ちます。
+
+そのあとは、Docker の場合の2つめ・3つめと同じです。
+
+```bash
+dotnet run --project tools/TonyaKit.DevTools -- prepare-db
+```
+
+```bash
+dotnet run --project tools/TonyaKit.DevTools -- start
+```
+
+別の利用者・ポート・DBの名前を使うときは、環境変数 `ConnectionStrings__Default` に接続文字列を入れてから、同じコマンドを打ちます。既定の値は、次のとおりです(開発用の見本の値です。本番では使わないでください)。
+
+```text
+Host=localhost;Port=5432;Database=tonyakit_dev;Username=tonyakit;Password=tonyakit_dev_only
+```
+
+### 開いて確かめる
+
+| アプリ | 場所 | 見本の利用者 |
+| --- | --- | --- |
+| 事務 | <http://localhost:5101> | `office`(事務)・`admin`(管理者) |
+| 倉庫 | <http://localhost:5102> | `warehouse`(倉庫) |
+| 取引先の窓口 | <http://localhost:5103> | `partner-a`(みなも東町ストアの担当)・`partner-b`(食堂みなも亭の担当) |
+
+パスワードは、どの利用者も `Tonya-dev-0000` です。開発用の見本の値で、見本の利用者は、開発の環境のときだけ作られます。
+
+期0の細い一本(筋書きの S00)は、次の順で通せます。
+
+1. 事務に `office` で入り、「受注を登録する」から、得意先(窓口の担当がいる、みなも東町ストアか食堂みなも亭)と商品を選んで「下書きで保存」し、続けて「確定する」を押す。
+2. 倉庫に `warehouse` で入り、出荷待ちに出た受注の「出荷を確定する」を押す。
+3. 取引先の窓口に、その得意先の担当で入ると、注文が「出荷済み」と見える。もう一方の担当には、その注文は見えない。
+
+### テスト
+
+PostgreSQL を起こして、開発用の利用者 `tonyakit` がある状態で打ちます。単体・DBつき・筋書き(ブラウザを動かす)の3段が走ります。DBつきと筋書きは、テストごとに使い捨てのDBを作って消すので、開発用のDBには触りません。
+
+```bash
+dotnet test
+```
+
+筋書きのテストのブラウザは、環境変数 `CHROME_PATH` に Chrome の場所が入っていれば、それを使います。なければ、Playwright の Chromium を使います。Playwright の Chromium は、ビルド(`dotnet build`)のあとに、次のコマンドで入れます(PowerShell 7 が要ります)。
+
+```bash
+pwsh tests/TonyaKit.Scenario.Tests/bin/Debug/net10.0/playwright.ps1 install chromium
+```
+
+テストの接続先を変えるときは、環境変数 `TONYAKIT_TEST_PG` に、DBを作れる利用者の接続文字列を入れます。
 
 ## 文書
 
