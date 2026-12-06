@@ -1,0 +1,23 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using TonyaKit.Application.MasterData;
+using TonyaKit.Application.Sales;
+
+namespace TonyaKit.Application;
+
+public static class ApplicationServiceCollectionExtensions
+{
+    /// <summary>ユースケースを登録する。外への口の実装は、Infrastructure が登録する。</summary>
+    public static IServiceCollection AddTonyaKitApplication(this IServiceCollection services)
+    {
+        // 今の時刻は、かならず TimeProvider から取る(テストで時計を差し替えられるように)
+        services.TryAddSingleton(TimeProvider.System);
+
+        services.AddScoped<SalesOrderService>();
+        services.AddScoped<ShipmentService>();
+        services.AddScoped<PartnerOrderService>();
+        services.AddScoped<MasterDataService>();
+
+        return services;
+    }
+}

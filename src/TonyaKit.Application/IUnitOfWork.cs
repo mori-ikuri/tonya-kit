@@ -1,0 +1,29 @@
+using TonyaKit.Application.Sales;
+using TonyaKit.Domain;
+
+namespace TonyaKit.Application;
+
+/// <summary>
+/// 作業のまとまり(1つのユースケースの中の、読み出しから保存まで)。
+/// まとめて保存し、全部が通るか、何も変わらないかのどちらかになる。
+/// </summary>
+public interface IUnitOfWork : IAsyncDisposable
+{
+    ISalesOrderRepository SalesOrders { get; }
+
+    IShipmentRepository Shipments { get; }
+
+    /// <summary>
+    /// 変更をまとめて保存する。
+    /// 読み出してから保存するまでに、ほかの人が同じ伝票を更新していたら、
+    /// 何も保存せずに失敗(<see cref="ApplicationErrors.Conflict"/>)を返す(楽観的な制御)。
+    /// </summary>
+    Task<Result> SaveChangesAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>作業のまとまりを始める口。</summary>
+public interface IUnitOfWorkFactory
+{
+    /// <summary>作業のまとまりを始める。使い終わったら DisposeAsync する。</summary>
+    IUnitOfWork Begin();
+}
