@@ -40,6 +40,28 @@
 - 足した機能には、同じPRでテストを足す
 - 手順書(README)に書いたコマンドは、実際に打って確かめる
 
+## コマンド
+
+リポジトリのいちばん上のフォルダで打つ。くわしい説明と、見本の利用者・パスワードは、`README.md` の「動かし方」にある。
+
+| すること | コマンド |
+| --- | --- |
+| ビルド | `dotnet build` |
+| テスト(全部) | `dotnet test` |
+| テスト(単体だけ) | `dotnet test tests/TonyaKit.Domain.Tests` |
+| テスト(DBつきだけ) | `dotnet test tests/TonyaKit.Integration.Tests` |
+| テスト(筋書きだけ) | `dotnet test tests/TonyaKit.Scenario.Tests` |
+| DBの準備 | `dotnet run --project tools/TonyaKit.DevTools -- prepare-db` |
+| 起動(3つのアプリ) | `dotnet run --project tools/TonyaKit.DevTools -- start` |
+| マイグレーションを足す | `dotnet tool restore` のあとに `dotnet ef migrations add <名前> --project src/TonyaKit.Infrastructure` |
+
+- ビルドと単体のテストのほかは、PostgreSQL が要る。クラウドの作業場は、始めるたびに新しくなるので、最初に次の2つを打つ(2つめは、開発用の利用者を作る。見本の値)。
+  - `service postgresql start`
+  - `sudo -u postgres psql -c "CREATE ROLE tonyakit LOGIN CREATEDB PASSWORD 'tonyakit_dev_only'"`
+- CIと同じ確かめ方にするときは、`dotnet build --configuration Release -warnaserror` でビルドし、テストにも `--configuration Release` を付ける。
+- 起動したアプリは、事務が 5101、倉庫が 5102、取引先の窓口が 5103 番で動く。止めるときは Ctrl+C。
+- 筋書きのテストのブラウザは、環境変数 `CHROME_PATH` があればそのChrome、なければ Playwright の Chromium を使う。
+
 ## 置かないもの
 
 - 鍵・トークン・本物のパスワードや接続文字列(見本用の値は、見本用と分かる形にする)
