@@ -13,7 +13,8 @@ services:
     volumes:
       - tonyakit-pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U tonyakit -d tonyakit_dev"]
+      # 外からつなぐのと同じ道(TCP)で確かめる。最初に起こすときの、準備の途中を「起きた」と見まちがえないため
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U tonyakit -d tonyakit_dev"]
       interval: 5s
       timeout: 5s
       retries: 10
