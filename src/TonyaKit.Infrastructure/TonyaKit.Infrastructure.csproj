@@ -18,4 +18,9 @@
     <ProjectReference Include="../TonyaKit.Application/TonyaKit.Application.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- DbContext などは外に見せない。DBつきのテストにだけ、中を見せる -->
+    <InternalsVisibleTo Include="TonyaKit.Integration.Tests" />
+  </ItemGroup>
+
 </Project>

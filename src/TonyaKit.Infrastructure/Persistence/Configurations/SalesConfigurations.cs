@@ -1,0 +1,56 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using TonyaKit.Domain.MasterData;
+using TonyaKit.Domain.Sales;
+
+namespace TonyaKit.Infrastructure.Persistence.Configurations;
+
+internal sealed class SalesOrderConfiguration : IEntityTypeConfiguration<SalesOrder>
+{
+    public void Configure(EntityTypeBuilder<SalesOrder> builder)
+    {
+        builder.HasKey(order => order.Id);
+        builder.Property(order => order.Id).ValueGeneratedNever();
+        builder.Property(order => order.Number).HasMaxLength(20);
+        builder.Property(order => order.Status).HasConversion<string>().HasMaxLength(20);
+        builder.HasIndex(order => order.Number).IsUnique();
+        builder.HasOne<Customer>()
+            .WithMany()
+            .HasForeignKey(order => order.CustomerId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.UseXminAsConcurrencyToken();
+
+        // 明細は、受注といっしょに読み書きする(受注の一部として扱う)
+        builder.OwnsMany(order => order.Lines, lines =>
+        {
+            lines.ToTable("sales_order_lines");
+            lines.WithOwner().HasForeignKey("SalesOrderId");
+            lines.HasKey(line => line.Id);
+            lines.Property(line => line.Id).ValueGeneratedNever();
+            lines.Property(line => line.UnitPrice).HasPrecision(12, 2);
+            lines.HasOne<Product>()
+                .WithMany()
+                .HasForeignKey(line => line.ProductId)
+                .OnDelete(DeleteBehavior.Restrict);
+            lines.HasIndex("SalesOrderId", nameof(SalesOrderLine.LineNumber)).IsUnique();
+        });
+    }
+}
+
+internal sealed class ShipmentConfiguration : IEntityTypeConfiguration<Shipment>
+{
+    public void Configure(EntityTypeBuilder<Shipment> builder)
+    {
+        builder.HasKey(shipment => shipment.Id);
+        builder.Property(shipment => shipment.Id).ValueGeneratedNever();
+        builder.Property(shipment => shipment.Number).HasMaxLength(20);
+        builder.Property(shipment => shipment.Status).HasConversion<string>().HasMaxLength(20);
+        builder.HasIndex(shipment => shipment.Number).IsUnique();
+        builder.HasIndex(shipment => shipment.Status);
+        builder.HasOne<SalesOrder>()
+            .WithMany()
+            .HasForeignKey(shipment => shipment.SalesOrderId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.UseXminAsConcurrencyToken();
+    }
+}
