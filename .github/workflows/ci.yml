@@ -1,0 +1,83 @@
+# PRと main で、ビルドとテストを通します(docs/05-architecture.md の「CI」)。
+# 順番:ビルド(警告はエラー)→ 単体 → DBつき → 筋書き
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+# 読むだけで足りるので、権限は読み取りだけにする
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: ビルドとテスト
+    # 筋書きのテストのブラウザ(Playwright の Chromium)は、動かせるUbuntuの版が決まっているので、版を決めておく
+    runs-on: ubuntu-24.04
+    # ブラウザやアプリが止まらなくなったときに、いつまでも走らせないため
+    timeout-minutes: 20
+
+    services:
+      # DBつきのテストと筋書きのテストが使う PostgreSQL。
+      # 利用者名とパスワードは、開発用の見本の値(compose.yaml と同じ)。このCIの中だけで使い、終わると消える
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tonyakit
+          POSTGRES_PASSWORD: tonyakit_dev_only
+          POSTGRES_DB: tonyakit_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U tonyakit -d tonyakit_dev"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DOTNET_NOLOGO: "1"
+      # 使い方の記録を、外へ送らない
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      # テストの接続先。テストは、ここへ使い捨てのDBを作って、終わったら消す
+      TONYAKIT_TEST_PG: Host=localhost;Port=5432;Database=tonyakit_dev;Username=tonyakit;Password=tonyakit_dev_only
+
+    steps:
+      - name: リポジトリを取り出す
+        uses: actions/checkout@v5
+
+      - name: .NET SDK を入れる(版は global.json に合わせる)
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: パッケージを取る
+        run: dotnet restore
+
+      - name: ビルド(警告はエラー)
+        run: dotnet build --configuration Release --no-restore -warnaserror
+
+      - name: 単体のテスト
+        run: dotnet test tests/TonyaKit.Domain.Tests --configuration Release --no-build
+
+      - name: DBつきのテスト
+        run: dotnet test tests/TonyaKit.Integration.Tests --configuration Release --no-build
+
+      # CIには CHROME_PATH がないので、Playwright の Chromium を使う。版は、Playwright のパッケージが決める
+      - name: 筋書きのテストのブラウザを入れる
+        run: pwsh tests/TonyaKit.Scenario.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+
+      - name: 筋書きのテスト
+        run: dotnet test tests/TonyaKit.Scenario.Tests --configuration Release --no-build
+
+      # 筋書きのテストが失敗したときの、画面の写しとアプリの記録(見本データだけが写る)
+      - name: 失敗したときの記録を残す
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: scenario-artifacts
+          path: tests/TonyaKit.Scenario.Tests/bin/Release/net10.0/scenario-artifacts
+          if-no-files-found: ignore
+          retention-days: 7
