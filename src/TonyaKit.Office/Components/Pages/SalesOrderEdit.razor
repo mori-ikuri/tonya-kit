@@ -204,7 +204,14 @@ else
             ? DisplayFormat.UnitPrice(product.UnitPrice)
             : "";
 
-    private async Task SaveDraftAsync()
+    private Task SaveDraftAsync() => SendAsync(confirm: false);
+
+    private Task ConfirmAsync() => SendAsync(confirm: true);
+
+    /// <summary>
+    /// 画面の中身を送る。下書きで保存するか、保存して続けて確定するか(確定は、保存と1つのまとまり)。
+    /// </summary>
+    private async Task SendAsync(bool confirm)
     {
         if (busy)
         {
@@ -216,47 +223,25 @@ else
         error = null;
         try
         {
-            if (await SaveAsync() is { } id)
-            {
-                notice = "下書きで保存しました。";
-                await ShowAsync(id);
-            }
-        }
-        finally
-        {
-            busy = false;
-        }
-    }
+            // すでにある受注は、この画面に読み出したときの版を付けて送る。
+            // その後にほかの人が更新していたら、「ぶつかった」が返り、何も変わらない
+            var draft = new SalesOrderDraft(
+                Id,
+                detail?.Version,
+                customerId ?? Guid.Empty,
+                lines.Select(line => new SalesOrderDraftLine(line.ProductId ?? Guid.Empty, line.Quantity)).ToList());
 
-    private async Task ConfirmAsync()
-    {
-        if (busy)
-        {
-            return;
-        }
-
-        busy = true;
-        notice = null;
-        error = null;
-        try
-        {
-            // 画面の中身を保存してから、確定する
-            if (await SaveAsync() is not { } id)
+            var saved = confirm ? await Orders.ConfirmAsync(draft) : await Orders.SaveDraftAsync(draft);
+            if (saved.IsFailure)
             {
+                // 失敗したとき(ほかの人とぶつかったときも)は、理由を出すだけにする。
+                // 打った中身は消さず、自動では読み直さない(読み直すかどうかは、使う人が決める)
+                error = saved.Error.Message;
                 return;
             }
 
-            var confirmed = await Orders.ConfirmAsync(id);
-            if (confirmed.IsFailure)
-            {
-                error = confirmed.Error.Message;
-            }
-            else
-            {
-                notice = "確定しました。倉庫のアプリの「出荷待ち」に出ます。";
-            }
-
-            await ShowAsync(id);
+            notice = confirm ? "確定しました。倉庫のアプリの「出荷待ち」に出ます。" : "下書きで保存しました。";
+            await ShowAsync(saved.Value.Id);
         }
         finally
         {
@@ -264,25 +249,10 @@ else
         }
     }
 
-    /// <summary>画面の中身を、下書きで保存する。失敗したら、理由を出して null を返す。</summary>
-    private async Task<Guid?> SaveAsync()
-    {
-        var draft = new SalesOrderDraft(
-            Id,
-            customerId ?? Guid.Empty,
-            lines.Select(line => new SalesOrderDraftLine(line.ProductId ?? Guid.Empty, line.Quantity)).ToList());
-
-        var saved = await Orders.SaveDraftAsync(draft);
-        if (saved.IsFailure)
-        {
-            error = saved.Error.Message;
-            return null;
-        }
-
-        return saved.Value;
-    }
-
-    /// <summary>保存した受注を、DBから読み直して出す。新しい受注なら、番号のついた場所へ移る。</summary>
+    /// <summary>
+    /// 保存した受注を、DBから読み直して出す(版も、保存したあとのものになるので、続けて保存や確定ができる)。
+    /// 新しい受注なら、番号のついた場所へ移る。
+    /// </summary>
     private async Task ShowAsync(Guid id)
     {
         if (Id == id)

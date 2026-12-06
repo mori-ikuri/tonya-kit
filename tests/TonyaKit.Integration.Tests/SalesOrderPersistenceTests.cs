@@ -63,17 +63,20 @@ public sealed class SalesOrderPersistenceTests : IAsyncLifetime
         var id = await _app.SaveDraftAsync("C0001", ("P0001", 24), ("P0008", 6));
         var number = (await _app.SalesOrders.FindAsync(id))!.Number;
 
-        var saved = await _app.SalesOrders.SaveDraftAsync(new SalesOrderDraft(
-            id,
-            await _app.CustomerIdAsync("C0003"),
+        var opened = await _app.OpenAsync(id);
+        var saved = await _app.SalesOrders.SaveDraftAsync(opened with
+        {
+            CustomerId = await _app.CustomerIdAsync("C0003"),
+            Lines =
             [
-                new SalesOrderDraftLine((await _app.ProductAsync("P0007")).Id, 3),
-                new SalesOrderDraftLine((await _app.ProductAsync("P0001")).Id, 12),
-                new SalesOrderDraftLine((await _app.ProductAsync("P0003")).Id, 10),
-            ]));
+                await _app.LineAsync("P0007", 3),
+                await _app.LineAsync("P0001", 12),
+                await _app.LineAsync("P0003", 10),
+            ],
+        });
 
         Assert.True(saved.IsSuccess, saved.Error?.Message);
-        Assert.Equal(id, saved.Value);
+        Assert.Equal(id, saved.Value.Id);
         var order = await _app.SalesOrders.FindAsync(id);
         Assert.NotNull(order);
         Assert.Equal(number, order.Number);
@@ -105,15 +108,15 @@ public sealed class SalesOrderPersistenceTests : IAsyncLifetime
         var productId = (await _app.ProductAsync("P0001")).Id;
 
         var noCustomer = await _app.SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(null, Guid.Empty, [new SalesOrderDraftLine(productId, 1)]));
+            new SalesOrderDraft(null, null, Guid.Empty, [new SalesOrderDraftLine(productId, 1)]));
         var unknownCustomer = await _app.SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(null, Guid.CreateVersion7(), [new SalesOrderDraftLine(productId, 1)]));
+            new SalesOrderDraft(null, null, Guid.CreateVersion7(), [new SalesOrderDraftLine(productId, 1)]));
         var noProduct = await _app.SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(null, customerId, [new SalesOrderDraftLine(Guid.Empty, 1)]));
+            new SalesOrderDraft(null, null, customerId, [new SalesOrderDraftLine(Guid.Empty, 1)]));
         var unknownProduct = await _app.SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(null, customerId, [new SalesOrderDraftLine(Guid.CreateVersion7(), 1)]));
+            new SalesOrderDraft(null, null, customerId, [new SalesOrderDraftLine(Guid.CreateVersion7(), 1)]));
         var zeroQuantity = await _app.SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(null, customerId, [new SalesOrderDraftLine(productId, 0)]));
+            new SalesOrderDraft(null, null, customerId, [new SalesOrderDraftLine(productId, 0)]));
 
         Assert.Equal(SalesErrors.CustomerRequired, noCustomer.Error);
         Assert.Equal(ApplicationErrors.CustomerNotFound, unknownCustomer.Error);
@@ -134,11 +137,14 @@ public sealed class SalesOrderPersistenceTests : IAsyncLifetime
 
         Assert.Null(await _app.SalesOrders.FindAsync(missing));
 
-        var saved = await _app.SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(missing, await _app.CustomerIdAsync("C0001"), []));
+        // 版は、ない受注では比べる相手がないので、何を付けても「見つからない」になる
+        var draft = new SalesOrderDraft(
+            missing, default(RowVersion), await _app.CustomerIdAsync("C0001"), [await _app.LineAsync("P0001", 1)]);
+
+        var saved = await _app.SalesOrders.SaveDraftAsync(draft);
         Assert.Equal(ApplicationErrors.SalesOrderNotFound, saved.Error);
 
-        var confirmed = await _app.SalesOrders.ConfirmAsync(missing);
+        var confirmed = await _app.SalesOrders.ConfirmAsync(draft);
         Assert.Equal(ApplicationErrors.SalesOrderNotFound, confirmed.Error);
     }
 }

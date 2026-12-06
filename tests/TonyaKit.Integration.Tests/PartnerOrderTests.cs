@@ -21,7 +21,7 @@ public sealed class PartnerOrderTests : IAsyncLifetime
         await _app.SaveDraftAsync("C0002", ("P0002", 12));
         _app.Clock.Advance(TimeSpan.FromMinutes(1));
         var confirmed = await _app.SaveDraftAsync("C0001", ("P0008", 6), ("P0003", 2));
-        await _app.SalesOrders.ConfirmAsync(confirmed);
+        await _app.ConfirmAsync(confirmed);
         _app.Clock.Advance(TimeSpan.FromMinutes(1));
         await _app.SaveDraftAsync("C0003", ("P0007", 3));
 

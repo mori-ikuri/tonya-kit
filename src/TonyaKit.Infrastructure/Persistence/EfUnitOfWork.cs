@@ -3,6 +3,7 @@ using TonyaKit.Application;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Sales;
+using TonyaKit.Infrastructure.Persistence.Configurations;
 
 namespace TonyaKit.Infrastructure.Persistence;
 
@@ -17,6 +18,10 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db) : IUnitOfWork, ISalesOr
         db.SalesOrders.SingleOrDefaultAsync(order => order.Id == id, cancellationToken);
 
     void ISalesOrderRepository.Add(SalesOrder order) => db.SalesOrders.Add(order);
+
+    // 版の中身は、受注の行の xmin。保存が通ると、EF Core が、DBの新しい値に入れ替えている
+    RowVersion ISalesOrderRepository.VersionOf(SalesOrder order) =>
+        new(db.Entry(order).Property<uint>(ConfigurationExtensions.VersionPropertyName).CurrentValue);
 
     Task<Shipment?> IShipmentRepository.FindAsync(Guid id, CancellationToken cancellationToken) =>
         db.Shipments.SingleOrDefaultAsync(shipment => shipment.Id == id, cancellationToken);

@@ -3,7 +3,12 @@ using TonyaKit.Domain.Sales;
 
 namespace TonyaKit.Integration.Tests;
 
-/// <summary>更新のぶつかり(同じ伝票を、2人が同時に直した)を、xmin で見つけられること。</summary>
+/// <summary>
+/// 更新のぶつかり(同じ伝票を、2人が同時に直した)を、版(xmin)で見つけられること。
+/// 見つける間は2つある。
+/// (ア)画面を開いてから、保存のために読み直すまでの間:画面が持っている版と、読み直した版を比べる。
+/// (イ)読み直してから、保存するまでの間:保存のときに、DBが同じ版で確かめる。
+/// </summary>
 public sealed class ConcurrencyTests : IAsyncLifetime
 {
     private readonly TestApp _app = new();
@@ -19,7 +24,7 @@ public sealed class ConcurrencyTests : IAsyncLifetime
         var otherProduct = await _app.ProductAsync("P0008");
         var factory = _app.Get<IUnitOfWorkFactory>();
 
-        // 2人が、同じ下書きを読み出す
+        // 2人が、同じ下書きを読み出す((イ)の間:どちらも、保存のために読み直したあと)
         await using var first = factory.Begin();
         await using var second = factory.Begin();
         var orderOfFirst = await first.SalesOrders.FindAsync(id);
@@ -51,7 +56,7 @@ public sealed class ConcurrencyTests : IAsyncLifetime
     public async Task Confirming_the_same_shipment_twice_at_once_conflicts()
     {
         var id = await _app.SaveDraftAsync("C0001", ("P0001", 24));
-        await _app.SalesOrders.ConfirmAsync(id);
+        await _app.ConfirmAsync(id);
         var pending = Assert.Single(await _app.Shipments.ListPendingAsync());
         var factory = _app.Get<IUnitOfWorkFactory>();
         var today = new DateOnly(2026, 1, 5);

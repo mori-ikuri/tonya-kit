@@ -19,7 +19,7 @@ public sealed class ShipmentFlowTests : IAsyncLifetime
         var id = await _app.SaveDraftAsync("C0001", ("P0001", 24), ("P0008", 6));
         Assert.Empty(await _app.Shipments.ListPendingAsync());
 
-        var confirmed = await _app.SalesOrders.ConfirmAsync(id);
+        var confirmed = await _app.ConfirmAsync(id);
 
         Assert.True(confirmed.IsSuccess, confirmed.Error?.Message);
         Assert.Equal(SalesOrderStatus.Confirmed, (await _app.SalesOrders.FindAsync(id))!.Status);
@@ -36,7 +36,7 @@ public sealed class ShipmentFlowTests : IAsyncLifetime
     public async Task Confirming_a_shipment_ships_the_order()
     {
         var id = await _app.SaveDraftAsync("C0001", ("P0001", 24));
-        await _app.SalesOrders.ConfirmAsync(id);
+        await _app.ConfirmAsync(id);
         var pending = Assert.Single(await _app.Shipments.ListPendingAsync());
 
         // 出荷は、日付が変わってから(日本時間の 1/6)
@@ -57,16 +57,20 @@ public sealed class ShipmentFlowTests : IAsyncLifetime
     public async Task Confirmed_order_cannot_be_edited_or_confirmed_again()
     {
         var id = await _app.SaveDraftAsync("C0001", ("P0001", 24));
-        await _app.SalesOrders.ConfirmAsync(id);
+        await _app.ConfirmAsync(id);
 
-        var edited = await _app.SalesOrders.SaveDraftAsync(new SalesOrderDraft(
-            id,
-            await _app.CustomerIdAsync("C0002"),
-            [new SalesOrderDraftLine((await _app.ProductAsync("P0002")).Id, 1)]));
-        var confirmedAgain = await _app.SalesOrders.ConfirmAsync(id);
+        // 確定したあとの画面(新しい版)から送っても、通らない
+        var opened = await _app.OpenAsync(id);
+        var edited = await _app.SalesOrders.SaveDraftAsync(opened with
+        {
+            CustomerId = await _app.CustomerIdAsync("C0002"),
+            Lines = [await _app.LineAsync("P0002", 1)],
+        });
+        var confirmedAgain = await _app.SalesOrders.ConfirmAsync(opened);
 
+        // 確定は、画面の中身の保存と1つのまとまりなので、二度めの確定も「書き換えられない」で止まる
         Assert.Equal(SalesErrors.NotEditable, edited.Error);
-        Assert.Equal(SalesErrors.AlreadyConfirmed, confirmedAgain.Error);
+        Assert.Equal(SalesErrors.NotEditable, confirmedAgain.Error);
 
         // 中身は、確定したときのまま
         var order = await _app.SalesOrders.FindAsync(id);
@@ -74,6 +78,14 @@ public sealed class ShipmentFlowTests : IAsyncLifetime
         Assert.Equal("みなも東町ストア", order.CustomerName);
         Assert.Equal(["P0001"], order.Lines.Select(line => line.ProductCode));
         Assert.Single(await _app.Shipments.ListPendingAsync());
+
+        // 通らなかった確定で、出荷の番号を使っていないので、次の出荷が2番になる
+        _app.Clock.Advance(TimeSpan.FromMinutes(1));
+        var next = await _app.SaveDraftAsync("C0002", ("P0002", 2));
+        await _app.ConfirmAsync(next);
+        Assert.Equal(
+            ["SH-2601-0001", "SH-2601-0002"],
+            (await _app.Shipments.ListPendingAsync()).Select(shipment => shipment.Number));
     }
 
     [Fact(DisplayName = "明細のない受注は確定できず、出荷もできない")]
@@ -81,7 +93,7 @@ public sealed class ShipmentFlowTests : IAsyncLifetime
     {
         var id = await _app.SaveDraftAsync("C0001");
 
-        var confirmed = await _app.SalesOrders.ConfirmAsync(id);
+        var confirmed = await _app.ConfirmAsync(id);
 
         Assert.Equal(SalesErrors.NoLines, confirmed.Error);
         Assert.Equal(SalesOrderStatus.Draft, (await _app.SalesOrders.FindAsync(id))!.Status);
@@ -92,7 +104,7 @@ public sealed class ShipmentFlowTests : IAsyncLifetime
     public async Task Shipment_cannot_be_confirmed_twice()
     {
         var id = await _app.SaveDraftAsync("C0001", ("P0001", 24));
-        await _app.SalesOrders.ConfirmAsync(id);
+        await _app.ConfirmAsync(id);
         var pending = Assert.Single(await _app.Shipments.ListPendingAsync());
         await _app.Shipments.ConfirmAsync(pending.Id);
 
@@ -107,10 +119,10 @@ public sealed class ShipmentFlowTests : IAsyncLifetime
     public async Task Pending_shipments_are_oldest_first()
     {
         var first = await _app.SaveDraftAsync("C0001", ("P0001", 1));
-        await _app.SalesOrders.ConfirmAsync(first);
+        await _app.ConfirmAsync(first);
         _app.Clock.Advance(TimeSpan.FromMinutes(1));
         var second = await _app.SaveDraftAsync("C0002", ("P0002", 2));
-        await _app.SalesOrders.ConfirmAsync(second);
+        await _app.ConfirmAsync(second);
 
         var pending = await _app.Shipments.ListPendingAsync();
 

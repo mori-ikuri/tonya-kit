@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using TonyaKit.Application;
 using TonyaKit.Application.Sales;
+using TonyaKit.Infrastructure.Persistence.Configurations;
 
 namespace TonyaKit.Infrastructure.Persistence;
 
@@ -29,6 +31,8 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
 
+        // 受注の行(版)を、明細より先に読む。明細を読むまでの間に、ほかの人が更新しても、
+        // 手元の版は古いほうになるので、この中身で保存しようとすると「ぶつかった」になる(安全な側)
         var header = await (
             from order in db.SalesOrders.AsNoTracking()
             join customer in db.Customers.AsNoTracking() on order.CustomerId equals customer.Id
@@ -41,6 +45,9 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
                 order.CustomerId,
                 CustomerName = customer.Name,
                 order.Status,
+
+                // 版(xmin)。画面は、これを持っておき、保存や確定のときに返す
+                Version = EF.Property<uint>(order, ConfigurationExtensions.VersionPropertyName),
             })
             .SingleOrDefaultAsync(cancellationToken);
 
@@ -59,7 +66,14 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
             .ToListAsync(cancellationToken);
 
         return new SalesOrderDetail(
-            header.Id, header.Number, header.OrderDate, header.CustomerId, header.CustomerName, header.Status, lines);
+            header.Id,
+            header.Number,
+            header.OrderDate,
+            header.CustomerId,
+            header.CustomerName,
+            header.Status,
+            new RowVersion(header.Version),
+            lines);
     }
 
     public async Task<IReadOnlyList<PartnerOrder>> ListForCustomerAsync(

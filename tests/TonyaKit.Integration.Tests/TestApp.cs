@@ -6,6 +6,7 @@ using Npgsql;
 using TonyaKit.Application;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
+using TonyaKit.Domain;
 using TonyaKit.Infrastructure;
 using TonyaKit.Infrastructure.Auth;
 using TonyaKit.Infrastructure.Persistence;
@@ -81,10 +82,33 @@ internal sealed class TestApp : IAsyncDisposable
         }
 
         var saved = await SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(null, await CustomerIdAsync(customerCode), draftLines));
+            new SalesOrderDraft(null, null, await CustomerIdAsync(customerCode), draftLines));
         Assert.True(saved.IsSuccess, saved.Error?.Message);
-        return saved.Value;
+        return saved.Value.Id;
     }
+
+    /// <summary>
+    /// 事務の画面を開いたときと同じように、受注を読み出して、その中身と版を持った入力にする。
+    /// ここで返したものを持ったままにしておくと、「古い画面」になる。
+    /// </summary>
+    public async Task<SalesOrderDraft> OpenAsync(Guid id)
+    {
+        var detail = await SalesOrders.FindAsync(id);
+        Assert.NotNull(detail);
+        return new SalesOrderDraft(
+            detail.Id,
+            detail.Version,
+            detail.CustomerId,
+            detail.Lines.Select(line => new SalesOrderDraftLine(line.ProductId, line.Quantity)).ToList());
+    }
+
+    /// <summary>事務の画面の「確定する」と同じことをする:受注を開き、その中身と版のまま、確定を頼む。</summary>
+    public async Task<Result<SalesOrderSaved>> ConfirmAsync(Guid id) =>
+        await SalesOrders.ConfirmAsync(await OpenAsync(id));
+
+    /// <summary>入力の明細を1行作る(商品は、見本のコードで選ぶ)。</summary>
+    public async Task<SalesOrderDraftLine> LineAsync(string productCode, int quantity) =>
+        new((await ProductAsync(productCode)).Id, quantity);
 
     /// <summary>SQLをじかに打って、1列目を文字で返す(テーブルの形を確かめるときに使う)。</summary>
     public async Task<List<string>> QueryStringsAsync(string sql)
