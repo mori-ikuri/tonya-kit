@@ -143,6 +143,7 @@ else
     private SalesOrderDetail? detail;
     private Guid? customerId;
     private List<LineInput> lines = [];
+    private bool optionsLoaded;
     private bool loaded;
     private Guid? loadedId;
     private bool keepMessages;
@@ -171,15 +172,19 @@ else
         }
 
         keepMessages = false;
+
+        // 別の受注に移ったので、読み終わるまでは「読み込み中…」を出す(前の受注の中身を、一瞬でも見せない)
+        loaded = false;
         await LoadAsync();
     }
 
     private async Task LoadAsync()
     {
-        if (!loaded)
+        if (!optionsLoaded)
         {
             customers = await MasterData.ListCustomersAsync();
             products = await MasterData.ListProductsAsync();
+            optionsLoaded = true;
         }
 
         detail = Id is null ? null : await Orders.FindAsync(Id.Value);
