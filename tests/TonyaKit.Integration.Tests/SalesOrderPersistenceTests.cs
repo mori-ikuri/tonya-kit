@@ -147,4 +147,45 @@ public sealed class SalesOrderPersistenceTests : IAsyncLifetime
         var confirmed = await _app.SalesOrders.ConfirmAsync(draft);
         Assert.Equal(ApplicationErrors.SalesOrderNotFound, confirmed.Error);
     }
+
+    [Fact(DisplayName = "新しい受注を、保存と同時に確定できる。明細がなければ確定せず、番号も進めない")]
+    public async Task New_order_can_be_confirmed_in_one_step()
+    {
+        var customerId = await _app.CustomerIdAsync("C0001");
+
+        // 明細がないので、確定できない。受注も出荷もできず、番号も使わない
+        var empty = await _app.SalesOrders.ConfirmAsync(new SalesOrderDraft(null, null, customerId, []));
+        Assert.Equal(SalesErrors.NoLines, empty.Error);
+        Assert.Empty(await _app.SalesOrders.ListAsync());
+        Assert.Empty(await _app.Shipments.ListPendingAsync());
+
+        var confirmed = await _app.SalesOrders.ConfirmAsync(
+            new SalesOrderDraft(null, null, customerId, [await _app.LineAsync("P0001", 24)]));
+
+        Assert.True(confirmed.IsSuccess, confirmed.Error?.Message);
+        var order = await _app.SalesOrders.FindAsync(confirmed.Value.Id);
+        Assert.NotNull(order);
+        Assert.Equal("SO-2601-0001", order.Number);
+        Assert.Equal(SalesOrderStatus.Confirmed, order.Status);
+        Assert.Equal(["P0001"], order.Lines.Select(line => line.ProductCode));
+        var pending = Assert.Single(await _app.Shipments.ListPendingAsync());
+        Assert.Equal("SH-2601-0001", pending.Number);
+        Assert.Equal("SO-2601-0001", pending.SalesOrderNumber);
+    }
+
+    [Fact(DisplayName = "すでにある受注を、版を付けずに保存しようとするのは、呼ぶ側のまちがいとして止める")]
+    public async Task Saving_an_existing_order_without_a_version_is_a_caller_mistake()
+    {
+        var id = await _app.SaveDraftAsync("C0001", ("P0001", 24));
+        var withoutVersion = (await _app.OpenAsync(id)) with { Version = null, Lines = [await _app.LineAsync("P0002", 1)] };
+
+        await Assert.ThrowsAsync<ArgumentException>(() => _app.SalesOrders.SaveDraftAsync(withoutVersion));
+        await Assert.ThrowsAsync<ArgumentException>(() => _app.SalesOrders.ConfirmAsync(withoutVersion));
+
+        // 何も変わっていない
+        var order = await _app.SalesOrders.FindAsync(id);
+        Assert.NotNull(order);
+        Assert.Equal(SalesOrderStatus.Draft, order.Status);
+        Assert.Equal(["P0001"], order.Lines.Select(line => line.ProductCode));
+    }
 }
