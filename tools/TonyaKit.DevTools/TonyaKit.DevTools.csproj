@@ -1,12 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- 開発のための小さな道具(DBの準備)。製品のアプリには含めない。 -->
+  <!-- 開発のための小さな道具(DBの準備・3つのアプリの起動)。製品のアプリには含めない。 -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="../../src/TonyaKit.Infrastructure/TonyaKit.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- start が起こす3つのアプリ。この道具をビルドすると、いっしょにビルドされるようにする(中身は参照しない)。 -->
+    <ProjectReference Include="../../src/TonyaKit.Office/TonyaKit.Office.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../src/TonyaKit.Warehouse/TonyaKit.Warehouse.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../src/TonyaKit.Portal/TonyaKit.Portal.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>
