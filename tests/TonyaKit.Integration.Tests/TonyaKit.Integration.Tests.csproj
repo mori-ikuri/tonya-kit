@@ -16,4 +16,9 @@
     <ProjectReference Include="../../src/TonyaKit.Infrastructure/TonyaKit.Infrastructure.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 筋書きのテストと共通の、使い捨てのDBの部品 -->
+    <Compile Include="../Shared/**/*.cs" LinkBase="Shared" />
+  </ItemGroup>
+
 </Project>
