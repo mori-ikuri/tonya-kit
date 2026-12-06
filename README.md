@@ -37,7 +37,7 @@ C# / .NET 10 / Blazor / PostgreSQL / EF Core / xUnit / Playwright / GitHub Actio
 
 要るものは、[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) と、PostgreSQL 16以上です。PostgreSQL は、Docker で起こすか、手元に入れてあるものを使います。
 
-コマンドは、リポジトリを取ってきたフォルダ(このファイルがある場所)で打ちます。Windows・Mac・Linux で同じになるように作ってあります(いまのところ、打って確かめてあるのは Linux です)。
+コマンドは、リポジトリを取ってきたフォルダ(このファイルがある場所)で打ちます。Windows・Mac・Linux で同じになるように作ってあります。打って確かめてあるのは、Linux と Windows です(Windows は、手元の PostgreSQL を使う場合の、起動と S00 まで。Docker で起こす場合と、テストは、まだ打っていません)。
 
 ### Docker で PostgreSQL を起こす場合
 
@@ -69,6 +69,12 @@ psql -U postgres -c "CREATE ROLE tonyakit LOGIN CREATEDB PASSWORD 'tonyakit_dev_
 
 Linux で、管理者 `postgres` にパスワードを決めていないときは、頭を `sudo -u postgres psql -c` に替えて、同じ中身を打ちます。
 
+Windows で、`psql` が見つからないと出るときは、PostgreSQL を入れた場所の `bin` フォルダにある `psql.exe` を、場所ごと書いて打ちます。PowerShell で、PostgreSQL 16 を既定の場所に入れた場合は、次のとおりです。
+
+```powershell
+& "C:\Program Files\PostgreSQL\16\bin\psql.exe" -U postgres -c "CREATE ROLE tonyakit LOGIN CREATEDB PASSWORD 'tonyakit_dev_only'"
+```
+
 そのあとは、Docker の場合の2つめ・3つめと同じです。
 
 ```bash
@@ -99,7 +105,7 @@ Host=localhost;Port=5432;Database=tonyakit_dev;Username=tonyakit;Password=tonyak
 
 1. 事務に `office` で入り、「受注を登録する」から、得意先(窓口の担当がいる、みなも東町ストアか食堂みなも亭)と商品を選んで「下書きで保存」し、続けて「確定する」を押す。
 2. 倉庫に `warehouse` で入り、出荷待ちに出た受注の「出荷を確定する」を押す。
-3. 取引先の窓口に、その得意先の担当で入ると、注文が「出荷済み」と見える。もう一方の担当には、その注文は見えない。
+3. 取引先の窓口に、その得意先の担当で入ると、注文が「出荷済み」と見える(確定のあと、出荷の前に見ると「受付」と出る。下書きのうちは、出ない)。もう一方の担当には、その注文は見えない。
 
 ### テスト
 
