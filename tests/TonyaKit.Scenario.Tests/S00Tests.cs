@@ -5,12 +5,12 @@ namespace TonyaKit.Scenario.Tests;
 
 /// <summary>
 /// S00(docs/04-scenario.md):3つのアプリが、同じデータでつながること。
-/// 取引先には、自分の会社の注文だけが見えること。
+/// 取引先には、自分の会社の注文だけが見えること。確定した注文は「受付」、出荷した注文は「出荷済み」と見えること。
 /// </summary>
 [Collection(ScenarioCollection.Name)]
 public sealed class S00Tests(ScenarioFixture fixture)
 {
-    [Fact(DisplayName = "S00 事務が受注を登録して確定する → 倉庫が出荷を確定する → 取引先の窓口で「出荷済み」と見える")]
+    [Fact(DisplayName = "S00 事務が受注を登録して確定する → 窓口で「受付」と見える → 倉庫が出荷を確定する → 窓口で「出荷済み」と見える")]
     public Task Order_flows_through_the_three_apps() => fixture.RunAsync("S00", async page =>
     {
         // 事務:得意先Aの受注を1件登録して、確定する
@@ -38,6 +38,18 @@ public sealed class S00Tests(ScenarioFixture fixture)
         var orderNumber = await page.GetByTestId("order-number").InnerTextAsync();
         Assert.Matches(@"^SO-\d{4}-\d{4}$", orderNumber);
 
+        // 窓口:確定のあと・出荷の前は、得意先Aの担当に、その注文が「受付」と見える
+        // (窓口では、事務の言葉の「確定」ではなく、「受付」と出す)
+        await page.SignInAsync(fixture.PortalUrl, SampleAccounts.PartnerA);
+        await page.Heading("注文の状況").WaitForAsync();
+        var acceptedRow = page.GetByRole(AriaRole.Row).Filter(new() { HasText = orderNumber });
+        await acceptedRow.WaitForAsync();
+        var acceptedRowText = await acceptedRow.InnerTextAsync();
+        Assert.Contains("受付", acceptedRowText);
+        Assert.DoesNotContain("確定", acceptedRowText);
+        Assert.DoesNotContain("出荷済み", acceptedRowText);
+        Assert.Contains("緑茶 500ml × 24", acceptedRowText);
+
         // 倉庫:その受注が出荷待ちに出ているので、出荷を確定する
         await page.SignInAsync(fixture.WarehouseUrl, SampleAccounts.Warehouse);
         await page.Heading("出荷待ち").WaitForAsync();
@@ -52,14 +64,15 @@ public sealed class S00Tests(ScenarioFixture fixture)
         await page.GetByText("出荷済みにしました").WaitForAsync();
         Assert.Equal(0, await card.CountAsync());
 
-        // 窓口:得意先Aの担当には、その注文が「出荷済み」と見える
-        await page.SignInAsync(fixture.PortalUrl, SampleAccounts.PartnerA);
+        // 窓口:ログインしたままの得意先Aの担当が、画面を開き直すと、その注文が「受付」から「出荷済み」に変わっている
+        await page.GotoAsync(fixture.PortalUrl + "/orders");
         await page.Heading("注文の状況").WaitForAsync();
         Assert.Equal("みなも東町ストア 様", await page.GetByTestId("customer-name").InnerTextAsync());
         var partnerRow = page.GetByRole(AriaRole.Row).Filter(new() { HasText = orderNumber });
         await partnerRow.WaitForAsync();
         var partnerRowText = await partnerRow.InnerTextAsync();
         Assert.Contains("出荷済み", partnerRowText);
+        Assert.DoesNotContain("受付", partnerRowText);
         Assert.Contains("緑茶 500ml × 24", partnerRowText);
 
         // 窓口:得意先Bの担当には、その注文は見えない(自分の会社の注文だけ)
