@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <!-- 3つのアプリで使い回す画面の部品。DB(Infrastructure)には頼らない。 -->
+
+  <ItemGroup>
+    <!-- サーバーで動く部品だけなので、ASP.NET Core の共有フレームワークを使う -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.QuickGrid" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../TonyaKit.Application/TonyaKit.Application.csproj" />
+  </ItemGroup>
+
+</Project>

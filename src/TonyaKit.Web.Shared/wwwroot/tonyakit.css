@@ -1,0 +1,82 @@
+/* 3つのアプリで共通の見た目。Bootstrap の上に、足りない分だけを足す。 */
+
+html, body {
+    font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans JP", "Helvetica Neue", Arial, sans-serif;
+}
+
+h1 {
+    font-size: 1.6rem;
+    margin-bottom: 1rem;
+}
+
+h1:focus {
+    outline: none;
+}
+
+.tk-page {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+}
+
+.tk-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1.25rem;
+    padding: 0.6rem 1rem;
+    color: #fff;
+    background-color: #495057;
+}
+
+.tk-header__company {
+    font-weight: 700;
+}
+
+.tk-main {
+    flex: 1;
+    padding: 1.25rem 1rem 3rem;
+}
+
+.valid.modified:not([type=checkbox]) {
+    outline: 1px solid #26b050;
+}
+
+.invalid {
+    outline: 1px solid #e50000;
+}
+
+.validation-message {
+    color: #e50000;
+}
+
+.blazor-error-boundary {
+    background-color: #b32121;
+    padding: 1rem;
+    color: white;
+}
+
+.blazor-error-boundary::after {
+    content: "エラーが起きました。";
+}
+
+#blazor-error-ui {
+    color-scheme: light only;
+    background: lightyellow;
+    bottom: 0;
+    box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.2);
+    box-sizing: border-box;
+    display: none;
+    left: 0;
+    padding: 0.6rem 1.25rem 0.7rem 1.25rem;
+    position: fixed;
+    width: 100%;
+    z-index: 1000;
+}
+
+#blazor-error-ui .dismiss {
+    cursor: pointer;
+    position: absolute;
+    right: 0.75rem;
+    top: 0.5rem;
+}

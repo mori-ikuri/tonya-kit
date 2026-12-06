@@ -1,0 +1,32 @@
+@* サーバーとの接続が切れたときに出す表示。.NET 10 のひな形の部品を、日本語にして使っている。 *@
+<script type="module" src="@Assets["_content/TonyaKit.Web.Shared/Layout/ReconnectModal.razor.js"]"></script>
+
+<dialog id="components-reconnect-modal" data-nosnippet>
+    <div class="components-reconnect-container">
+        <div class="components-rejoining-animation" aria-hidden="true">
+            <div></div>
+            <div></div>
+        </div>
+        <p class="components-reconnect-first-attempt-visible">
+            サーバーにつなぎ直しています…
+        </p>
+        <p class="components-reconnect-repeated-attempt-visible">
+            つなぎ直せませんでした。<span id="components-seconds-to-next-attempt"></span> 秒後にもう一度試します。
+        </p>
+        <p class="components-reconnect-failed-visible">
+            つなぎ直せませんでした。<br />もう一度試すか、ページを読み込み直してください。
+        </p>
+        <button id="components-reconnect-button" class="components-reconnect-failed-visible">
+            もう一度試す
+        </button>
+        <p class="components-pause-visible">
+            しばらく操作がなかったので、サーバーが接続を休ませました。
+        </p>
+        <p class="components-resume-failed-visible">
+            再開できませんでした。<br />もう一度試すか、ページを読み込み直してください。
+        </p>
+        <button id="components-resume-button" class="components-pause-visible components-resume-failed-visible">
+            再開する
+        </button>
+    </div>
+</dialog>

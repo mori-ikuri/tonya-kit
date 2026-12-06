@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- DB・認証の実装。Application の口を実装する。 -->
+
+  <ItemGroup>
+    <!-- ログイン(ASP.NET Core Identity のクッキー)に、ASP.NET Core の共有フレームワークを使う -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="EFCore.NamingConventions" />
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../TonyaKit.Application/TonyaKit.Application.csproj" />
+  </ItemGroup>
+
+</Project>
