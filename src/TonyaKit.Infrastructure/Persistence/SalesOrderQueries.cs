@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using TonyaKit.Application;
 using TonyaKit.Application.Sales;
+using TonyaKit.Domain.Sales;
 using TonyaKit.Infrastructure.Persistence.Configurations;
 
 namespace TonyaKit.Infrastructure.Persistence;
@@ -77,19 +78,22 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
     }
 
     public async Task<IReadOnlyList<PartnerOrder>> ListForCustomerAsync(
-        Guid customerId, CancellationToken cancellationToken = default)
+        Guid customerId,
+        IReadOnlyCollection<SalesOrderStatus> statuses,
+        CancellationToken cancellationToken = default)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
 
+        // 得意先と状態の絞り込みは、受注と明細の、どちらの読み出しにも付ける
         var orders = await db.SalesOrders.AsNoTracking()
-            .Where(order => order.CustomerId == customerId)
+            .Where(order => order.CustomerId == customerId && statuses.Contains(order.Status))
             .OrderByDescending(order => order.Id)
             .Select(order => new { order.Id, order.Number, order.OrderDate, order.Status })
             .ToListAsync(cancellationToken);
 
         var lines = await (
             from order in db.SalesOrders.AsNoTracking()
-            where order.CustomerId == customerId
+            where order.CustomerId == customerId && statuses.Contains(order.Status)
             from line in order.Lines
             join product in db.Products.AsNoTracking() on line.ProductId equals product.Id
             orderby line.LineNumber
