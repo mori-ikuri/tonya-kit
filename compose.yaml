@@ -1,0 +1,22 @@
+# 手元でPostgreSQLを起こすための定義です(docker compose up -d)。
+# 利用者名とパスワードは、開発用の見本の値です。本番では使わないでください。
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: tonyakit
+      POSTGRES_PASSWORD: tonyakit_dev_only
+      POSTGRES_DB: tonyakit_dev
+    ports:
+      # 手元のPCからだけつなげるようにする
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - tonyakit-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tonyakit -d tonyakit_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  tonyakit-pgdata:
