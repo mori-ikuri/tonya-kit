@@ -13,4 +13,22 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 見本の利用者の名前と、DBの接続先の既定の値を使う -->
+    <ProjectReference Include="../../src/TonyaKit.Infrastructure/TonyaKit.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- テストが起こす、3つのアプリと道具。このテストをビルドすると、いっしょにビルドされるようにする(中身は参照しない)。 -->
+    <ProjectReference Include="../../src/TonyaKit.Office/TonyaKit.Office.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../src/TonyaKit.Warehouse/TonyaKit.Warehouse.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../src/TonyaKit.Portal/TonyaKit.Portal.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../tools/TonyaKit.DevTools/TonyaKit.DevTools.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- DBつきのテストと共通の、使い捨てのDBの部品 -->
+    <Compile Include="../Shared/**/*.cs" LinkBase="Shared" />
+  </ItemGroup>
+
 </Project>

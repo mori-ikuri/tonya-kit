@@ -1,0 +1,82 @@
+using Microsoft.Playwright;
+using TonyaKit.Infrastructure.SampleData;
+
+namespace TonyaKit.Scenario.Tests;
+
+/// <summary>
+/// S00(docs/04-scenario.md):3つのアプリが、同じデータでつながること。
+/// 取引先には、自分の会社の注文だけが見えること。
+/// </summary>
+[Collection(ScenarioCollection.Name)]
+public sealed class S00Tests(ScenarioFixture fixture)
+{
+    [Fact(DisplayName = "S00 事務が受注を登録して確定する → 倉庫が出荷を確定する → 取引先の窓口で「出荷済み」と見える")]
+    public Task Order_flows_through_the_three_apps() => fixture.RunAsync("S00", async page =>
+    {
+        // 事務:得意先Aの受注を1件登録して、確定する
+        await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
+        await page.GetByRole(AriaRole.Link, new() { Name = "受注を登録する" }).ClickAsync();
+        await page.Heading("受注の登録").WaitForAsync();
+
+        await page.GetByLabel("得意先").SelectOptionAsync(new SelectOptionValue { Label = "C0001 みなも東町ストア" });
+        var firstLine = page.GetByTestId("order-line").Nth(0);
+        await firstLine.GetByLabel("商品").SelectOptionAsync(new SelectOptionValue { Label = "P0001 緑茶 500ml" });
+        await firstLine.GetByLabel("数量").FillAsync("24");
+        await page.GetByRole(AriaRole.Button, new() { Name = "明細を足す" }).ClickAsync();
+        var secondLine = page.GetByTestId("order-line").Nth(1);
+        await secondLine.GetByLabel("商品").SelectOptionAsync(new SelectOptionValue { Label = "P0008 食器用洗剤 詰替" });
+        await secondLine.GetByLabel("数量").FillAsync("6");
+
+        await page.GetByRole(AriaRole.Button, new() { Name = "下書きで保存" }).ClickAsync();
+        await page.GetByText("下書きで保存しました").WaitForAsync();
+        Assert.Equal("下書き", await page.GetByTestId("order-status").InnerTextAsync());
+
+        await page.GetByRole(AriaRole.Button, new() { Name = "確定する" }).ClickAsync();
+        await page.GetByText("確定しました").WaitForAsync();
+        Assert.Equal("確定", await page.GetByTestId("order-status").InnerTextAsync());
+
+        var orderNumber = await page.GetByTestId("order-number").InnerTextAsync();
+        Assert.Matches(@"^SO-\d{4}-\d{4}$", orderNumber);
+
+        // 倉庫:その受注が出荷待ちに出ているので、出荷を確定する
+        await page.SignInAsync(fixture.WarehouseUrl, SampleAccounts.Warehouse);
+        await page.Heading("出荷待ち").WaitForAsync();
+        var card = page.GetByTestId("shipment-card").Filter(new() { HasText = orderNumber });
+        await card.WaitForAsync();
+        var cardText = await card.InnerTextAsync();
+        Assert.Contains("みなも東町ストア", cardText);
+        Assert.Contains("緑茶 500ml × 24", cardText);
+        Assert.Contains("食器用洗剤 詰替 × 6", cardText);
+
+        await card.GetByRole(AriaRole.Button, new() { Name = "出荷を確定する" }).ClickAsync();
+        await page.GetByText("出荷済みにしました").WaitForAsync();
+        Assert.Equal(0, await card.CountAsync());
+
+        // 窓口:得意先Aの担当には、その注文が「出荷済み」と見える
+        await page.SignInAsync(fixture.PortalUrl, SampleAccounts.PartnerA);
+        await page.Heading("注文の状況").WaitForAsync();
+        Assert.Equal("みなも東町ストア 様", await page.GetByTestId("customer-name").InnerTextAsync());
+        var partnerRow = page.GetByRole(AriaRole.Row).Filter(new() { HasText = orderNumber });
+        await partnerRow.WaitForAsync();
+        var partnerRowText = await partnerRow.InnerTextAsync();
+        Assert.Contains("出荷済み", partnerRowText);
+        Assert.Contains("緑茶 500ml × 24", partnerRowText);
+
+        // 窓口:得意先Bの担当には、その注文は見えない(自分の会社の注文だけ)
+        await page.SignOutAsync();
+        await page.SignInAsync(fixture.PortalUrl, SampleAccounts.PartnerB);
+        await page.Heading("注文の状況").WaitForAsync();
+        Assert.Equal("食堂みなも亭 様", await page.GetByTestId("customer-name").InnerTextAsync());
+        Assert.Equal(0, await page.GetByText(orderNumber).CountAsync());
+
+        // 事務:ログインしたままの画面に戻ると、一覧でも「出荷済み」になっている
+        // (3つのアプリに同じブラウザでログインしていても、クッキーが混ざらない)
+        await page.GotoAsync(fixture.OfficeUrl + "/sales-orders");
+        await page.Heading("受注の一覧").WaitForAsync();
+        var officeRow = page.GetByRole(AriaRole.Row).Filter(new() { HasText = orderNumber });
+        await officeRow.WaitForAsync();
+        var officeRowText = await officeRow.InnerTextAsync();
+        Assert.Contains("みなも東町ストア", officeRowText);
+        Assert.Contains("出荷済み", officeRowText);
+    });
+}
