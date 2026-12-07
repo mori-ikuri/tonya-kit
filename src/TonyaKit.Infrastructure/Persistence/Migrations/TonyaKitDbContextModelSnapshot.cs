@@ -383,6 +383,37 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                     b.ToTable("shipments", (string)null);
                 });
 
+            modelBuilder.Entity("TonyaKit.Domain.Tax.TaxRate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateOnly>("EffectiveFrom")
+                        .HasColumnType("date")
+                        .HasColumnName("effective_from");
+
+                    b.Property<decimal>("Percent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)")
+                        .HasColumnName("percent");
+
+                    b.Property<string>("TaxCategory")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("tax_category");
+
+                    b.HasKey("Id")
+                        .HasName("pk_tax_rates");
+
+                    b.HasIndex("TaxCategory", "EffectiveFrom")
+                        .IsUnique()
+                        .HasDatabaseName("ix_tax_rates_tax_category_effective_from");
+
+                    b.ToTable("tax_rates", (string)null);
+                });
+
             modelBuilder.Entity("TonyaKit.Infrastructure.Auth.AppUser", b =>
                 {
                     b.Property<Guid>("Id")

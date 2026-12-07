@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using TonyaKit.Domain.MasterData;
+using TonyaKit.Domain.Tax;
 using TonyaKit.Infrastructure.Auth;
 using TonyaKit.Infrastructure.Persistence;
 
@@ -48,6 +49,16 @@ internal sealed class SampleDataSeeder(
         {
             db.Products.Add(
                 Product.Create(Guid.CreateVersion7(), sample.Code, sample.Name, sample.TaxCategory, sample.UnitPrice).Value);
+        }
+
+        var taxRates = await db.TaxRates
+            .Select(rate => new { rate.TaxCategory, rate.EffectiveFrom })
+            .ToListAsync(cancellationToken);
+        foreach (var sample in SampleDataSet.TaxRates.Where(sample =>
+                     !taxRates.Any(rate => rate.TaxCategory == sample.TaxCategory && rate.EffectiveFrom == sample.EffectiveFrom)))
+        {
+            db.TaxRates.Add(
+                TaxRate.Create(Guid.CreateVersion7(), sample.TaxCategory, sample.EffectiveFrom, sample.Percent).Value);
         }
 
         await db.SaveChangesAsync(cancellationToken);

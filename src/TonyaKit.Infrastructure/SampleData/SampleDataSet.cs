@@ -34,6 +34,13 @@ internal static class SampleDataSet
         new("P0010", "食品用ラップ 30cm", TaxCategory.Standard, 198m),
     ];
 
+    /// <summary>税率の表。標準10%・軽減8%。どちらも 2019-10-01 から。</summary>
+    public static readonly IReadOnlyList<SampleTaxRate> TaxRates =
+    [
+        new(TaxCategory.Standard, new DateOnly(2019, 10, 1), 10m),
+        new(TaxCategory.Reduced, new DateOnly(2019, 10, 1), 8m),
+    ];
+
     /// <summary>利用者。取引先の2人は、別々の得意先に結びつける。</summary>
     public static readonly IReadOnlyList<SampleUser> Users =
     [
@@ -48,5 +55,7 @@ internal static class SampleDataSet
 internal sealed record SampleCustomer(string Code, string Name);
 
 internal sealed record SampleProduct(string Code, string Name, TaxCategory TaxCategory, decimal UnitPrice);
+
+internal sealed record SampleTaxRate(TaxCategory TaxCategory, DateOnly EffectiveFrom, decimal Percent);
 
 internal sealed record SampleUser(string UserName, string DisplayName, string Role, string? CustomerCode);

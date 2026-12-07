@@ -8,6 +8,7 @@ using TonyaKit.Application;
 using TonyaKit.Application.Auth;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
+using TonyaKit.Application.Tax;
 using TonyaKit.Infrastructure.Auth;
 using TonyaKit.Infrastructure.Clock;
 using TonyaKit.Infrastructure.Persistence;
@@ -87,6 +88,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<ISalesOrderQueries, SalesOrderQueries>();
         services.AddSingleton<IShipmentQueries, ShipmentQueries>();
         services.AddSingleton<IMasterDataQueries, MasterDataQueries>();
+        services.AddSingleton<ITaxRateQueries, TaxRateQueries>();
         services.AddSingleton<IDocumentNumberSequence, DocumentNumberSequence>();
         services.AddSingleton<IPartnerDirectory, PartnerDirectory>();
 

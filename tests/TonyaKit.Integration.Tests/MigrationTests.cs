@@ -24,7 +24,7 @@ public sealed class MigrationTests : IAsyncLifetime
         string[] expected =
         [
             "company_settings", "customers", "products", "sales_orders", "sales_order_lines", "shipments",
-            "users", "roles", "user_roles",
+            "users", "roles", "user_roles", "tax_rates",
         ];
         Assert.All(expected, table => Assert.Contains(table, tables));
     }

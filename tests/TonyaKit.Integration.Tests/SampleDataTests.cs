@@ -107,6 +107,9 @@ public sealed class SampleDataTests
         Assert.Equal(0, await db.Customers.CountAsync());
         Assert.Equal(0, await db.Products.CountAsync());
         Assert.Equal(0, await db.CompanySettings.CountAsync());
+
+        // 税率の表も、見本データで入れる(指示書のとおり)。開発の環境のほかでは、空のまま
+        Assert.Equal(0, await db.TaxRates.CountAsync());
         Assert.Equal(UserRole.All.Count, await db.Roles.CountAsync());
         Assert.Null(await app.MasterData.FindCompanyProfileAsync());
     }
