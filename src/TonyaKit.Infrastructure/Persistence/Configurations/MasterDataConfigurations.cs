@@ -10,7 +10,11 @@ internal sealed class CompanySettingsConfiguration : IEntityTypeConfiguration<Co
     {
         builder.HasKey(settings => settings.Id);
         builder.Property(settings => settings.Id).ValueGeneratedNever();
-        builder.Property(settings => settings.CompanyName).HasMaxLength(200);
+        builder.Property(settings => settings.CompanyName).HasMaxLength(CompanySettings.CompanyNameMaxLength);
+        builder.Property(settings => settings.Address).HasMaxLength(CompanySettings.AddressMaxLength);
+        builder.Property(settings => settings.Phone).HasMaxLength(CompanySettings.PhoneMaxLength);
+        builder.Property(settings => settings.RegistrationNumber).HasMaxLength(RegistrationNumberRule.Length);
+        builder.Property(settings => settings.RoundingMode).HasConversion<string>().HasMaxLength(20);
         builder.UseXminAsConcurrencyToken();
     }
 }

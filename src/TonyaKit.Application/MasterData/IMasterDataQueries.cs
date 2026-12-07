@@ -17,6 +17,9 @@ public interface IMasterDataQueries
     Task<IReadOnlyDictionary<Guid, decimal>> GetUnitPricesAsync(
         IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default);
 
-    /// <summary>会社の設定を返す。まだ入っていなければ null。</summary>
+    /// <summary>画面の上に出す、会社の設定(会社名)を返す。まだ入っていなければ null。</summary>
     Task<CompanyProfile?> FindCompanyProfileAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>会社の設定の中身を、読み出したときの版つきで返す。まだ入っていなければ null。</summary>
+    Task<CompanySettingsDetail?> FindCompanySettingsAsync(CancellationToken cancellationToken = default);
 }

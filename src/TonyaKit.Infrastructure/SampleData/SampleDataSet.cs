@@ -1,3 +1,4 @@
+using TonyaKit.Domain;
 using TonyaKit.Domain.Auth;
 using TonyaKit.Domain.MasterData;
 
@@ -10,6 +11,17 @@ namespace TonyaKit.Infrastructure.SampleData;
 internal static class SampleDataSet
 {
     public const string CompanyName = "株式会社みなも商会";
+
+    /// <summary>
+    /// 会社の設定の見本。住所・電話・登録番号は、docs/02 の決まりの形(架空の地名・000 の番号・見本と分かる登録番号)。
+    /// 登録番号は、法人番号の検査用の数字が合わない値にしてある(実在の法人の番号と重ならないように)。
+    /// </summary>
+    public static readonly CompanySettingsInput CompanySettings = new(
+        CompanyName,
+        Address: "〒000-0000 架空県みなも市港町1-2-3",
+        Phone: "000-0000-0000",
+        RegistrationNumber: "T0000000000001",
+        RoundingMode: RoundingMode.Floor);
 
     /// <summary>得意先。筋書き(docs/04-scenario.md)の、得意先A・B・C に当たる。</summary>
     public static readonly IReadOnlyList<SampleCustomer> Customers =

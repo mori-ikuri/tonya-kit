@@ -1,0 +1,81 @@
+using TonyaKit.Domain;
+using TonyaKit.Domain.Auth;
+using TonyaKit.Domain.MasterData;
+
+namespace TonyaKit.Application.MasterData;
+
+/// <summary>会社の設定のユースケース(事務のアプリの「会社の設定」の画面が使う)。管理者だけが変えられる。</summary>
+public sealed class CompanySettingsService(
+    IUnitOfWorkFactory unitOfWorkFactory,
+    IMasterDataQueries queries,
+    TimeProvider clock)
+{
+    /// <summary>会社の設定の中身と、読み出したときの版。まだ無ければ null。</summary>
+    public Task<CompanySettingsDetail?> FindAsync(CancellationToken cancellationToken = default) =>
+        queries.FindCompanySettingsAsync(cancellationToken);
+
+    /// <summary>
+    /// 会社の設定を保存する。管理者だけができる。
+    /// 画面を開いたときの版(update.Version)から変わっていたら、何も変えずに「ぶつかった」を返す。
+    /// まだ会社の設定が無いとき(開発の環境のほかで、初めて保存するとき)は、版なしで送ると、作る。
+    /// </summary>
+    public async Task<Result<CompanySettingsSaved>> SaveAsync(
+        CompanySettingsUpdate update, Actor actor, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        ArgumentNullException.ThrowIfNull(actor);
+
+        // 画面でも管理者だけに開かせているが、ユースケースでも確かめる
+        if (!actor.IsInRole(UserRole.Admin))
+        {
+            return ApplicationErrors.AdminOnly;
+        }
+
+        await using var unitOfWork = unitOfWorkFactory.Begin();
+
+        var input = new CompanySettingsInput(
+            update.CompanyName, update.Address, update.Phone, update.RegistrationNumber, update.RoundingMode);
+
+        var settings = await unitOfWork.CompanySettings.FindAsync(cancellationToken);
+        if (settings is null)
+        {
+            // 版を持っている画面は、会社の設定があるときに開いたもの。無くなることはないので、ぶつかったものとして扱う
+            if (update.Version is not null)
+            {
+                return ApplicationErrors.Conflict;
+            }
+
+            var created = CompanySettings.Create(Guid.CreateVersion7(clock.GetUtcNow()), input);
+            if (created.IsFailure)
+            {
+                return created.Error;
+            }
+
+            settings = created.Value;
+            unitOfWork.CompanySettings.Add(settings);
+        }
+        else
+        {
+            // 何かを変える前、入力を確かめる前に、画面を開いてからの間に、ほかの人が更新していないかを確かめる。
+            // 版なしの画面は、会社の設定が無いときに開いたもの。その間に、ほかの人が作っている
+            if (update.Version is null || unitOfWork.CompanySettings.VersionOf(settings) != update.Version)
+            {
+                return ApplicationErrors.Conflict;
+            }
+
+            var updated = settings.Update(input);
+            if (updated.IsFailure)
+            {
+                return updated.Error;
+            }
+        }
+
+        var saved = await unitOfWork.SaveChangesAsync(cancellationToken);
+        if (saved.IsFailure)
+        {
+            return saved.Error;
+        }
+
+        return new CompanySettingsSaved(unitOfWork.CompanySettings.VersionOf(settings));
+    }
+}

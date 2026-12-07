@@ -101,11 +101,14 @@ public static class InfrastructureServiceCollectionExtensions
     /// <summary>
     /// ログイン(クッキー)を登録する。3つのアプリが使う。先に AddTonyaKitInfrastructure を呼んでおく。
     /// localhost では、ポートが違ってもクッキーが混ざるので、クッキーの名前をアプリごとに変える。
+    /// ログインしていない人はログインの画面へ、ログインしているが役の足りない人は「開けません」の画面へ送る。
     /// </summary>
-    public static IServiceCollection AddTonyaKitSignIn(this IServiceCollection services, string cookieName, string loginPath)
+    public static IServiceCollection AddTonyaKitSignIn(
+        this IServiceCollection services, string cookieName, string loginPath, string accessDeniedPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(cookieName);
         ArgumentException.ThrowIfNullOrWhiteSpace(loginPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(accessDeniedPath);
 
         // ログインのクッキーだけを使う(外部のログインや二要素認証のクッキーは、作らないので登録しない)
         services.AddAuthentication(IdentityConstants.ApplicationScheme)
@@ -114,7 +117,7 @@ public static class InfrastructureServiceCollectionExtensions
             {
                 options.Cookie.Name = cookieName;
                 options.LoginPath = loginPath;
-                options.AccessDeniedPath = loginPath;
+                options.AccessDeniedPath = accessDeniedPath;
             });
 
         new IdentityBuilder(typeof(AppUser), typeof(IdentityRole<Guid>), services)

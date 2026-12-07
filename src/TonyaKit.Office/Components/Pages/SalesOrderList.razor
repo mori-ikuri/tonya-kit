@@ -6,8 +6,11 @@
 
 <h1>受注の一覧</h1>
 
-<p>
+<p class="d-flex gap-2">
     <a class="btn btn-primary" href="sales-orders/new">受注を登録する</a>
+    <AuthorizeView Roles="@UserRole.Admin">
+        <a class="btn btn-outline-secondary" href="settings/company">会社の設定</a>
+    </AuthorizeView>
 </p>
 
 @if (orders is null)

@@ -1,0 +1,148 @@
+@page "/settings/company"
+@attribute [Authorize(Roles = UserRole.Admin)]
+@inject CompanySettingsService Settings
+@inject CompanyProfileNotifier CompanyProfile
+
+<PageTitle>会社の設定 - 事務</PageTitle>
+
+<h1>会社の設定</h1>
+
+@if (notice is not null)
+{
+    <div class="alert alert-success" role="status" data-testid="notice">@notice</div>
+}
+
+@if (error is not null)
+{
+    <div class="alert alert-danger" role="alert" data-testid="error">@error</div>
+}
+
+@if (!loaded)
+{
+    <p>読み込み中…</p>
+}
+else
+{
+    @if (version is null)
+    {
+        <p>会社の設定は、まだありません。入れて保存すると、作ります。</p>
+    }
+
+    <div class="mb-3">
+        <label for="company-name" class="form-label">会社名</label>
+        <input id="company-name" class="form-control" maxlength="@CompanySettings.CompanyNameMaxLength"
+               @bind="form.CompanyName" />
+    </div>
+    <div class="mb-3">
+        <label for="company-address" class="form-label">住所</label>
+        <input id="company-address" class="form-control" maxlength="@CompanySettings.AddressMaxLength"
+               @bind="form.Address" aria-describedby="company-address-help" />
+        <div id="company-address-help" class="form-text">郵便番号も、ここに書きます(例:〒000-0000 架空県みなも市港町1-2-3)。</div>
+    </div>
+    <div class="mb-3">
+        <label for="company-phone" class="form-label">電話</label>
+        <input id="company-phone" class="form-control" maxlength="@CompanySettings.PhoneMaxLength"
+               @bind="form.Phone" />
+    </div>
+    <div class="mb-3">
+        <label for="company-registration-number" class="form-label">登録番号</label>
+        <input id="company-registration-number" class="form-control" maxlength="@RegistrationNumberRule.Length"
+               autocapitalize="characters" spellcheck="false"
+               @bind="form.RegistrationNumber" aria-describedby="company-registration-number-help" />
+        <div id="company-registration-number-help" class="form-text">
+            適格請求書発行事業者の登録番号。T のあとに、半角の数字を13桁(例:T0000000000001)。
+        </div>
+    </div>
+    <div class="mb-3">
+        <label for="company-rounding" class="form-label">端数処理</label>
+        <select id="company-rounding" class="form-select" @bind="form.RoundingMode" aria-describedby="company-rounding-help">
+            @foreach (var mode in Enum.GetValues<RoundingMode>())
+            {
+                <option value="@mode">@DisplayFormat.Rounding(mode)</option>
+            }
+        </select>
+        <div id="company-rounding-help" class="form-text">円未満の丸め方。行の金額と、請求書の消費税額に使います。</div>
+    </div>
+
+    <button type="button" class="btn btn-primary" disabled="@busy" @onclick="SaveAsync">保存する</button>
+}
+
+<p class="mt-4">
+    <a href="sales-orders">受注の一覧に戻る</a>
+</p>
+
+@code {
+    private readonly SettingsInput form = new();
+    private RowVersion? version;
+    private bool loaded;
+    private bool busy;
+    private string? notice;
+    private string? error;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var detail = await Settings.FindAsync();
+        form.CompanyName = detail?.CompanyName ?? "";
+        form.Address = detail?.Address;
+        form.Phone = detail?.Phone;
+        form.RegistrationNumber = detail?.RegistrationNumber;
+        form.RoundingMode = detail?.RoundingMode ?? RoundingMode.Floor;
+        version = detail?.Version;
+        loaded = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        notice = null;
+        error = null;
+        try
+        {
+            var actor = (await AuthenticationState).User.ToActor();
+
+            // 画面を開いたときの版を付けて送る。その後にほかの人が更新していたら、「ぶつかった」が返り、何も変わらない
+            var saved = await Settings.SaveAsync(
+                new CompanySettingsUpdate(
+                    version, form.CompanyName, form.Address, form.Phone, form.RegistrationNumber, form.RoundingMode),
+                actor);
+            if (saved.IsFailure)
+            {
+                // 理由を出すだけにする。打った中身は消さず、自動では読み直さない
+                error = saved.Error.Message;
+                return;
+            }
+
+            // 保存した中身を読み直す(版も新しくなるので、続けて保存できる)。上の帯の会社名も読み直す
+            await LoadAsync();
+            await CompanyProfile.NotifyChangedAsync();
+            notice = "保存しました。ほかのアプリの会社名は、次に画面を開いたときに変わります。";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private sealed class SettingsInput
+    {
+        public string CompanyName { get; set; } = "";
+
+        public string? Address { get; set; }
+
+        public string? Phone { get; set; }
+
+        public string? RegistrationNumber { get; set; }
+
+        public RoundingMode RoundingMode { get; set; } = RoundingMode.Floor;
+    }
+}

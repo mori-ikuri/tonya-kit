@@ -1,4 +1,5 @@
 using System.Globalization;
+using TonyaKit.Domain;
 using TonyaKit.Domain.Sales;
 
 namespace TonyaKit.Web.Shared;
@@ -18,6 +19,15 @@ public static class DisplayFormat
     /// <summary>単価(税抜)。小数は、あるときだけ2桁まで出す。</summary>
     public static string UnitPrice(decimal unitPrice) =>
         unitPrice.ToString("#,0.##", CultureInfo.InvariantCulture) + "円";
+
+    /// <summary>端数処理の名前。</summary>
+    public static string Rounding(RoundingMode mode) => mode switch
+    {
+        RoundingMode.Floor => "切り捨て",
+        RoundingMode.HalfUp => "四捨五入",
+        RoundingMode.Ceiling => "切り上げ",
+        _ => mode.ToString(),
+    };
 
     public static string Status(SalesOrderStatus status) => status switch
     {

@@ -28,4 +28,7 @@ public static class ApplicationErrors
 
     public static readonly Error AppNotAllowed =
         new("auth.app_not_allowed", "この利用者は、このアプリを使えません。");
+
+    public static readonly Error AdminOnly =
+        new("auth.admin_only", "この操作は、管理者だけができます。");
 }

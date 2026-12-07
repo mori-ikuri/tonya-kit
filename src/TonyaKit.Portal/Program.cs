@@ -8,7 +8,7 @@ var profile = AppProfile.Portal;
 
 builder.Services.AddTonyaKitApplication();
 builder.Services.AddTonyaKitInfrastructure(builder.Configuration, builder.Environment);
-builder.Services.AddTonyaKitSignIn(profile.SignInCookieName, AppRoutes.Login);
+builder.Services.AddTonyaKitSignIn(profile.SignInCookieName, AppRoutes.Login, AppRoutes.AccessDenied);
 builder.Services.AddTonyaKitWeb(profile);
 
 builder.Services.AddRazorComponents()

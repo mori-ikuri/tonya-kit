@@ -1,18 +1,23 @@
 using Microsoft.EntityFrameworkCore;
 using TonyaKit.Application;
+using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
+using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
 using TonyaKit.Infrastructure.Persistence.Configurations;
 
 namespace TonyaKit.Infrastructure.Persistence;
 
 /// <summary>EF Core を使った、作業のまとまり。1つのユースケースにつき、1つの DbContext を使う。</summary>
-internal sealed class EfUnitOfWork(TonyaKitDbContext db) : IUnitOfWork, ISalesOrderRepository, IShipmentRepository
+internal sealed class EfUnitOfWork(TonyaKitDbContext db)
+    : IUnitOfWork, ISalesOrderRepository, IShipmentRepository, ICompanySettingsRepository
 {
     public ISalesOrderRepository SalesOrders => this;
 
     public IShipmentRepository Shipments => this;
+
+    public ICompanySettingsRepository CompanySettings => this;
 
     Task<SalesOrder?> ISalesOrderRepository.FindAsync(Guid id, CancellationToken cancellationToken) =>
         db.SalesOrders.SingleOrDefaultAsync(order => order.Id == id, cancellationToken);
@@ -27,6 +32,15 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db) : IUnitOfWork, ISalesOr
         db.Shipments.SingleOrDefaultAsync(shipment => shipment.Id == id, cancellationToken);
 
     void IShipmentRepository.Add(Shipment shipment) => db.Shipments.Add(shipment);
+
+    // 会社の設定は1件だけ持つ(MasterDataQueries と同じ選び方にする)
+    Task<CompanySettings?> ICompanySettingsRepository.FindAsync(CancellationToken cancellationToken) =>
+        db.CompanySettings.OrderBy(settings => settings.Id).FirstOrDefaultAsync(cancellationToken);
+
+    void ICompanySettingsRepository.Add(CompanySettings settings) => db.CompanySettings.Add(settings);
+
+    RowVersion ICompanySettingsRepository.VersionOf(CompanySettings settings) =>
+        new(db.Entry(settings).Property<uint>(ConfigurationExtensions.VersionPropertyName).CurrentValue);
 
     public async Task<Result> SaveChangesAsync(CancellationToken cancellationToken = default)
     {

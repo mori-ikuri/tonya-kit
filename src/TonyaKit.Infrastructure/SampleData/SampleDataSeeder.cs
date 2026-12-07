@@ -35,7 +35,7 @@ internal sealed class SampleDataSeeder(
         if (!await db.CompanySettings.AnyAsync(cancellationToken))
         {
             db.CompanySettings.Add(
-                CompanySettings.Create(Guid.CreateVersion7(), SampleDataSet.CompanyName).Value);
+                CompanySettings.Create(Guid.CreateVersion7(), SampleDataSet.CompanySettings).Value);
         }
 
         var customerCodes = await db.Customers.Select(customer => customer.Code).ToListAsync(cancellationToken);

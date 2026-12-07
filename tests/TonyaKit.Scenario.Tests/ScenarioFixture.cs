@@ -1,4 +1,5 @@
 using Microsoft.Playwright;
+using Npgsql;
 using TonyaKit.Infrastructure.Clock;
 using TonyaKit.Tests.Shared;
 
@@ -150,6 +151,19 @@ public sealed class ScenarioFixture : IAsyncLifetime
         {
             Clock.Reset();
         }
+    }
+
+    /// <summary>
+    /// テストのDBに、SQLをじかに打つ。筋書きのあとの片付け(変えた見本データを戻す)だけに使う。
+    /// 筋書きの中身は、画面から操作する。
+    /// </summary>
+    public async Task ExecuteSqlAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(_database.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
     }
 
     /// <summary>新しいブラウザ(クッキーが空。ほかのものとは、クッキーを分ける)を開く。</summary>

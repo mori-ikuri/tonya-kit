@@ -60,7 +60,7 @@ public class MasterDataTests
     [Fact(DisplayName = "会社の設定は、会社名がなければ作れない")]
     public void CompanySettings_Create_RequiresName()
     {
-        Assert.True(CompanySettings.Create(Guid.CreateVersion7(), "見本の会社").IsSuccess);
-        Assert.Equal(MasterDataErrors.NameRequired, CompanySettings.Create(Guid.CreateVersion7(), "").Error);
+        Assert.True(CompanySettings.Create(Guid.CreateVersion7(), new("見本の会社")).IsSuccess);
+        Assert.Equal(MasterDataErrors.NameRequired, CompanySettings.Create(Guid.CreateVersion7(), new("")).Error);
     }
 }

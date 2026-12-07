@@ -1,3 +1,4 @@
+using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
 
@@ -12,6 +13,8 @@ public interface IUnitOfWork : IAsyncDisposable
     ISalesOrderRepository SalesOrders { get; }
 
     IShipmentRepository Shipments { get; }
+
+    ICompanySettingsRepository CompanySettings { get; }
 
     /// <summary>
     /// 変更をまとめて保存する。

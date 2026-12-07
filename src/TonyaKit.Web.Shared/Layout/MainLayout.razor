@@ -1,7 +1,9 @@
 @inherits LayoutComponentBase
+@implements IDisposable
 @inject AppProfile Profile
 @inject MasterDataService MasterData
 @inject TimeProvider Clock
+@inject CompanyProfileNotifier CompanyProfile
 
 <div class="tk-page @Profile.CssClass">
     <header class="tk-header">
@@ -39,8 +41,23 @@
     {
         today = JapanCalendar.DateOf(Clock.GetUtcNow());
 
-        // 会社名は、コードに埋め込まず、会社の設定から読む
+        // 「会社の設定」の画面で保存したら、会社名を読み直す
+        CompanyProfile.Changed += OnCompanyProfileChangedAsync;
+        await LoadCompanyNameAsync();
+    }
+
+    // 会社名は、コードに埋め込まず、会社の設定から読む
+    private async Task LoadCompanyNameAsync()
+    {
         var profile = await MasterData.FindCompanyProfileAsync();
         companyName = profile?.CompanyName ?? "(会社名が、まだ設定されていません)";
     }
+
+    private async Task OnCompanyProfileChangedAsync()
+    {
+        await LoadCompanyNameAsync();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose() => CompanyProfile.Changed -= OnCompanyProfileChangedAsync;
 }

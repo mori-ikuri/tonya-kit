@@ -7,7 +7,15 @@
                 <p>確かめています…</p>
             </Authorizing>
             <NotAuthorized>
-                <RedirectToLogin />
+                @if (context.User.Identity?.IsAuthenticated == true)
+                {
+                    @* ログインしているが、その画面を開ける役ではない(管理者だけの画面など)。ログインの画面には送らない *@
+                    <AccessDeniedMessage />
+                }
+                else
+                {
+                    <RedirectToLogin />
+                }
             </NotAuthorized>
         </AuthorizeRouteView>
         <FocusOnNavigate RouteData="routeData" Selector="h1" />

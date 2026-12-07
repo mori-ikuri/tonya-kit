@@ -12,6 +12,7 @@ public static class WebServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(profile);
 
         services.AddSingleton(profile);
+        services.AddScoped<CompanyProfileNotifier>();
         services.AddCascadingAuthenticationState();
 
         // [Authorize] のついた画面は、そのアプリを使える役の利用者だけを通す。
