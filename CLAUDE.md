@@ -54,6 +54,7 @@
 | テスト(筋書きだけ) | `dotnet test tests/TonyaKit.Scenario.Tests` |
 | DBの準備 | `dotnet run --project tools/TonyaKit.DevTools -- prepare-db` |
 | 起動(3つのアプリ) | `dotnet run --project tools/TonyaKit.DevTools -- start` |
+| 在庫を足す(開発の環境だけ) | `dotnet run --project tools/TonyaKit.DevTools -- add-stock <商品コード> <数量>` |
 | マイグレーションを足す | `dotnet tool restore` のあとに `dotnet ef migrations add <名前> --project src/TonyaKit.Infrastructure` |
 
 - ビルドと単体のテストのほかは、PostgreSQL が要る。クラウドの作業場は、始めるたびに新しくなるので、最初に次の2つを打つ(2つめは、開発用の利用者を作る。見本の値)。
@@ -61,6 +62,7 @@
   - `sudo -u postgres psql -c "CREATE ROLE tonyakit LOGIN CREATEDB PASSWORD 'tonyakit_dev_only'"`
 - CIと同じ確かめ方にするときは、`dotnet build --configuration Release -warnaserror` でビルドし、テストにも `--configuration Release` を付ける。
 - 起動したアプリは、事務が 5101、倉庫が 5102、取引先の窓口が 5103 番で動く。止めるときは Ctrl+C。
+- 時計を差し替えるとき(開発の環境だけ)は、時差つきの日時を1行書いたファイル(例:`2027-01-04T09:00:00+09:00`)を作り、その場所(フルパス)を環境変数 `Clock__File` に入れてから起こす(例:`Clock__File="$HOME/tonyakit-clock.txt" dotnet run --project tools/TonyaKit.DevTools -- start`)。ファイルを書き換えると日付が変わり、消すと本物の時計に戻る。くわしくは `README.md` の「動かし方」。
 - 筋書きのテストのブラウザは、環境変数 `CHROME_PATH` があればそのChrome、なければ Playwright の Chromium を使う。
 
 ## 置かないもの
