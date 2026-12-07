@@ -38,15 +38,19 @@ internal sealed class AppProcess : IAsyncDisposable
         }
     }
 
-    /// <summary>アプリを起こし、つなげるようになるまで待つ。</summary>
-    public static async Task<AppProcess> StartAsync(string name, string assemblyPath, string connectionString)
+    /// <summary>
+    /// アプリを起こし、つなげるようになるまで待つ。
+    /// 開発と同じく http で動かす。環境変数(DBの接続先・時計のファイルなど)は、呼ぶ側が渡す。
+    /// </summary>
+    public static async Task<AppProcess> StartAsync(
+        string name, string assemblyPath, IReadOnlyDictionary<string, string> environment)
     {
         var startInfo = DotNet(assemblyPath);
-
-        // 開発と同じく http で動かす。DBは、このテストのためのものにつなぐ
-        startInfo.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
         startInfo.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
-        startInfo.Environment["ConnectionStrings__Default"] = connectionString;
+        foreach (var (key, value) in environment)
+        {
+            startInfo.Environment[key] = value;
+        }
 
         var app = new AppProcess(name, new Process { StartInfo = startInfo, EnableRaisingEvents = true });
         app.Start();

@@ -6,8 +6,14 @@ namespace TonyaKit.Web.Shared;
 /// <summary>画面に出すときの書き方。サーバーの言葉の設定に左右されないように、ここで決める。</summary>
 public static class DisplayFormat
 {
+    private static readonly string[] JapaneseWeekdays = ["日", "月", "火", "水", "木", "金", "土"];
+
     public static string Date(DateOnly date) =>
         date.ToString("yyyy'/'MM'/'dd", CultureInfo.InvariantCulture);
+
+    /// <summary>曜日つきの日付(例:2027/01/04(月))。</summary>
+    public static string DateWithWeekday(DateOnly date) =>
+        $"{Date(date)}({JapaneseWeekdays[(int)date.DayOfWeek]})";
 
     /// <summary>単価(税抜)。小数は、あるときだけ2桁まで出す。</summary>
     public static string UnitPrice(decimal unitPrice) =>

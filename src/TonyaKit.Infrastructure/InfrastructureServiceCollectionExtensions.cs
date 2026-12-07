@@ -2,12 +2,14 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using TonyaKit.Application;
 using TonyaKit.Application.Auth;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 using TonyaKit.Infrastructure.Auth;
+using TonyaKit.Infrastructure.Clock;
 using TonyaKit.Infrastructure.Persistence;
 using TonyaKit.Infrastructure.SampleData;
 
@@ -38,7 +40,34 @@ public static class InfrastructureServiceCollectionExtensions
             connectionString = DevelopmentDefaults.ConnectionString;
         }
 
+        services.AddTonyaKitClock(configuration, environment);
         return services.AddTonyaKitInfrastructure(connectionString);
+    }
+
+    /// <summary>
+    /// 今の時刻を返す時計(TimeProvider)を登録する。ふつうは本物の時計。
+    /// 開発の環境で、構成の Clock:File にファイルの場所があるときだけ、そのファイルの日時を返す時計に差し替える
+    /// (<see cref="DevelopmentClock"/>)。開発の環境のほかでは、構成があっても差し替えない(本番で時刻を偽れないようにするため)。
+    /// すでに登録してある時計(Application が入れる本物の時計)も、差し替える。
+    /// </summary>
+    public static IServiceCollection AddTonyaKitClock(
+        this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(environment);
+
+        var file = configuration[DevelopmentClock.ConfigurationKey];
+        if (environment.IsDevelopment() && !string.IsNullOrWhiteSpace(file))
+        {
+            services.Replace(ServiceDescriptor.Singleton<TimeProvider>(
+                new FileTimeProvider(Path.GetFullPath(file), TimeProvider.System)));
+        }
+        else
+        {
+            services.TryAddSingleton(TimeProvider.System);
+        }
+
+        return services;
     }
 
     /// <summary>DBと、Application の口の実装を登録する(接続先を、じかに渡す形)。</summary>

@@ -1,4 +1,5 @@
 using Microsoft.Playwright;
+using TonyaKit.Infrastructure.Clock;
 using TonyaKit.Tests.Shared;
 
 namespace TonyaKit.Scenario.Tests;
@@ -11,11 +12,28 @@ public sealed class ScenarioFixture : IAsyncLifetime
 {
     private readonly TestDatabase _database = new();
     private readonly List<AppProcess> _apps = [];
+
+    // 時計のファイルなど、このテストのあいだだけ使うものの置き場所。終わったら消す
+    private readonly string _workDirectory =
+        Path.Combine(Path.GetTempPath(), $"tonyakit-scenario-{Guid.NewGuid():N}");
+
     private IPlaywright? _playwright;
     private IBrowser? _browser;
 
+    public ScenarioFixture()
+    {
+        Directory.CreateDirectory(_workDirectory);
+        Clock = new ScenarioClock(Path.Combine(_workDirectory, "clock.txt"));
+    }
+
     /// <summary>うまくいかなかったときに見るもの(画面の写しと、アプリの記録)の置き場所。</summary>
     public static string ArtifactsDirectory { get; } = Path.Combine(AppContext.BaseDirectory, "scenario-artifacts");
+
+    /// <summary>
+    /// 3つのアプリと開発の道具が使う時計。ふだんは本物の時計で、日付を決めた筋書きの間だけ、決めた日付になる。
+    /// 筋書きが終わるたびに、本物の時計に戻す(<see cref="RunAsync(string, Func{IPage, Task})"/>)。
+    /// </summary>
+    public ScenarioClock Clock { get; }
 
     public string OfficeUrl { get; private set; } = "";
 
@@ -32,11 +50,7 @@ public sealed class ScenarioFixture : IAsyncLifetime
                 "prepare-db",
                 RepositoryLayout.AssemblyPath("tools/TonyaKit.DevTools", "TonyaKit.DevTools"),
                 ["prepare-db"],
-                new Dictionary<string, string>
-                {
-                    ["DOTNET_ENVIRONMENT"] = "Development",
-                    ["ConnectionStrings__Default"] = _database.ConnectionString,
-                });
+                SharedEnvironment("DOTNET_ENVIRONMENT"));
 
             var office = StartAppAsync("office", "TonyaKit.Office");
             var warehouse = StartAppAsync("warehouse", "TonyaKit.Warehouse");
@@ -79,6 +93,11 @@ public sealed class ScenarioFixture : IAsyncLifetime
 
         _apps.Clear();
         await _database.DisposeAsync();
+
+        if (Directory.Exists(_workDirectory))
+        {
+            Directory.Delete(_workDirectory, recursive: true);
+        }
     }
 
     /// <summary>
@@ -98,6 +117,11 @@ public sealed class ScenarioFixture : IAsyncLifetime
         {
             await SaveScreenshotAsync(page, name);
             throw;
+        }
+        finally
+        {
+            // 日付を決めた筋書きのあとも、次の筋書きは本物の時計で始める
+            Clock.Reset();
         }
     }
 
@@ -121,6 +145,10 @@ public sealed class ScenarioFixture : IAsyncLifetime
             await SaveScreenshotAsync(first, $"{name}-1");
             await SaveScreenshotAsync(second, $"{name}-2");
             throw;
+        }
+        finally
+        {
+            Clock.Reset();
         }
     }
 
@@ -149,10 +177,21 @@ public sealed class ScenarioFixture : IAsyncLifetime
         });
     }
 
+    /// <summary>
+    /// 3つのアプリと開発の道具に、同じものを渡す環境変数。開発の環境で動かし、DBは、このテストのためのものにつなぐ。
+    /// 時計は、同じファイルを渡しておく(ファイルが無い間は、本物の時計)。
+    /// </summary>
+    private Dictionary<string, string> SharedEnvironment(string environmentVariable) => new()
+    {
+        [environmentVariable] = "Development",
+        ["ConnectionStrings__Default"] = _database.ConnectionString,
+        [DevelopmentClock.EnvironmentVariable] = Clock.Path,
+    };
+
     private async Task<AppProcess> StartAppAsync(string name, string project)
     {
         var app = await AppProcess.StartAsync(
-            name, RepositoryLayout.AssemblyPath($"src/{project}", project), _database.ConnectionString);
+            name, RepositoryLayout.AssemblyPath($"src/{project}", project), SharedEnvironment("ASPNETCORE_ENVIRONMENT"));
 
         lock (_apps)
         {
