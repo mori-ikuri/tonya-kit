@@ -3,11 +3,13 @@ using Npgsql;
 using TonyaKit.Application;
 using TonyaKit.Application.Audit;
 using TonyaKit.Application.Documents;
+using TonyaKit.Application.Inventory;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Audit;
 using TonyaKit.Domain.Documents;
+using TonyaKit.Domain.Inventory;
 using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
 using TonyaKit.Infrastructure.Persistence.Configurations;
@@ -20,6 +22,7 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
         ISalesOrderRepository,
         IShipmentRepository,
         ICompanySettingsRepository,
+        IStockRepository,
         IStoredDocumentRepository,
         IAuditLogRepository
 {
@@ -32,6 +35,8 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     public IShipmentRepository Shipments => this;
 
     public ICompanySettingsRepository CompanySettings => this;
+
+    public IStockRepository Stock => this;
 
     public IStoredDocumentRepository StoredDocuments => this;
 
@@ -59,6 +64,24 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
 
     RowVersion ICompanySettingsRepository.VersionOf(CompanySettings settings) =>
         new(db.Entry(settings).Property<uint>(ConfigurationExtensions.VersionPropertyName).CurrentValue);
+
+    async Task<Guid?> IStockRepository.FindProductIdAsync(string productCode, CancellationToken cancellationToken) =>
+        await db.Products
+            .Where(product => product.Code == productCode)
+            .Select(product => (Guid?)product.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+
+    // 棚も、いっしょに読み出す(AutoInclude)
+    Task<Warehouse?> IStockRepository.FindDefaultWarehouseAsync(CancellationToken cancellationToken) =>
+        db.Warehouses.OrderBy(warehouse => warehouse.Code).FirstOrDefaultAsync(cancellationToken);
+
+    async Task<IReadOnlyList<StockLevel>> IStockRepository.ListStockLevelsAsync(
+        Guid productId, Guid warehouseId, CancellationToken cancellationToken) =>
+        await db.StockLevels
+            .Where(level => level.ProductId == productId && level.WarehouseId == warehouseId)
+            .ToListAsync(cancellationToken);
+
+    void IStockRepository.Add(StockLevel stockLevel) => db.StockLevels.Add(stockLevel);
 
     // 版も、いっしょに読み出す(AutoInclude)
     Task<StoredDocument?> IStoredDocumentRepository.FindAsync(Guid id, CancellationToken cancellationToken) =>

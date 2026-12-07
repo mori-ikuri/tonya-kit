@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TonyaKit.Application.Documents;
+using TonyaKit.Application.Inventory;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 
@@ -20,6 +21,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddScoped<MasterDataService>();
         services.AddScoped<CompanySettingsService>();
         services.AddScoped<StoredDocumentService>();
+        services.AddScoped<StockService>();
 
         return services;
     }

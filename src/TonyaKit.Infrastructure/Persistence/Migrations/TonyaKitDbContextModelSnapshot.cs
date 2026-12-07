@@ -349,6 +349,161 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                     b.ToTable("stored_document_versions", (string)null);
                 });
 
+            modelBuilder.Entity("TonyaKit.Domain.Inventory.Location", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("code");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("warehouse_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_locations");
+
+                    b.HasIndex("WarehouseId", "Code")
+                        .IsUnique()
+                        .HasDatabaseName("ix_locations_warehouse_id_code");
+
+                    b.ToTable("locations", (string)null);
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.Inventory.StockLevel", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("AllocatedQuantity")
+                        .HasColumnType("integer")
+                        .HasColumnName("allocated_quantity");
+
+                    b.Property<Guid>("LocationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("location_id");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("product_id");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer")
+                        .HasColumnName("quantity");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("warehouse_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_stock_levels");
+
+                    b.HasIndex("LocationId")
+                        .HasDatabaseName("ix_stock_levels_location_id");
+
+                    b.HasIndex("WarehouseId")
+                        .HasDatabaseName("ix_stock_levels_warehouse_id");
+
+                    b.HasIndex("ProductId", "WarehouseId", "LocationId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_stock_levels_product_id_warehouse_id_location_id");
+
+                    b.ToTable("stock_levels", (string)null);
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.Inventory.StockMovement", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("note");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer")
+                        .HasColumnName("quantity");
+
+                    b.Property<Guid>("StockLevelId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("stock_level_id");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("type");
+
+                    b.HasKey("Id")
+                        .HasName("pk_stock_movements");
+
+                    b.HasIndex("OccurredAt")
+                        .HasDatabaseName("ix_stock_movements_occurred_at");
+
+                    b.HasIndex("StockLevelId")
+                        .HasDatabaseName("ix_stock_movements_stock_level_id");
+
+                    b.ToTable("stock_movements", (string)null);
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.Inventory.Warehouse", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("code");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("name");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("pk_warehouses");
+
+                    b.HasIndex("Code")
+                        .IsUnique()
+                        .HasDatabaseName("ix_warehouses_code");
+
+                    b.ToTable("warehouses", (string)null);
+                });
+
             modelBuilder.Entity("TonyaKit.Domain.MasterData.CompanySettings", b =>
                 {
                     b.Property<Guid>("Id")
@@ -864,6 +1019,50 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_stored_document_versions_stored_documents_stored_document_id");
                 });
 
+            modelBuilder.Entity("TonyaKit.Domain.Inventory.Location", b =>
+                {
+                    b.HasOne("TonyaKit.Domain.Inventory.Warehouse", null)
+                        .WithMany("Locations")
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_locations_warehouses_warehouse_id");
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.Inventory.StockLevel", b =>
+                {
+                    b.HasOne("TonyaKit.Domain.Inventory.Location", null)
+                        .WithMany()
+                        .HasForeignKey("LocationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stock_levels_locations_location_id");
+
+                    b.HasOne("TonyaKit.Domain.MasterData.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stock_levels_products_product_id");
+
+                    b.HasOne("TonyaKit.Domain.Inventory.Warehouse", null)
+                        .WithMany()
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stock_levels_warehouses_warehouse_id");
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.Inventory.StockMovement", b =>
+                {
+                    b.HasOne("TonyaKit.Domain.Inventory.StockLevel", null)
+                        .WithMany("Movements")
+                        .HasForeignKey("StockLevelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stock_movements_stock_levels_stock_level_id");
+                });
+
             modelBuilder.Entity("TonyaKit.Domain.MasterData.CustomerPrice", b =>
                 {
                     b.HasOne("TonyaKit.Domain.MasterData.Customer", null)
@@ -976,6 +1175,16 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("TonyaKit.Domain.Documents.StoredDocument", b =>
                 {
                     b.Navigation("Versions");
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.Inventory.StockLevel", b =>
+                {
+                    b.Navigation("Movements");
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.Inventory.Warehouse", b =>
+                {
+                    b.Navigation("Locations");
                 });
 
             modelBuilder.Entity("TonyaKit.Domain.MasterData.Customer", b =>

@@ -17,6 +17,12 @@ public static class ApplicationErrors
     public static readonly Error ProductNotFound =
         new("product.not_found", "商品が見つかりません。");
 
+    public static readonly Error WarehouseNotFound =
+        new("warehouse.not_found", "倉庫がありません。先に倉庫を入れてください。");
+
+    public static readonly Error LocationNotFound =
+        new("location.not_found", "倉庫に棚がありません。先に棚を入れてください。");
+
     public static readonly Error Conflict =
         new("common.conflict", "ほかの人が先に更新しました。画面を読み込み直して、もう一度試してください。");
 

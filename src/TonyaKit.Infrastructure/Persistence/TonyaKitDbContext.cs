@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using TonyaKit.Domain.Audit;
 using TonyaKit.Domain.Documents;
+using TonyaKit.Domain.Inventory;
 using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
 using TonyaKit.Domain.Tax;
@@ -26,6 +27,14 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
     public DbSet<Product> Products => Set<Product>();
 
     public DbSet<CustomerPrice> CustomerPrices => Set<CustomerPrice>();
+
+    public DbSet<Warehouse> Warehouses => Set<Warehouse>();
+
+    public DbSet<Location> Locations => Set<Location>();
+
+    public DbSet<StockLevel> StockLevels => Set<StockLevel>();
+
+    public DbSet<StockMovement> StockMovements => Set<StockMovement>();
 
     public DbSet<SalesOrder> SalesOrders => Set<SalesOrder>();
 
