@@ -21,7 +21,11 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
 
     public DbSet<Customer> Customers => Set<Customer>();
 
+    public DbSet<ShipTo> ShipTos => Set<ShipTo>();
+
     public DbSet<Product> Products => Set<Product>();
+
+    public DbSet<CustomerPrice> CustomerPrices => Set<CustomerPrice>();
 
     public DbSet<SalesOrder> SalesOrders => Set<SalesOrder>();
 

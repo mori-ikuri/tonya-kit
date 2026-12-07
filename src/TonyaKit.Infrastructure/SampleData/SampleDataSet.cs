@@ -23,27 +23,53 @@ internal static class SampleDataSet
         RegistrationNumber: "T0000000000001",
         RoundingMode: RoundingMode.Floor);
 
-    /// <summary>得意先。筋書き(docs/04-scenario.md)の、得意先A・B・C に当たる。</summary>
+    /// <summary>
+    /// 得意先。筋書き(docs/04-scenario.md)の、得意先A・B・C に当たる。
+    /// 得意先A=20日締め/得意先B=月末締め/得意先C=都度請求。回収の期日は、どれも翌月の末日。
+    /// </summary>
     public static readonly IReadOnlyList<SampleCustomer> Customers =
     [
-        new("C0001", "みなも東町ストア"), // 得意先A(小売店)
-        new("C0002", "食堂みなも亭"),     // 得意先B(飲食店)
-        new("C0003", "みなも西口商店"),   // 得意先C(小売店)
+        // 得意先A(小売店)
+        new(
+            "C0001",
+            "みなも東町ストア",
+            BillingMethod.Closing,
+            DayOfMonth.Of(20).Value,
+            CollectionDue.EndOfNextMonth,
+            new ShipToInput("本店", "〒000-0000 架空県みなも市東町1-1", "000-0000-0000")),
+
+        // 得意先B(飲食店)
+        new(
+            "C0002",
+            "食堂みなも亭",
+            BillingMethod.Closing,
+            DayOfMonth.EndOfMonth,
+            CollectionDue.EndOfNextMonth,
+            new ShipToInput("本店", "〒000-0000 架空県みなも市港町2-5", "000-0000-0000")),
+
+        // 得意先C(小売店)
+        new(
+            "C0003",
+            "みなも西口商店",
+            BillingMethod.PerSale,
+            null,
+            CollectionDue.EndOfNextMonth,
+            new ShipToInput("本店", "〒000-0000 架空県みなも市西口3-8", "000-0000-0000")),
     ];
 
-    /// <summary>商品。飲食料品は軽減(8%)、酒類と日用雑貨は標準(10%)。単価は税抜。</summary>
+    /// <summary>商品。飲食料品は軽減(8%)、酒類と日用雑貨は標準(10%)。単価は税抜。入数は、1ケースに入るバラの数。</summary>
     public static readonly IReadOnlyList<SampleProduct> Products =
     [
-        new("P0001", "緑茶 500ml", TaxCategory.Reduced, 89.50m),
-        new("P0002", "麦茶 2L", TaxCategory.Reduced, 158m),
-        new("P0003", "食塩 1kg", TaxCategory.Reduced, 128m),
-        new("P0004", "上白糖 1kg", TaxCategory.Reduced, 228m),
-        new("P0005", "濃口しょうゆ 1L", TaxCategory.Reduced, 298m),
-        new("P0006", "サラダ油 1kg", TaxCategory.Reduced, 398m),
-        new("P0007", "清酒 1.8L", TaxCategory.Standard, 1980m),
-        new("P0008", "食器用洗剤 詰替", TaxCategory.Standard, 178m),
-        new("P0009", "ティッシュペーパー 5箱", TaxCategory.Standard, 328m),
-        new("P0010", "食品用ラップ 30cm", TaxCategory.Standard, 198m),
+        new("P0001", "緑茶 500ml", TaxCategory.Reduced, 89.50m, 24),
+        new("P0002", "麦茶 2L", TaxCategory.Reduced, 158m, 6),
+        new("P0003", "食塩 1kg", TaxCategory.Reduced, 128m, 20),
+        new("P0004", "上白糖 1kg", TaxCategory.Reduced, 228m, 20),
+        new("P0005", "濃口しょうゆ 1L", TaxCategory.Reduced, 298m, 12),
+        new("P0006", "サラダ油 1kg", TaxCategory.Reduced, 398m, 10),
+        new("P0007", "清酒 1.8L", TaxCategory.Standard, 1980m, 6),
+        new("P0008", "食器用洗剤 詰替", TaxCategory.Standard, 178m, 24),
+        new("P0009", "ティッシュペーパー 5箱", TaxCategory.Standard, 328m, 12),
+        new("P0010", "食品用ラップ 30cm", TaxCategory.Standard, 198m, 30),
     ];
 
     /// <summary>税率の表。標準10%・軽減8%。どちらも 2019-10-01 から。</summary>
@@ -64,9 +90,18 @@ internal static class SampleDataSet
     ];
 }
 
-internal sealed record SampleCustomer(string Code, string Name);
+internal sealed record SampleCustomer(
+    string Code,
+    string Name,
+    BillingMethod BillingMethod,
+    DayOfMonth? ClosingDay,
+    CollectionDue CollectionDue,
+    ShipToInput ShipTo)
+{
+    public CustomerInput ToInput() => new(Code, Name, BillingMethod, ClosingDay, CollectionDue);
+}
 
-internal sealed record SampleProduct(string Code, string Name, TaxCategory TaxCategory, decimal UnitPrice);
+internal sealed record SampleProduct(string Code, string Name, TaxCategory TaxCategory, decimal UnitPrice, int UnitsPerCase);
 
 internal sealed record SampleTaxRate(TaxCategory TaxCategory, DateOnly EffectiveFrom, decimal Percent);
 

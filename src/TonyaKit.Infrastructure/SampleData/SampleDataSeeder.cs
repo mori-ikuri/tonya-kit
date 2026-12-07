@@ -41,14 +41,15 @@ internal sealed class SampleDataSeeder(
         var customerCodes = await db.Customers.Select(customer => customer.Code).ToListAsync(cancellationToken);
         foreach (var sample in SampleDataSet.Customers.Where(sample => !customerCodes.Contains(sample.Code)))
         {
-            db.Customers.Add(Customer.Create(Guid.CreateVersion7(), sample.Code, sample.Name).Value);
+            db.Customers.Add(
+                Customer.Create(Guid.CreateVersion7(), sample.ToInput(), Guid.CreateVersion7(), sample.ShipTo).Value);
         }
 
         var productCodes = await db.Products.Select(product => product.Code).ToListAsync(cancellationToken);
         foreach (var sample in SampleDataSet.Products.Where(sample => !productCodes.Contains(sample.Code)))
         {
-            db.Products.Add(
-                Product.Create(Guid.CreateVersion7(), sample.Code, sample.Name, sample.TaxCategory, sample.UnitPrice).Value);
+            db.Products.Add(Product.Create(
+                Guid.CreateVersion7(), sample.Code, sample.Name, sample.TaxCategory, sample.UnitPrice, sample.UnitsPerCase).Value);
         }
 
         var taxRates = await db.TaxRates

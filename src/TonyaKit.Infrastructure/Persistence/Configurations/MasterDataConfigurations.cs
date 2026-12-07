@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using TonyaKit.Domain.MasterData;
 
 namespace TonyaKit.Infrastructure.Persistence.Configurations;
@@ -21,13 +22,69 @@ internal sealed class CompanySettingsConfiguration : IEntityTypeConfiguration<Co
 
 internal sealed class CustomerConfiguration : IEntityTypeConfiguration<Customer>
 {
+    /// <summary>月の中の日は、1〜28 か、末日の 31 の数で持つ。</summary>
+    private static readonly ValueConverter<DayOfMonth, int> DayOfMonthConverter =
+        new(day => day.Value, value => DayOfMonth.FromValue(value));
+
     public void Configure(EntityTypeBuilder<Customer> builder)
     {
         builder.HasKey(customer => customer.Id);
         builder.Property(customer => customer.Id).ValueGeneratedNever();
         builder.Property(customer => customer.Code).HasMaxLength(20);
         builder.Property(customer => customer.Name).HasMaxLength(200);
+        builder.Property(customer => customer.BillingMethod).HasConversion<string>().HasMaxLength(20);
+        builder.Property(customer => customer.ClosingDay).HasConversion(DayOfMonthConverter);
+
+        // 回収の期日は、得意先の表の2つの列に持つ
+        builder.ComplexProperty(customer => customer.CollectionDue, due =>
+        {
+            due.Property(collection => collection.MonthsAfter).HasColumnName("collection_months_after");
+            due.Property(collection => collection.Day).HasConversion(DayOfMonthConverter).HasColumnName("collection_day");
+        });
+
         builder.HasIndex(customer => customer.Code).IsUnique();
+        builder.UseXminAsConcurrencyToken();
+
+        // 納品先は、得意先といっしょに読み出す。ほかの伝票(受注など)からも、Id で指せるように、別の表にする
+        builder.HasMany(customer => customer.ShipTos)
+            .WithOne()
+            .HasForeignKey(shipTo => shipTo.CustomerId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.Navigation(customer => customer.ShipTos).AutoInclude();
+    }
+}
+
+internal sealed class ShipToConfiguration : IEntityTypeConfiguration<ShipTo>
+{
+    public void Configure(EntityTypeBuilder<ShipTo> builder)
+    {
+        builder.HasKey(shipTo => shipTo.Id);
+        builder.Property(shipTo => shipTo.Id).ValueGeneratedNever();
+        builder.Property(shipTo => shipTo.Name).HasMaxLength(ShipTo.NameMaxLength);
+        builder.Property(shipTo => shipTo.Address).HasMaxLength(ShipTo.AddressMaxLength);
+        builder.Property(shipTo => shipTo.Phone).HasMaxLength(ShipTo.PhoneMaxLength);
+        builder.UseXminAsConcurrencyToken();
+    }
+}
+
+internal sealed class CustomerPriceConfiguration : IEntityTypeConfiguration<CustomerPrice>
+{
+    public void Configure(EntityTypeBuilder<CustomerPrice> builder)
+    {
+        builder.HasKey(price => price.Id);
+        builder.Property(price => price.Id).ValueGeneratedNever();
+        builder.Property(price => price.UnitPrice).HasPrecision(12, 2);
+
+        // 得意先と商品の組み合わせごとに、1つだけ
+        builder.HasIndex(price => new { price.CustomerId, price.ProductId }).IsUnique();
+        builder.HasOne<Customer>()
+            .WithMany()
+            .HasForeignKey(price => price.CustomerId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Product>()
+            .WithMany()
+            .HasForeignKey(price => price.ProductId)
+            .OnDelete(DeleteBehavior.Restrict);
         builder.UseXminAsConcurrencyToken();
     }
 }
