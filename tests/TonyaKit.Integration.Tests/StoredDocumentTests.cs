@@ -98,6 +98,10 @@ public sealed class StoredDocumentTests : IAsyncLifetime
     public async Task Replacing_from_an_old_version_conflicts()
     {
         var saved = await StoreAsync(Upload());
+
+        // 監査の記録を、時刻の順に並べて確かめるので、保存と差し替えの時刻をずらす
+        // (同じ時刻だと、並びが Id の乱数の部分で決まり、テストがゆらぐ)
+        _app.Clock.Advance(TimeSpan.FromMinutes(1));
         var replaced = await Documents.ReplaceAsync(Replacement(saved.Id, expectedVersion: 1), TestApp.OfficeClerk);
         Assert.True(replaced.IsSuccess, replaced.Error?.Message);
 
