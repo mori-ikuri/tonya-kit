@@ -3,6 +3,8 @@ using Npgsql;
 using TonyaKit.Application;
 using TonyaKit.Application.Inventory;
 using TonyaKit.Domain.Inventory;
+using TonyaKit.Domain.MasterData;
+using TonyaKit.Infrastructure.Persistence;
 
 namespace TonyaKit.Integration.Tests;
 
@@ -10,25 +12,27 @@ namespace TonyaKit.Integration.Tests;
 /// 在庫(docs/phase-1.md 1-1 の手順8)。倉庫と棚・在庫(商品 × 倉庫 × 棚)・受け払い。
 /// 在庫の数は、受け払いの合計といつも一致する(Domain で守り、ここではDBの中身で確かめる)。
 /// 在庫を足す口は、開発の道具の add-stock と同じ StockService を使う。
-/// 決まりを確かめやすいように、見本の倉庫・棚・初めの在庫は消してから、テストごとに倉庫を入れる
-/// (見本のままで足すことは、<see cref="Adds_to_the_sample_warehouse"/> で確かめる)。
+/// 受け払いは、足すだけの表(DBの側でも、書き換え・削除・表を空にすることを断る)。
+/// 決まりを確かめやすいように、見本データの入らない環境(本番)のDBを使い、商品を2つだけ入れて、
+/// テストごとに倉庫を入れる(見本の初めの在庫の受け払いは消せないので、見本のDBから消して始める形にはしない)。
+/// 見本のままで足すことは、<see cref="Adds_to_the_sample_warehouse"/> で確かめる。
 /// </summary>
 public sealed class StockTests : IAsyncLifetime
 {
-    private readonly TestApp _app = new();
+    private readonly TestApp _app = new(environmentName: "Production");
 
     private StockService Stock => _app.Stock;
 
     public async Task InitializeAsync()
     {
         await _app.PrepareDatabaseAsync();
-        await _app.ExecuteAsync(
-            """
-            DELETE FROM stock_movements;
-            DELETE FROM stock_levels;
-            DELETE FROM locations;
-            DELETE FROM warehouses;
-            """);
+
+        // 商品は、見本と同じコードで、テストが使う2つだけを入れる
+        await using var db = _app.CreateDbContext();
+        db.Products.AddRange(
+            Product.Create(Guid.CreateVersion7(), "P0001", "緑茶 500ml", TaxCategory.Reduced, 89.50m, 24).Value,
+            Product.Create(Guid.CreateVersion7(), "P0002", "麦茶 2L", TaxCategory.Reduced, 158m, 6).Value);
+        await db.SaveChangesAsync();
     }
 
     public async Task DisposeAsync() => await _app.DisposeAsync();
@@ -265,6 +269,54 @@ public sealed class StockTests : IAsyncLifetime
         Assert.All([orphan, location, level], exception => Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, exception.SqlState));
     }
 
+    [Theory(DisplayName = "DBに直接つないでも、受け払いは書き換えられない・消せない・表を空にできない")]
+    [InlineData("UPDATE stock_movements SET quantity = quantity + 1")]
+    [InlineData("UPDATE stock_movements SET note = '書き換え'")]
+    [InlineData("DELETE FROM stock_movements")]
+    [InlineData("TRUNCATE stock_movements")]
+    [InlineData("TRUNCATE stock_levels CASCADE")]
+    public async Task Movements_cannot_be_changed_or_deleted_in_the_database(string sql)
+    {
+        await CreateWarehouseAsync("W01", "A-01");
+        await AddAsync("P0001", 24, "見本の入荷の代わり");
+        var before = await MovementsAsync();
+
+        var exception = await Assert.ThrowsAsync<PostgresException>(() => _app.ExecuteAsync(sql));
+
+        Assert.Contains("足すだけの表", exception.MessageText);
+        Assert.Equal(before, await MovementsAsync());
+        Assert.Equal(["P0001:A-01:24"], await QuantitiesAsync());
+        Assert.Empty(await MismatchesAsync());
+    }
+
+    [Theory(DisplayName = "作業のまとまりの中で、受け払いを書き換え・消そうとしても、保存の前に止まる(トリガーの手前の守り)")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unit_of_work_refuses_to_change_movements(bool delete)
+    {
+        await CreateWarehouseAsync("W01", "A-01");
+        await AddAsync("P0001", 24);
+        var before = await MovementsAsync();
+
+        // 在庫の口(IStockRepository)には、受け払いを直す・消す操作は無い。ここでは、中の DbContext をじかに使って、まちがいを作る
+        var db = _app.CreateDbContext();
+        await using var unitOfWork = new EfUnitOfWork(db);
+        var movement = await db.StockMovements.SingleAsync();
+        if (delete)
+        {
+            db.StockMovements.Remove(movement);
+        }
+        else
+        {
+            db.Entry(movement).Property(entry => entry.Quantity).CurrentValue = 99;
+        }
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.SaveChangesAsync());
+
+        Assert.Contains("足すだけ", exception.Message);
+        Assert.Equal(before, await MovementsAsync());
+    }
+
     /// <summary>倉庫と棚を入れる(見本の倉庫は手順9で入れる。ここでは、テストごとに入れる)。</summary>
     private async Task<Warehouse> CreateWarehouseAsync(string code, params string[] locationCodes)
     {
@@ -280,9 +332,9 @@ public sealed class StockTests : IAsyncLifetime
         return warehouse;
     }
 
-    private async Task AddAsync(string productCode, int quantity)
+    private async Task AddAsync(string productCode, int quantity, string? note = null)
     {
-        var added = await Stock.AddStockAsync(productCode, quantity);
+        var added = await Stock.AddStockAsync(productCode, quantity, note);
         Assert.True(added.IsSuccess, added.Error?.Message);
     }
 
@@ -316,6 +368,14 @@ public sealed class StockTests : IAsyncLifetime
         Assert.NotNull(warehouse);
         return Assert.Single(await unitOfWork.Stock.ListStockLevelsAsync(productId, warehouse.Id));
     }
+
+    /// <summary>受け払いを「Id:在庫:種類:数量:時刻:メモ」で、Id の順に並べる(書き換わっていないかを比べる)。</summary>
+    private Task<List<string>> MovementsAsync() => _app.QueryStringsAsync(
+        """
+        SELECT concat_ws(':', id, stock_level_id, type, quantity, occurred_at, coalesce(note, ''))
+        FROM stock_movements
+        ORDER BY id
+        """);
 
     /// <summary>在庫の数が、受け払いの合計と合わない在庫(あってはならない)。</summary>
     private Task<List<string>> MismatchesAsync() => _app.QueryStringsAsync(

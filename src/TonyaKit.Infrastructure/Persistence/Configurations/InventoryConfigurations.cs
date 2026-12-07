@@ -73,6 +73,10 @@ internal sealed class StockLevelConfiguration : IEntityTypeConfiguration<StockLe
     }
 }
 
+/// <summary>
+/// 受け払い。足すだけの表(行の書き換えと削除・表を空にすることは、DBのトリガーが断る。
+/// マイグレーション MakeStockMovementsAppendOnly)。
+/// </summary>
 internal sealed class StockMovementConfiguration : IEntityTypeConfiguration<StockMovement>
 {
     public void Configure(EntityTypeBuilder<StockMovement> builder)

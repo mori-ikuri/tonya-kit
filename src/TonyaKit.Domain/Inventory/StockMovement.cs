@@ -2,8 +2,8 @@ namespace TonyaKit.Domain.Inventory;
 
 /// <summary>
 /// 受け払い。在庫が動いた記録。数量は、増えたときはプラス、減ったときはマイナス(バラの数)。
-/// 在庫(<see cref="StockLevel"/>)の数を動かす操作からだけ作られ、あとから直さない
-/// (直すときは、調整の受け払いを足す)。
+/// 在庫(<see cref="StockLevel"/>)の数を動かす操作からだけ作られ、あとから直さない・消さない
+/// (直すときは、調整の受け払いを足す。DBの側でも、行の書き換えと削除を断っている)。
 /// </summary>
 public sealed class StockMovement
 {
