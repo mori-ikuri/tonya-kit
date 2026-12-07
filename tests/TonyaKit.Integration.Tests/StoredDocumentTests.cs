@@ -330,7 +330,7 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         var saved = await StoreAsync(Upload());
         var before = await Documents.FindAsync(saved.Id);
 
-        var exception = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(sql));
+        var exception = await Assert.ThrowsAsync<PostgresException>(() => _app.ExecuteAsync(sql));
 
         Assert.Contains("足すだけの表", exception.MessageText);
         var after = await Documents.FindAsync(saved.Id);
@@ -462,15 +462,6 @@ public sealed class StoredDocumentTests : IAsyncLifetime
             .OrderBy(log => log.OccurredAt)
             .ThenBy(log => log.Id)
             .ToListAsync();
-    }
-
-    private async Task ExecuteAsync(string sql)
-    {
-        await using var connection = new NpgsqlConnection(_app.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        await command.ExecuteNonQueryAsync();
     }
 
     private static JsonElement Json(string? json)

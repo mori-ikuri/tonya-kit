@@ -153,7 +153,7 @@ public sealed class MasterDataPersistenceTests : IAsyncLifetime
             await db.GetService<IMigrator>().MigrateAsync(previous);
         }
 
-        await ExecuteAsync(
+        await _app.ExecuteAsync(
             """
             INSERT INTO customers (id, code, name) VALUES ('0193d4c0-0000-7000-8000-000000000001', 'C9001', '期0の店');
             INSERT INTO products (id, code, name, tax_category, unit_price)
@@ -171,14 +171,5 @@ public sealed class MasterDataPersistenceTests : IAsyncLifetime
 
         var product = await reader.Products.AsNoTracking().SingleAsync(candidate => candidate.Code == "P9001");
         Assert.Equal(1, product.UnitsPerCase);
-    }
-
-    private async Task ExecuteAsync(string sql)
-    {
-        await using var connection = new NpgsqlConnection(_app.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        await command.ExecuteNonQueryAsync();
     }
 }

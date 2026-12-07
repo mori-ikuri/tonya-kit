@@ -131,6 +131,16 @@ internal sealed class TestApp : IAsyncDisposable
     public async Task<SalesOrderDraftLine> LineAsync(string productCode, int quantity) =>
         new((await ProductAsync(productCode)).Id, quantity);
 
+    /// <summary>SQLをじかに打つ(DBに直接つないだときの動きや、前の期のDBの形を作るときに使う)。</summary>
+    public async Task ExecuteAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
     /// <summary>SQLをじかに打って、1列目を文字で返す(テーブルの形を確かめるときに使う)。</summary>
     public async Task<List<string>> QueryStringsAsync(string sql)
     {

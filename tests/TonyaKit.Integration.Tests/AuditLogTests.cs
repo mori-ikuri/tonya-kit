@@ -143,7 +143,7 @@ public sealed class AuditLogTests : IAsyncLifetime
         Assert.NotNull(opened);
 
         // 監査の記録を書けないようにする(このテストのDBだけ)
-        await ExecuteAsync(
+        await _app.ExecuteAsync(
             """
             CREATE FUNCTION test_reject_insert() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN RAISE EXCEPTION 'テストのために、記録を書けなくしています。'; END; $$;
@@ -170,7 +170,7 @@ public sealed class AuditLogTests : IAsyncLifetime
         await _app.ConfirmAsync(await _app.SaveDraftAsync("C0001", ("P0001", 24)));
         var before = Assert.Single(await LogsAsync());
 
-        var exception = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(sql));
+        var exception = await Assert.ThrowsAsync<PostgresException>(() => _app.ExecuteAsync(sql));
 
         Assert.Contains("足すだけの表", exception.MessageText);
         var after = Assert.Single(await LogsAsync());
@@ -208,15 +208,6 @@ public sealed class AuditLogTests : IAsyncLifetime
     {
         await using var db = _app.CreateDbContext();
         return await db.AuditLogs.AsNoTracking().OrderBy(log => log.OccurredAt).ThenBy(log => log.Id).ToListAsync();
-    }
-
-    private async Task ExecuteAsync(string sql)
-    {
-        await using var connection = new NpgsqlConnection(_app.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        await command.ExecuteNonQueryAsync();
     }
 
     private static JsonElement Json(string? json)

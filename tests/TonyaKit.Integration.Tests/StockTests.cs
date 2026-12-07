@@ -165,7 +165,7 @@ public sealed class StockTests : IAsyncLifetime
         await AddAsync("P0001", 24);
 
         // 引き当てる動きは、1-2 で作る。ここでは、DBの引当の数を、じかに入れる
-        await ExecuteAsync("UPDATE stock_levels SET allocated_quantity = 10");
+        await _app.ExecuteAsync("UPDATE stock_levels SET allocated_quantity = 10");
 
         var added = await Stock.AddStockAsync("P0001", 6);
 
@@ -217,7 +217,7 @@ public sealed class StockTests : IAsyncLifetime
         await CreateWarehouseAsync("W01", "A-01");
         await AddAsync("P0001", 5);
 
-        var exception = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(sql));
+        var exception = await Assert.ThrowsAsync<PostgresException>(() => _app.ExecuteAsync(sql));
 
         Assert.Equal(PostgresErrorCodes.UniqueViolation, exception.SqlState);
     }
@@ -228,13 +228,13 @@ public sealed class StockTests : IAsyncLifetime
         await CreateWarehouseAsync("W01", "A-01");
         await AddAsync("P0001", 5);
 
-        var orphan = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(
+        var orphan = await Assert.ThrowsAsync<PostgresException>(() => _app.ExecuteAsync(
             """
             INSERT INTO stock_movements (id, stock_level_id, type, quantity, occurred_at)
             VALUES (gen_random_uuid(), gen_random_uuid(), 'Adjustment', 1, now())
             """));
-        var location = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync("DELETE FROM locations"));
-        var level = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync("DELETE FROM stock_levels"));
+        var location = await Assert.ThrowsAsync<PostgresException>(() => _app.ExecuteAsync("DELETE FROM locations"));
+        var level = await Assert.ThrowsAsync<PostgresException>(() => _app.ExecuteAsync("DELETE FROM stock_levels"));
 
         Assert.All([orphan, location, level], exception => Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, exception.SqlState));
     }
@@ -310,13 +310,4 @@ public sealed class StockTests : IAsyncLifetime
         JOIN locations loc ON loc.id = l.location_id
         ORDER BY p.code, loc.code
         """);
-
-    private async Task ExecuteAsync(string sql)
-    {
-        await using var connection = new NpgsqlConnection(_app.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        await command.ExecuteNonQueryAsync();
-    }
 }
