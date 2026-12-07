@@ -8,8 +8,8 @@ namespace TonyaKit.Integration.Tests;
 
 /// <summary>
 /// 時計を差し替える口(docs/phase-1.md 1-1 の手順2)。
-/// 開発の環境で、構成の Clock:File にファイルの場所があるときだけ、ファイルの日時を「今の時刻」にする。
-/// 開発の環境のほかでは、構成があっても差し替えない。
+/// 開発の環境で、構成の Clock:File にファイルの場所があるときだけ、ファイルの日時を「今の時刻」にする
+/// (ファイルを書いた時から、本物の時計と同じ速さで進む)。開発の環境のほかでは、構成があっても差し替えない。
 /// </summary>
 public sealed class DevelopmentClockTests : IDisposable
 {
@@ -31,23 +31,47 @@ public sealed class DevelopmentClockTests : IDisposable
         var clock = ResolveClock("Development", ClockFile);
 
         Assert.IsType<FileTimeProvider>(clock);
+        var now = clock.GetUtcNow();
+        Assert.Equal(TimeSpan.Zero, now.Offset);
+
+        // 本物の時計で動くので、ファイルを書いてから過ぎた分(このテストの間だけ)進んでいる
+        var setTo = new DateTimeOffset(2027, 1, 4, 0, 0, 0, TimeSpan.Zero);
+        Assert.InRange(now, setTo, setTo.AddMinutes(1));
+    }
+
+    [Fact(DisplayName = "ファイルを書いた時から、本物の時計と同じ速さで進む")]
+    public void Clock_runs_from_when_the_file_was_written()
+    {
+        var realClock = new TestClock(RealNow);
+        WriteClockFile("2027-01-04T09:00:00+09:00", writtenAt: RealNow);
+        var clock = new FileTimeProvider(ClockFile, realClock);
+
         Assert.Equal(new DateTimeOffset(2027, 1, 4, 0, 0, 0, TimeSpan.Zero), clock.GetUtcNow());
-        Assert.Equal(TimeSpan.Zero, clock.GetUtcNow().Offset);
+
+        realClock.Advance(TimeSpan.FromSeconds(90));
+        Assert.Equal(new DateTimeOffset(2027, 1, 4, 0, 1, 30, TimeSpan.Zero), clock.GetUtcNow());
     }
 
     [Fact(DisplayName = "読むたびにファイルを見るので、ファイルを書き換えると、日付を進められる")]
     public void Rewriting_the_file_moves_the_clock()
     {
-        File.WriteAllText(ClockFile, "2027-01-04T09:00:00+09:00");
-        var clock = ResolveClock("Development", ClockFile);
+        var realClock = new TestClock(RealNow);
+        WriteClockFile("2027-01-04T09:00:00+09:00", writtenAt: RealNow);
+        var clock = new FileTimeProvider(ClockFile, realClock);
         var first = clock.GetUtcNow();
 
-        File.WriteAllText(ClockFile, "2027-01-05T09:00:00+09:00");
+        WriteClockFile("2027-01-05T09:00:00+09:00", writtenAt: RealNow);
 
         Assert.Equal(TimeSpan.FromDays(1), clock.GetUtcNow() - first);
+    }
 
-        // 書き換えるまでは、止まったまま
-        Assert.Equal(clock.GetUtcNow(), clock.GetUtcNow());
+    [Fact(DisplayName = "ファイルを書いた時刻が、本物の時計より先になっていても、時刻は戻さない")]
+    public void File_written_in_the_future_does_not_move_the_clock_back()
+    {
+        WriteClockFile("2027-01-04T09:00:00+09:00", writtenAt: RealNow.AddMinutes(5));
+        var clock = new FileTimeProvider(ClockFile, new TestClock(RealNow));
+
+        Assert.Equal(new DateTimeOffset(2027, 1, 4, 0, 0, 0, TimeSpan.Zero), clock.GetUtcNow());
     }
 
     [Theory(DisplayName = "ファイルが空・読めない形のときは、本物の時計になる")]
@@ -72,7 +96,7 @@ public sealed class DevelopmentClockTests : IDisposable
 
         Assert.Equal(RealNow, clock.GetUtcNow());
 
-        File.WriteAllText(ClockFile, "2027-01-20T09:00:00+09:00");
+        WriteClockFile("2027-01-20T09:00:00+09:00", writtenAt: RealNow);
         Assert.Equal(new DateTimeOffset(2027, 1, 20, 0, 0, 0, TimeSpan.Zero), clock.GetUtcNow());
 
         File.Delete(ClockFile);
@@ -90,7 +114,7 @@ public sealed class DevelopmentClockTests : IDisposable
     [Fact(DisplayName = "日時は、1行目だけを読み、ほかの時差で書いてあってもよい")]
     public void Reads_only_the_first_line_and_any_offset()
     {
-        File.WriteAllText(ClockFile, "2027-01-04T00:00:00+00:00\r\nこの行は読まない\r\n");
+        WriteClockFile("2027-01-04T00:00:00+00:00\r\nこの行は読まない\r\n", writtenAt: RealNow);
         var clock = new FileTimeProvider(ClockFile, new TestClock(RealNow));
 
         Assert.Equal(new DateTimeOffset(2027, 1, 4, 0, 0, 0, TimeSpan.Zero), clock.GetUtcNow());
@@ -125,6 +149,13 @@ public sealed class DevelopmentClockTests : IDisposable
         Assert.Equal("2027-01-04T09:00:00+09:00", text);
         Assert.True(DevelopmentClock.TryParse(text, out var parsed));
         Assert.Equal(new DateTimeOffset(2027, 1, 4, 0, 0, 0, TimeSpan.Zero), parsed);
+    }
+
+    /// <summary>時計のファイルを書き、書いた時刻を決める(テストの時計と合わせるため)。</summary>
+    private void WriteClockFile(string content, DateTimeOffset writtenAt)
+    {
+        File.WriteAllText(ClockFile, content);
+        File.SetLastWriteTimeUtc(ClockFile, writtenAt.UtcDateTime);
     }
 
     /// <summary>アプリと同じ順で登録して(Application が本物の時計を入れたあとに、Infrastructure が差し替える)、時計を取り出す。</summary>

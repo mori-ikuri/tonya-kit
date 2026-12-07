@@ -4,7 +4,8 @@ namespace TonyaKit.Scenario.Tests;
 
 /// <summary>
 /// 筋書きのテストの時計。3つのアプリと開発の道具に、同じ時計のファイル(構成の Clock:File)を渡しておき、
-/// このファイルを書き換えて、日付を決めたり進めたりする。ファイルが無いときは、どのアプリも本物の時計を使う。
+/// このファイルを書き換えて、日付を決めたり進めたりする。決めた時刻からは、本物の時計と同じ速さで進む。
+/// ファイルが無いときは、どのアプリも本物の時計を使う。
 /// 時計を使う筋書きは、並べて走らせない(筋書きのテストは、1本ずつ順番に走る)。
 /// </summary>
 public sealed class ScenarioClock(string path)
@@ -12,7 +13,7 @@ public sealed class ScenarioClock(string path)
     /// <summary>時計のファイルの場所。</summary>
     public string Path { get; } = path;
 
-    /// <summary>いま決めてある時刻。決めていなければ null(本物の時計)。</summary>
+    /// <summary>いちばん新しく決めた時刻(そこから進んだ分は含まない)。決めていなければ null(本物の時計)。</summary>
     public DateTimeOffset? Now { get; private set; }
 
     /// <summary>時計を、決めた時刻にする。</summary>
@@ -25,7 +26,7 @@ public sealed class ScenarioClock(string path)
         Now = now;
     }
 
-    /// <summary>時計を進める。先に <see cref="Set"/> で時刻を決めておく。</summary>
+    /// <summary>時計を、いちばん新しく決めた時刻から進める。先に <see cref="Set"/> で時刻を決めておく。</summary>
     public void Advance(TimeSpan by) =>
         Set((Now ?? throw new InvalidOperationException("先に、時計の時刻を決めてください。")) + by);
 
