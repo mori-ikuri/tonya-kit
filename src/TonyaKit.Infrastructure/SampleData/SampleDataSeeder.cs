@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using TonyaKit.Domain.Inventory;
 using TonyaKit.Domain.MasterData;
-using TonyaKit.Domain.Tax;
 using TonyaKit.Infrastructure.Auth;
 using TonyaKit.Infrastructure.Persistence;
 
@@ -13,6 +12,7 @@ namespace TonyaKit.Infrastructure.SampleData;
 /// 見本データを入れる。開発の環境でだけ動く。足りない分だけ足し、すでにあるものは書き換えない
 /// (同じコードの得意先・商品・倉庫・棚、同じ組み合わせの単価、同じ名前の利用者)。
 /// 初めの在庫は、まだ在庫の行が1つも無い商品にだけ入れる(2回目からは、動いた在庫を元に戻さない)。
+/// 税率の表は、見本データではない。法で決まった値なので、どの環境でも、マイグレーション InsertStatutoryTaxRates で入る。
 /// </summary>
 internal sealed class SampleDataSeeder(
     IDbContextFactory<TonyaKitDbContext> contextFactory,
@@ -65,16 +65,6 @@ internal sealed class SampleDataSeeder(
         {
             db.Products.Add(Product.Create(
                 Guid.CreateVersion7(), sample.Code, sample.Name, sample.TaxCategory, sample.UnitPrice, sample.UnitsPerCase).Value);
-        }
-
-        var taxRates = await db.TaxRates
-            .Select(rate => new { rate.TaxCategory, rate.EffectiveFrom })
-            .ToListAsync(cancellationToken);
-        foreach (var sample in SampleDataSet.TaxRates.Where(sample =>
-                     !taxRates.Any(rate => rate.TaxCategory == sample.TaxCategory && rate.EffectiveFrom == sample.EffectiveFrom)))
-        {
-            db.TaxRates.Add(
-                TaxRate.Create(Guid.CreateVersion7(), sample.TaxCategory, sample.EffectiveFrom, sample.Percent).Value);
         }
 
         await db.SaveChangesAsync(cancellationToken);

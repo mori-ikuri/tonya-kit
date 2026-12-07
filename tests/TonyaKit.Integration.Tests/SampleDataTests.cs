@@ -233,7 +233,7 @@ public sealed class SampleDataTests
         Assert.Null(office?.CustomerId);
     }
 
-    [Fact(DisplayName = "開発の環境でなければ、見本データは入らない(役だけ入る)")]
+    [Fact(DisplayName = "開発の環境でなければ、見本データは入らない(入るのは、役と税率の表だけ)")]
     public async Task Other_environments_get_no_sample_data()
     {
         await using var app = new TestApp(environmentName: "Production");
@@ -247,8 +247,8 @@ public sealed class SampleDataTests
         Assert.Equal(0, await db.Products.CountAsync());
         Assert.Equal(0, await db.CompanySettings.CountAsync());
 
-        // 税率の表も、見本データで入れる(指示書のとおり)。開発の環境のほかでは、空のまま
-        Assert.Equal(0, await db.TaxRates.CountAsync());
+        // 税率の表は、見本データではない。法で決まった値なので、開発の環境のほかでも、マイグレーションで入る
+        Assert.Equal(2, await db.TaxRates.CountAsync());
         Assert.Equal(UserRole.All.Count, await db.Roles.CountAsync());
         Assert.Null(await app.MasterData.FindCompanyProfileAsync());
     }
