@@ -7,6 +7,13 @@ namespace TonyaKit.Infrastructure.Persistence.Configurations;
 
 internal sealed class CompanySettingsConfiguration : IEntityTypeConfiguration<CompanySettings>
 {
+    /// <summary>
+    /// 会社の設定を、DBの側でも1行だけにする索引(どの行でも同じ値 true の上の、一意の索引)。
+    /// まだ会社の設定が無いときに、2人が同じ時に初めて保存すると、あとの人の保存を、この索引が断る。
+    /// 式の索引は EF Core のモデルに書けないので、マイグレーション MakeCompanySettingsSingleRow で、SQLで作る。
+    /// </summary>
+    public const string SingleRowIndexName = "ix_company_settings_single_row";
+
     public void Configure(EntityTypeBuilder<CompanySettings> builder)
     {
         builder.HasKey(settings => settings.Id);

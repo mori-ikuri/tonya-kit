@@ -20,6 +20,7 @@ public sealed class CompanySettingsService(
     /// 会社の設定を保存する。管理者だけができる。
     /// 画面を開いたときの版(update.Version)から変わっていたら、何も変えずに「ぶつかった」を返す。
     /// まだ会社の設定が無いとき(開発の環境のほかで、初めて保存するとき)は、版なしで送ると、作る。
+    /// 2人が同じ時に初めて保存したときは、DBの決まり(会社の設定は1行だけ)が、あとの人の保存を断り、「ぶつかった」を返す。
     /// 保存は、監査の記録(前と後)といっしょに行う。
     /// </summary>
     public async Task<Result<CompanySettingsSaved>> SaveAsync(

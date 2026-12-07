@@ -1,13 +1,17 @@
+using Npgsql;
 using TonyaKit.Application;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Auth;
+using TonyaKit.Domain.MasterData;
+using TonyaKit.Infrastructure.Persistence.Configurations;
 
 namespace TonyaKit.Integration.Tests;
 
 /// <summary>
 /// 会社の設定(docs/phase-1.md 1-1 の手順4)。管理者だけが変えられる。
 /// 保存は、読み出しの版つき(画面を開いてから、ほかの人が更新していたら、ぶつかる)。
+/// 会社の設定は、DBの側でも1行だけ(2人が同じ時に初めて保存しても、2行にならない)。
 /// </summary>
 public sealed class CompanySettingsTests : IAsyncLifetime
 {
@@ -149,6 +153,70 @@ public sealed class CompanySettingsTests : IAsyncLifetime
         Assert.Null(detail.RegistrationNumber);
         Assert.Equal(created.Value.Version, detail.Version);
     }
+
+    [Fact(DisplayName = "会社の設定がまだ無いときに、2人が同じ時に初めて保存すると、あとの人は「ぶつかった」になり、1行だけ残る")]
+    public async Task Concurrent_first_saves_keep_a_single_row()
+    {
+        await using var production = new TestApp(environmentName: "Production");
+        await production.PrepareDatabaseAsync();
+        var factory = production.Get<IUnitOfWorkFactory>();
+
+        // 2人が、同じ時に「まだ無い」と読み、それぞれ作って保存する(ユースケースの中の、読んでから保存するまでの間)
+        await using var first = factory.Begin();
+        await using var second = factory.Begin();
+        Assert.Null(await first.CompanySettings.FindAsync());
+        Assert.Null(await second.CompanySettings.FindAsync());
+        first.CompanySettings.Add(NewSettings("株式会社さきに"));
+        second.CompanySettings.Add(NewSettings("株式会社あとから"));
+
+        Assert.True((await first.SaveChangesAsync()).IsSuccess);
+        var late = await second.SaveChangesAsync();
+
+        // あとの人の保存は、DBの決まり(1行だけ)が断り、「ぶつかった」になる。先の人の中身だけが残る
+        Assert.Equal(ApplicationErrors.Conflict, late.Error);
+        Assert.Equal(["株式会社さきに"], await production.QueryStringsAsync("SELECT company_name FROM company_settings"));
+    }
+
+    [Fact(DisplayName = "会社の設定がまだ無いときに、何人かが同じ時に版なしで保存しても、通るのは1人だけで、ほかは「ぶつかった」になる(行と監査の記録は1つ)")]
+    public async Task Concurrent_first_saves_through_the_service_let_only_one_through()
+    {
+        await using var production = new TestApp(environmentName: "Production");
+        await production.PrepareDatabaseAsync();
+        var settings = production.Get<CompanySettingsService>();
+
+        var saves = await Task.WhenAll(Enumerable.Range(1, 4).Select(number => settings.SaveAsync(
+            new CompanySettingsUpdate(null, $"株式会社みなも{number}", null, null, null, RoundingMode.Floor), Admin)));
+
+        // 先に読んだか、先に保存したかによらず、通るのは1人だけ
+        var succeeded = Assert.Single(saves, saved => saved.IsSuccess);
+        Assert.All(saves.Where(saved => saved.IsFailure), saved => Assert.Equal(ApplicationErrors.Conflict, saved.Error));
+
+        var detail = await settings.FindAsync();
+        Assert.NotNull(detail);
+        Assert.Equal(succeeded.Value.Version, detail.Version);
+        Assert.Equal(["1"], await production.QueryStringsAsync("SELECT count(*)::text FROM company_settings"));
+        Assert.Equal(
+            ["Create"],
+            await production.QueryStringsAsync("SELECT action FROM audit_logs WHERE target_type = 'CompanySettings'"));
+    }
+
+    [Fact(DisplayName = "DBに直接つないでも、会社の設定の2行目は入らない")]
+    public async Task Database_rejects_a_second_row()
+    {
+        var exception = await Assert.ThrowsAsync<PostgresException>(() => _app.ExecuteAsync(
+            """
+            INSERT INTO company_settings (id, company_name, rounding_mode)
+            VALUES (gen_random_uuid(), '株式会社ふたつめ', 'Floor')
+            """));
+
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, exception.SqlState);
+        Assert.Equal(CompanySettingsConfiguration.SingleRowIndexName, exception.ConstraintName);
+        Assert.Equal(["1"], await _app.QueryStringsAsync("SELECT count(*)::text FROM company_settings"));
+    }
+
+    private static CompanySettings NewSettings(string companyName) =>
+        CompanySettings.Create(
+            Guid.CreateVersion7(), new CompanySettingsInput(companyName, null, null, null, RoundingMode.Floor)).Value;
 
     private static CompanySettingsUpdate ChangedFrom(CompanySettingsDetail opened) => new(
         opened.Version,

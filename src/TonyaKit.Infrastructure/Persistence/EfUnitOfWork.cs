@@ -106,21 +106,26 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
             // 読み出してから保存するまでに、ほかの人が同じ行を更新していた
             return ApplicationErrors.Conflict;
         }
-        catch (DbUpdateException exception) when (IsStoredDocumentVersionTaken(exception))
+        catch (DbUpdateException exception)
+            when (IsUniqueViolationOf(exception, StoredDocumentVersionConfiguration.VersionIndexName))
         {
             // 同じ書類の同じ版の次を、ほかの人が先に足していた
+            return ApplicationErrors.Conflict;
+        }
+        catch (DbUpdateException exception)
+            when (IsUniqueViolationOf(exception, CompanySettingsConfiguration.SingleRowIndexName))
+        {
+            // まだ会社の設定が無いときに、ほかの人が先に作っていた(会社の設定は、DBの側でも1行だけ)
             return ApplicationErrors.Conflict;
         }
     }
 
     public ValueTask DisposeAsync() => db.DisposeAsync();
 
-    private static bool IsStoredDocumentVersionTaken(DbUpdateException exception) =>
-        exception.InnerException is PostgresException
-        {
-            SqlState: PostgresErrorCodes.UniqueViolation,
-            ConstraintName: StoredDocumentVersionConfiguration.VersionIndexName,
-        };
+    /// <summary>保存が、決めた名前の一意の索引に断られたか。</summary>
+    private static bool IsUniqueViolationOf(DbUpdateException exception, string indexName) =>
+        exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } postgres
+        && postgres.ConstraintName == indexName;
 
     /// <summary>
     /// 足すだけの表(監査の記録・保存した書類と版)の行を、書き換えたり消したりしようとしていたら、保存の前に止める。
