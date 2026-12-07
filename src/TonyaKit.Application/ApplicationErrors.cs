@@ -31,4 +31,13 @@ public static class ApplicationErrors
 
     public static readonly Error AdminOnly =
         new("auth.admin_only", "この操作は、管理者だけができます。");
+
+    public static readonly Error StoredDocumentNotFound =
+        new("stored_document.not_found", "保存した書類が見つかりません。");
+
+    public static readonly Error StoredFileMissing =
+        new("stored_document.file_missing", "書類のファイルが、置き場所に見つかりません。管理者に知らせてください。");
+
+    public static readonly Error StoredFileChanged =
+        new("stored_document.file_changed", "書類のファイルが、保存したときと変わっています(ハッシュ値が合いません)。管理者に知らせてください。");
 }

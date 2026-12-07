@@ -248,6 +248,106 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                     b.ToTable("audit_logs", (string)null);
                 });
 
+            modelBuilder.Entity("TonyaKit.Domain.Documents.StoredDocument", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("DocumentType")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("document_type");
+
+                    b.HasKey("Id")
+                        .HasName("pk_stored_documents");
+
+                    b.ToTable("stored_documents", (string)null);
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.Documents.StoredDocumentVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(12)
+                        .HasColumnType("numeric(12,0)")
+                        .HasColumnName("amount");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("content_type");
+
+                    b.Property<string>("CounterpartyName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("counterparty_name");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("file_name");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("sha256")
+                        .IsFixedLength();
+
+                    b.Property<long>("Size")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size");
+
+                    b.Property<DateTimeOffset>("StoredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("stored_at");
+
+                    b.Property<string>("StoredByName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("stored_by_name");
+
+                    b.Property<Guid>("StoredByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("stored_by_user_id");
+
+                    b.Property<Guid>("StoredDocumentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("stored_document_id");
+
+                    b.Property<DateOnly>("TransactionDate")
+                        .HasColumnType("date")
+                        .HasColumnName("transaction_date");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_stored_document_versions");
+
+                    b.HasIndex("Amount")
+                        .HasDatabaseName("ix_stored_document_versions_amount");
+
+                    b.HasIndex("TransactionDate")
+                        .HasDatabaseName("ix_stored_document_versions_transaction_date");
+
+                    b.HasIndex("StoredDocumentId", "Version")
+                        .IsUnique()
+                        .HasDatabaseName("ix_stored_document_versions_stored_document_id_version");
+
+                    b.ToTable("stored_document_versions", (string)null);
+                });
+
             modelBuilder.Entity("TonyaKit.Domain.MasterData.CompanySettings", b =>
                 {
                     b.Property<Guid>("Id")
@@ -646,6 +746,16 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_user_tokens_users_user_id");
                 });
 
+            modelBuilder.Entity("TonyaKit.Domain.Documents.StoredDocumentVersion", b =>
+                {
+                    b.HasOne("TonyaKit.Domain.Documents.StoredDocument", null)
+                        .WithMany("Versions")
+                        .HasForeignKey("StoredDocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stored_document_versions_stored_documents_stored_document_id");
+                });
+
             modelBuilder.Entity("TonyaKit.Domain.Sales.SalesOrder", b =>
                 {
                     b.HasOne("TonyaKit.Domain.MasterData.Customer", null)
@@ -726,6 +836,11 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasForeignKey("CustomerId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_users_customers_customer_id");
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.Documents.StoredDocument", b =>
+                {
+                    b.Navigation("Versions");
                 });
 #pragma warning restore 612, 618
         }

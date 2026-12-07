@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using TonyaKit.Application;
+using TonyaKit.Application.Documents;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
@@ -42,6 +43,7 @@ internal sealed class TestApp : IAsyncDisposable
         services.AddSingleton<TimeProvider>(Clock);
         services.AddTonyaKitApplication();
         services.AddTonyaKitInfrastructure(_database.ConnectionString);
+        services.AddTonyaKitFileStore(FileStoreRoot);
 
         _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
         _scope = _provider.CreateAsyncScope();
@@ -51,6 +53,9 @@ internal sealed class TestApp : IAsyncDisposable
 
     public string ConnectionString => _database.ConnectionString;
 
+    /// <summary>書類のファイルの置き場所。テストごとに別のフォルダにし、終わったら消す。</summary>
+    public string FileStoreRoot { get; } = Path.Combine(Path.GetTempPath(), $"tonyakit-files-{Guid.NewGuid():N}");
+
     public SalesOrderService SalesOrders => Get<SalesOrderService>();
 
     public ShipmentService Shipments => Get<ShipmentService>();
@@ -58,6 +63,8 @@ internal sealed class TestApp : IAsyncDisposable
     public PartnerOrderService PartnerOrders => Get<PartnerOrderService>();
 
     public MasterDataService MasterData => Get<MasterDataService>();
+
+    public StoredDocumentService Documents => Get<StoredDocumentService>();
 
     public UserManager<AppUser> Users => Get<UserManager<AppUser>>();
 
@@ -143,5 +150,10 @@ internal sealed class TestApp : IAsyncDisposable
         await _scope.DisposeAsync();
         await _provider.DisposeAsync();
         await _database.DisposeAsync();
+
+        if (Directory.Exists(FileStoreRoot))
+        {
+            Directory.Delete(FileStoreRoot, recursive: true);
+        }
     }
 }

@@ -1,6 +1,7 @@
 using Microsoft.Playwright;
 using Npgsql;
 using TonyaKit.Infrastructure.Clock;
+using TonyaKit.Infrastructure.Files;
 using TonyaKit.Tests.Shared;
 
 namespace TonyaKit.Scenario.Tests;
@@ -200,6 +201,9 @@ public sealed class ScenarioFixture : IAsyncLifetime
         [environmentVariable] = "Development",
         ["ConnectionStrings__Default"] = _database.ConnectionString,
         [DevelopmentClock.EnvironmentVariable] = Clock.Path,
+
+        // 書類のファイルは、開発の既定の場所ではなく、このテストの間だけのフォルダに置く
+        [FileStoreSettings.EnvironmentVariable] = Path.Combine(_workDirectory, "files"),
     };
 
     private async Task<AppProcess> StartAppAsync(string name, string project)

@@ -1,10 +1,13 @@
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using TonyaKit.Application;
 using TonyaKit.Application.Audit;
+using TonyaKit.Application.Documents;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Audit;
+using TonyaKit.Domain.Documents;
 using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
 using TonyaKit.Infrastructure.Persistence.Configurations;
@@ -13,13 +16,24 @@ namespace TonyaKit.Infrastructure.Persistence;
 
 /// <summary>EF Core を使った、作業のまとまり。1つのユースケースにつき、1つの DbContext を使う。</summary>
 internal sealed class EfUnitOfWork(TonyaKitDbContext db)
-    : IUnitOfWork, ISalesOrderRepository, IShipmentRepository, ICompanySettingsRepository, IAuditLogRepository
+    : IUnitOfWork,
+        ISalesOrderRepository,
+        IShipmentRepository,
+        ICompanySettingsRepository,
+        IStoredDocumentRepository,
+        IAuditLogRepository
 {
+    /// <summary>足すだけの表の行。足すことはできるが、書き換えと削除はできない(DBのトリガーも断る)。</summary>
+    private static readonly HashSet<Type> AppendOnlyTypes =
+        [typeof(AuditLog), typeof(StoredDocument), typeof(StoredDocumentVersion)];
+
     public ISalesOrderRepository SalesOrders => this;
 
     public IShipmentRepository Shipments => this;
 
     public ICompanySettingsRepository CompanySettings => this;
+
+    public IStoredDocumentRepository StoredDocuments => this;
 
     public IAuditLogRepository AuditLogs => this;
 
@@ -46,6 +60,12 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     RowVersion ICompanySettingsRepository.VersionOf(CompanySettings settings) =>
         new(db.Entry(settings).Property<uint>(ConfigurationExtensions.VersionPropertyName).CurrentValue);
 
+    // 版も、いっしょに読み出す(AutoInclude)
+    Task<StoredDocument?> IStoredDocumentRepository.FindAsync(Guid id, CancellationToken cancellationToken) =>
+        db.StoredDocuments.SingleOrDefaultAsync(document => document.Id == id, cancellationToken);
+
+    void IStoredDocumentRepository.Add(StoredDocument document) => db.StoredDocuments.Add(document);
+
     void IAuditLogRepository.Add(AuditLog log) => db.AuditLogs.Add(log);
 
     public async Task<Result> SaveChangesAsync(CancellationToken cancellationToken = default)
@@ -63,21 +83,35 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
             // 読み出してから保存するまでに、ほかの人が同じ行を更新していた
             return ApplicationErrors.Conflict;
         }
+        catch (DbUpdateException exception) when (IsStoredDocumentVersionTaken(exception))
+        {
+            // 同じ書類の同じ版の次を、ほかの人が先に足していた
+            return ApplicationErrors.Conflict;
+        }
     }
 
     public ValueTask DisposeAsync() => db.DisposeAsync();
 
+    private static bool IsStoredDocumentVersionTaken(DbUpdateException exception) =>
+        exception.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+            ConstraintName: StoredDocumentVersionConfiguration.VersionIndexName,
+        };
+
     /// <summary>
-    /// 足すだけの表(監査の記録など)の行を、書き換えたり消したりしようとしていたら、保存の前に止める。
+    /// 足すだけの表(監査の記録・保存した書類と版)の行を、書き換えたり消したりしようとしていたら、保存の前に止める。
     /// DBのトリガーも断るが、プログラムのまちがいは、ここで早めに見つける。
     /// </summary>
     private void EnsureAppendOnlyRowsAreOnlyAdded()
     {
-        var changed = db.ChangeTracker.Entries<AuditLog>()
-            .Any(entry => entry.State is EntityState.Modified or EntityState.Deleted);
+        var changed = db.ChangeTracker.Entries()
+            .Any(entry => AppendOnlyTypes.Contains(entry.Metadata.ClrType)
+                && entry.State is EntityState.Modified or EntityState.Deleted);
         if (changed)
         {
-            throw new InvalidOperationException("監査の記録は足すだけです。書き換えと削除はできません。");
+            throw new InvalidOperationException(
+                "監査の記録と保存した書類は、足すだけです。書き換えと削除はできません。");
         }
     }
 

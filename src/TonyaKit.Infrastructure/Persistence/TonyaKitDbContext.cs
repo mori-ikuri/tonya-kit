@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using TonyaKit.Domain.Audit;
+using TonyaKit.Domain.Documents;
 using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
 using TonyaKit.Domain.Tax;
@@ -29,6 +30,10 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
     public DbSet<TaxRate> TaxRates => Set<TaxRate>();
 
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+
+    public DbSet<StoredDocument> StoredDocuments => Set<StoredDocument>();
+
+    public DbSet<StoredDocumentVersion> StoredDocumentVersions => Set<StoredDocumentVersion>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
