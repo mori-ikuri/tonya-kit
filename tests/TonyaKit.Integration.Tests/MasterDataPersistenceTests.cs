@@ -116,7 +116,9 @@ public sealed class MasterDataPersistenceTests : IAsyncLifetime
 
         await using (var reader = _app.CreateDbContext())
         {
-            var price = await reader.CustomerPrices.AsNoTracking().SingleAsync();
+            // 見本の単価も入っているので、この得意先と商品の組み合わせで探す
+            var price = await reader.CustomerPrices.AsNoTracking()
+                .SingleAsync(candidate => candidate.CustomerId == customerId && candidate.ProductId == productId);
             Assert.Equal(customerId, price.CustomerId);
             Assert.Equal(productId, price.ProductId);
             Assert.Equal(85.25m, price.UnitPrice);

@@ -10,6 +10,8 @@ namespace TonyaKit.Integration.Tests;
 /// 在庫(docs/phase-1.md 1-1 の手順8)。倉庫と棚・在庫(商品 × 倉庫 × 棚)・受け払い。
 /// 在庫の数は、受け払いの合計といつも一致する(Domain で守り、ここではDBの中身で確かめる)。
 /// 在庫を足す口は、開発の道具の add-stock と同じ StockService を使う。
+/// 決まりを確かめやすいように、見本の倉庫・棚・初めの在庫は消してから、テストごとに倉庫を入れる
+/// (見本のままで足すことは、<see cref="Adds_to_the_sample_warehouse"/> で確かめる)。
 /// </summary>
 public sealed class StockTests : IAsyncLifetime
 {
@@ -17,9 +19,33 @@ public sealed class StockTests : IAsyncLifetime
 
     private StockService Stock => _app.Stock;
 
-    public Task InitializeAsync() => _app.PrepareDatabaseAsync();
+    public async Task InitializeAsync()
+    {
+        await _app.PrepareDatabaseAsync();
+        await _app.ExecuteAsync(
+            """
+            DELETE FROM stock_movements;
+            DELETE FROM stock_levels;
+            DELETE FROM locations;
+            DELETE FROM warehouses;
+            """);
+    }
 
     public async Task DisposeAsync() => await _app.DisposeAsync();
+
+    [Fact(DisplayName = "見本のDBでは、見本の倉庫の、その商品の棚に足す(S07の入荷の代わりに使う形)")]
+    public async Task Adds_to_the_sample_warehouse()
+    {
+        await using var sample = new TestApp();
+        await sample.PrepareDatabaseAsync();
+
+        var water = await sample.Stock.AddStockAsync("P0012", 12);
+        var detergent = await sample.Stock.AddStockAsync("P0030", 12);
+
+        // P0012 は A-01 に4本、P0030 は B-02 に36個あった(docs/02 の「見本データの一覧」)
+        Assert.Equal(new StockAdded("P0012", "W01", "A-01", 16, 16), water.Value);
+        Assert.Equal(new StockAdded("P0030", "W01", "B-02", 48, 48), detergent.Value);
+    }
 
     [Fact(DisplayName = "在庫を足すと、調整の受け払いが1行でき、在庫の数がその分ふえる(引当は0)")]
     public async Task Adding_stock_records_an_adjustment()
