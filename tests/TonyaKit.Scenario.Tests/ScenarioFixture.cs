@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Playwright;
 using Npgsql;
 using TonyaKit.Infrastructure.Clock;
@@ -48,11 +49,7 @@ public sealed class ScenarioFixture : IAsyncLifetime
         try
         {
             // DBの準備は、手順書と同じ命令(prepare-db)で行う
-            await AppProcess.RunToEndAsync(
-                "prepare-db",
-                RepositoryLayout.AssemblyPath("tools/TonyaKit.DevTools", "TonyaKit.DevTools"),
-                ["prepare-db"],
-                SharedEnvironment("DOTNET_ENVIRONMENT"));
+            await RunDevToolAsync(["prepare-db"]);
 
             var office = StartAppAsync("office", "TonyaKit.Office");
             var warehouse = StartAppAsync("warehouse", "TonyaKit.Warehouse");
@@ -166,6 +163,25 @@ public sealed class ScenarioFixture : IAsyncLifetime
         command.CommandText = sql;
         await command.ExecuteNonQueryAsync();
     }
+
+    /// <summary>
+    /// 開発の道具を、手順書と同じ命令で1回走らせ、道具が出した文を返す。
+    /// DB・時計・書類の置き場所は、3つのアプリと同じものを渡す。失敗したら、記録をつけて例外にする。
+    /// </summary>
+    public Task<string> RunDevToolAsync(IReadOnlyList<string> arguments, string environmentName = "Development")
+    {
+        var environment = SharedEnvironment("DOTNET_ENVIRONMENT");
+        environment["DOTNET_ENVIRONMENT"] = environmentName;
+        return AppProcess.RunToEndAsync(
+            arguments[0], RepositoryLayout.AssemblyPath("tools/TonyaKit.DevTools", "TonyaKit.DevTools"), arguments, environment);
+    }
+
+    /// <summary>
+    /// 開発の道具の add-stock で、在庫を、調整の受け払いとして足す。S07の入荷の代わりに使う(入荷は期2)。
+    /// 道具が出した文(足したあとの、その棚の在庫の数を含む)を返す。
+    /// </summary>
+    public Task<string> AddStockAsync(string productCode, int quantity) =>
+        RunDevToolAsync(["add-stock", productCode, quantity.ToString(CultureInfo.InvariantCulture)]);
 
     /// <summary>新しいブラウザ(クッキーが空。ほかのものとは、クッキーを分ける)を開く。</summary>
     private async Task<IBrowserContext> NewContextAsync()
