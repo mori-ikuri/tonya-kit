@@ -143,7 +143,7 @@ tonya-kit/
 - 動かす台は、`ubuntu-24.04` に決めておく(筋書きのテストのブラウザが、動かせる版を選ぶため)。ブラウザは、Playwright の Chromium を、その場で入れる。
 - 使う Actions は、GitHub 公式のものだけ。権限は、読み取りだけにする。
 - リポジトリは 2026-12-07 に公開した。オーナーが GitHub の設定で、次を入れてある。
-  - 依存の一覧(Dependency graph)と、その自動の送り出し(Automatic dependency submission)。パッケージの版を Directory.Packages.props にまとめているため、.csproj を読むだけでは版が分からない。送り出しは、main へのpushのときに Actions の上で動く。
+  - 依存の一覧(Dependency graph)と、その自動の送り出し(Automatic dependency submission)。パッケージの版を Directory.Packages.props にまとめているため、.csproj を読むだけでは版が分からない。.NET の送り出しは、`.github/dependabot.yml` に nuget が書いてあるか、いちばん上のフォルダに .sln や .csproj があるときだけ、Actions の上で動く。このリポジトリは TonyaKit.slnx と、下のフォルダの .csproj なので、dependabot.yml に nuget を書いて動かす(版を上げるPRは出さない。上限0本)。
   - 弱点の知らせ(Dependabot alerts)。知らせは、オーナーにメールで届く。直すPRを自動で出す機能は入れていない。
 - PRを開いたときに、別の種類のAI(Codex)の自動レビューが走る。指摘は、オーナーが直すかを決め、直すときは同じPRで直す。
 
