@@ -1,0 +1,30 @@
+using TonyaKit.Domain.Sales;
+
+namespace TonyaKit.Application.Sales;
+
+/// <summary>監査の記録に残す、受注の中身。</summary>
+internal sealed record SalesOrderSnapshot(
+    string Number,
+    DateOnly OrderDate,
+    Guid CustomerId,
+    SalesOrderStatus Status,
+    IReadOnlyList<SalesOrderLineSnapshot> Lines)
+{
+    public static SalesOrderSnapshot Of(SalesOrder order) => new(
+        order.Number,
+        order.OrderDate,
+        order.CustomerId,
+        order.Status,
+        order.Lines
+            .Select(line => new SalesOrderLineSnapshot(line.LineNumber, line.ProductId, line.Quantity, line.UnitPrice))
+            .ToList());
+}
+
+internal sealed record SalesOrderLineSnapshot(int LineNumber, Guid ProductId, int Quantity, decimal UnitPrice);
+
+/// <summary>監査の記録に残す、出荷の中身。</summary>
+internal sealed record ShipmentSnapshot(string Number, Guid SalesOrderId, ShipmentStatus Status, DateOnly? ShippedOn)
+{
+    public static ShipmentSnapshot Of(Shipment shipment) =>
+        new(shipment.Number, shipment.SalesOrderId, shipment.Status, shipment.ShippedOn);
+}

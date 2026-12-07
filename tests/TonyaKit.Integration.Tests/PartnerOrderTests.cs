@@ -31,7 +31,7 @@ public sealed class PartnerOrderTests : IAsyncLifetime
 
         // 得意先Aの1件めだけ、出荷まで済ませる
         var shipmentOfFirst = (await _app.Shipments.ListPendingAsync()).Single(s => s.SalesOrderNumber == "SO-2601-0001");
-        Assert.True((await _app.Shipments.ConfirmAsync(shipmentOfFirst.Id)).IsSuccess);
+        Assert.True((await _app.ConfirmShipmentAsync(shipmentOfFirst.Id)).IsSuccess);
 
         var forPartnerA = await _app.PartnerOrders.ListForUserAsync(await _app.UserIdAsync(SampleAccounts.PartnerA));
         var forPartnerB = await _app.PartnerOrders.ListForUserAsync(await _app.UserIdAsync(SampleAccounts.PartnerB));
@@ -78,7 +78,7 @@ public sealed class PartnerOrderTests : IAsyncLifetime
 
         // 出荷すると、出荷済みで返る
         var pending = Assert.Single(await _app.Shipments.ListPendingAsync());
-        Assert.True((await _app.Shipments.ConfirmAsync(pending.Id)).IsSuccess);
+        Assert.True((await _app.ConfirmShipmentAsync(pending.Id)).IsSuccess);
         var afterShipment = await _app.PartnerOrders.ListForUserAsync(partnerA);
         Assert.NotNull(afterShipment);
         Assert.Equal(SalesOrderStatus.Shipped, Assert.Single(afterShipment.Orders).Status);

@@ -144,7 +144,7 @@ public sealed class SalesOrderPersistenceTests : IAsyncLifetime
         var saved = await _app.SalesOrders.SaveDraftAsync(draft);
         Assert.Equal(ApplicationErrors.SalesOrderNotFound, saved.Error);
 
-        var confirmed = await _app.SalesOrders.ConfirmAsync(draft);
+        var confirmed = await _app.SalesOrders.ConfirmAsync(draft, TestApp.OfficeClerk);
         Assert.Equal(ApplicationErrors.SalesOrderNotFound, confirmed.Error);
     }
 
@@ -154,13 +154,14 @@ public sealed class SalesOrderPersistenceTests : IAsyncLifetime
         var customerId = await _app.CustomerIdAsync("C0001");
 
         // 明細がないので、確定できない。受注も出荷もできず、番号も使わない
-        var empty = await _app.SalesOrders.ConfirmAsync(new SalesOrderDraft(null, null, customerId, []));
+        var empty = await _app.SalesOrders.ConfirmAsync(
+            new SalesOrderDraft(null, null, customerId, []), TestApp.OfficeClerk);
         Assert.Equal(SalesErrors.NoLines, empty.Error);
         Assert.Empty(await _app.SalesOrders.ListAsync());
         Assert.Empty(await _app.Shipments.ListPendingAsync());
 
         var confirmed = await _app.SalesOrders.ConfirmAsync(
-            new SalesOrderDraft(null, null, customerId, [await _app.LineAsync("P0001", 24)]));
+            new SalesOrderDraft(null, null, customerId, [await _app.LineAsync("P0001", 24)]), TestApp.OfficeClerk);
 
         Assert.True(confirmed.IsSuccess, confirmed.Error?.Message);
         var order = await _app.SalesOrders.FindAsync(confirmed.Value.Id);
@@ -180,7 +181,7 @@ public sealed class SalesOrderPersistenceTests : IAsyncLifetime
         var withoutVersion = (await _app.OpenAsync(id)) with { Version = null, Lines = [await _app.LineAsync("P0002", 1)] };
 
         await Assert.ThrowsAsync<ArgumentException>(() => _app.SalesOrders.SaveDraftAsync(withoutVersion));
-        await Assert.ThrowsAsync<ArgumentException>(() => _app.SalesOrders.ConfirmAsync(withoutVersion));
+        await Assert.ThrowsAsync<ArgumentException>(() => _app.SalesOrders.ConfirmAsync(withoutVersion, TestApp.OfficeClerk));
 
         // 何も変わっていない
         var order = await _app.SalesOrders.FindAsync(id);

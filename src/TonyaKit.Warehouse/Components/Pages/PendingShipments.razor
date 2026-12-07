@@ -60,6 +60,9 @@ else
     private string? notice;
     private string? error;
 
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
     protected override async Task OnInitializedAsync() =>
         shipments = await Shipments.ListPendingAsync();
 
@@ -82,7 +85,8 @@ else
         error = null;
         try
         {
-            var confirmed = await Shipments.ConfirmAsync(shipment.Id);
+            // だれが確定したかを、監査の記録に残す
+            var confirmed = await Shipments.ConfirmAsync(shipment.Id, (await AuthenticationState).User.ToActor());
             if (confirmed.IsFailure)
             {
                 error = confirmed.Error.Message;

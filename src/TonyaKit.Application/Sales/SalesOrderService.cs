@@ -1,5 +1,7 @@
+using TonyaKit.Application.Audit;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Domain;
+using TonyaKit.Domain.Audit;
 using TonyaKit.Domain.Sales;
 
 namespace TonyaKit.Application.Sales;
@@ -27,22 +29,27 @@ public sealed class SalesOrderService(
     /// </summary>
     public Task<Result<SalesOrderSaved>> SaveDraftAsync(
         SalesOrderDraft draft, CancellationToken cancellationToken = default) =>
-        SaveAsync(draft, confirm: false, cancellationToken);
+        SaveAsync(draft, confirmedBy: null, cancellationToken);
 
     /// <summary>
     /// 確定する:画面の中身を保存し、続けて 下書き → 確定 にして、出荷待ちの出荷を作る。
-    /// 保存と確定は、1つの作業のまとまり。全部通るか、何も変わらないかの、どちらかになる
+    /// 保存と確定と監査の記録は、1つの作業のまとまり。全部通るか、何も変わらないかの、どちらかになる
     /// (保存だけ通って、確定は通らなかった、という半端な形を残さない)。
     /// 期0では、受注1件を1回で全部出荷する。
     /// </summary>
     public Task<Result<SalesOrderSaved>> ConfirmAsync(
-        SalesOrderDraft draft, CancellationToken cancellationToken = default) =>
-        SaveAsync(draft, confirm: true, cancellationToken);
+        SalesOrderDraft draft, Actor actor, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        return SaveAsync(draft, confirmedBy: actor, cancellationToken);
+    }
 
+    /// <summary>下書きで保存する。confirmedBy があれば、続けて確定し、その人の操作として監査の記録に残す。</summary>
     private async Task<Result<SalesOrderSaved>> SaveAsync(
-        SalesOrderDraft draft, bool confirm, CancellationToken cancellationToken)
+        SalesOrderDraft draft, Actor? confirmedBy, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(draft);
+        var confirm = confirmedBy is not null;
 
         if (draft.Id is not null && draft.Version is null)
         {
@@ -69,6 +76,9 @@ public sealed class SalesOrderService(
                 return ApplicationErrors.Conflict;
             }
         }
+
+        // 監査の記録の「前」。中身を入れ替える前に写しておく(新しい受注には、前はない)
+        var before = existing is null ? null : SalesOrderSnapshot.Of(existing);
 
         if (draft.CustomerId == Guid.Empty)
         {
@@ -145,7 +155,7 @@ public sealed class SalesOrderService(
             return replaced.Error;
         }
 
-        if (confirm)
+        if (confirmedBy is not null)
         {
             var confirmed = order.Confirm();
             if (confirmed.IsFailure)
@@ -163,9 +173,17 @@ public sealed class SalesOrderService(
             }
 
             unitOfWork.Shipments.Add(shipment.Value);
+
+            unitOfWork.AuditLogs.Record(
+                confirmedBy,
+                now,
+                new AuditTarget(AuditTargetType.SalesOrder, order.Id, order.Number),
+                AuditAction.Confirm,
+                before,
+                SalesOrderSnapshot.Of(order));
         }
 
-        // 受注の中身・確定・出荷を、1回で保存する(全部通るか、何も変わらないか)
+        // 受注の中身・確定・出荷・監査の記録を、1回で保存する(全部通るか、何も変わらないか)
         var saved = await unitOfWork.SaveChangesAsync(cancellationToken);
         if (saved.IsFailure)
         {

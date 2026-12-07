@@ -41,7 +41,7 @@ public sealed class ShipmentFlowTests : IAsyncLifetime
 
         // 出荷は、日付が変わってから(日本時間の 1/6)
         _app.Clock.Advance(TimeSpan.FromDays(1));
-        var shipped = await _app.Shipments.ConfirmAsync(pending.Id);
+        var shipped = await _app.ConfirmShipmentAsync(pending.Id);
 
         Assert.True(shipped.IsSuccess, shipped.Error?.Message);
         Assert.Empty(await _app.Shipments.ListPendingAsync());
@@ -66,7 +66,7 @@ public sealed class ShipmentFlowTests : IAsyncLifetime
             CustomerId = await _app.CustomerIdAsync("C0002"),
             Lines = [await _app.LineAsync("P0002", 1)],
         });
-        var confirmedAgain = await _app.SalesOrders.ConfirmAsync(opened);
+        var confirmedAgain = await _app.SalesOrders.ConfirmAsync(opened, TestApp.OfficeClerk);
 
         // 確定は、画面の中身の保存と1つのまとまりなので、二度めの確定も「書き換えられない」で止まる
         Assert.Equal(SalesErrors.NotEditable, edited.Error);
@@ -106,10 +106,10 @@ public sealed class ShipmentFlowTests : IAsyncLifetime
         var id = await _app.SaveDraftAsync("C0001", ("P0001", 24));
         await _app.ConfirmAsync(id);
         var pending = Assert.Single(await _app.Shipments.ListPendingAsync());
-        await _app.Shipments.ConfirmAsync(pending.Id);
+        await _app.ConfirmShipmentAsync(pending.Id);
 
-        var again = await _app.Shipments.ConfirmAsync(pending.Id);
-        var missing = await _app.Shipments.ConfirmAsync(Guid.CreateVersion7());
+        var again = await _app.ConfirmShipmentAsync(pending.Id);
+        var missing = await _app.ConfirmShipmentAsync(Guid.CreateVersion7());
 
         Assert.Equal(SalesErrors.AlreadyShipped, again.Error);
         Assert.Equal(ApplicationErrors.ShipmentNotFound, missing.Error);

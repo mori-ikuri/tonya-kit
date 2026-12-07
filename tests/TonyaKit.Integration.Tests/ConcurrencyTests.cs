@@ -77,7 +77,7 @@ public sealed class ConcurrencyTests : IAsyncLifetime
         Assert.True(savedByFirst.IsSuccess, savedByFirst.Error?.Message);
 
         // 2人目が、開いたときの版のまま、確定する(画面の中身は、古い数量のまま)
-        var confirmedBySecond = await _app.SalesOrders.ConfirmAsync(screenOfSecond);
+        var confirmedBySecond = await _app.SalesOrders.ConfirmAsync(screenOfSecond, TestApp.OfficeClerk);
 
         Assert.Equal(ApplicationErrors.Conflict, confirmedBySecond.Error);
 
@@ -122,8 +122,10 @@ public sealed class ConcurrencyTests : IAsyncLifetime
         Assert.True(savedSame.IsSuccess, savedSame.Error?.Message);
 
         // 続けて、確定する(中身を直しながら)
-        var confirmed = await _app.SalesOrders.ConfirmAsync(new SalesOrderDraft(
-            id, savedSame.Value.Version, customerId, [await _app.LineAsync("P0001", 36), await _app.LineAsync("P0008", 6)]));
+        var confirmed = await _app.SalesOrders.ConfirmAsync(
+            new SalesOrderDraft(
+                id, savedSame.Value.Version, customerId, [await _app.LineAsync("P0001", 36), await _app.LineAsync("P0008", 6)]),
+            TestApp.OfficeClerk);
         Assert.True(confirmed.IsSuccess, confirmed.Error?.Message);
 
         var order = await _app.SalesOrders.FindAsync(id);

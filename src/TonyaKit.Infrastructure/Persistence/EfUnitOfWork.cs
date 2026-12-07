@@ -1,8 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using TonyaKit.Application;
+using TonyaKit.Application.Audit;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
+using TonyaKit.Domain.Audit;
 using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
 using TonyaKit.Infrastructure.Persistence.Configurations;
@@ -11,13 +13,15 @@ namespace TonyaKit.Infrastructure.Persistence;
 
 /// <summary>EF Core を使った、作業のまとまり。1つのユースケースにつき、1つの DbContext を使う。</summary>
 internal sealed class EfUnitOfWork(TonyaKitDbContext db)
-    : IUnitOfWork, ISalesOrderRepository, IShipmentRepository, ICompanySettingsRepository
+    : IUnitOfWork, ISalesOrderRepository, IShipmentRepository, ICompanySettingsRepository, IAuditLogRepository
 {
     public ISalesOrderRepository SalesOrders => this;
 
     public IShipmentRepository Shipments => this;
 
     public ICompanySettingsRepository CompanySettings => this;
+
+    public IAuditLogRepository AuditLogs => this;
 
     Task<SalesOrder?> ISalesOrderRepository.FindAsync(Guid id, CancellationToken cancellationToken) =>
         db.SalesOrders.SingleOrDefaultAsync(order => order.Id == id, cancellationToken);
@@ -42,9 +46,12 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     RowVersion ICompanySettingsRepository.VersionOf(CompanySettings settings) =>
         new(db.Entry(settings).Property<uint>(ConfigurationExtensions.VersionPropertyName).CurrentValue);
 
+    void IAuditLogRepository.Add(AuditLog log) => db.AuditLogs.Add(log);
+
     public async Task<Result> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         TouchOrdersWhoseLinesChanged();
+        EnsureAppendOnlyRowsAreOnlyAdded();
 
         try
         {
@@ -59,6 +66,20 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     }
 
     public ValueTask DisposeAsync() => db.DisposeAsync();
+
+    /// <summary>
+    /// 足すだけの表(監査の記録など)の行を、書き換えたり消したりしようとしていたら、保存の前に止める。
+    /// DBのトリガーも断るが、プログラムのまちがいは、ここで早めに見つける。
+    /// </summary>
+    private void EnsureAppendOnlyRowsAreOnlyAdded()
+    {
+        var changed = db.ChangeTracker.Entries<AuditLog>()
+            .Any(entry => entry.State is EntityState.Modified or EntityState.Deleted);
+        if (changed)
+        {
+            throw new InvalidOperationException("監査の記録は足すだけです。書き換えと削除はできません。");
+        }
+    }
 
     /// <summary>
     /// 明細だけが変わった受注も、受注の行を更新する。

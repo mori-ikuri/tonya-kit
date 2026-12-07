@@ -1,3 +1,4 @@
+using TonyaKit.Application.Audit;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
@@ -15,6 +16,9 @@ public interface IUnitOfWork : IAsyncDisposable
     IShipmentRepository Shipments { get; }
 
     ICompanySettingsRepository CompanySettings { get; }
+
+    /// <summary>監査の記録。業務の変更と同じ保存で書く。</summary>
+    IAuditLogRepository AuditLogs { get; }
 
     /// <summary>
     /// 変更をまとめて保存する。

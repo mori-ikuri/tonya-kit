@@ -155,6 +155,9 @@ else
     [Parameter]
     public Guid? Id { get; set; }
 
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
     private string Title => Id is null ? "受注の登録" : detail is null ? "受注" : $"受注 {detail.Number}";
 
     protected override async Task OnParametersSetAsync()
@@ -231,7 +234,10 @@ else
                 customerId ?? Guid.Empty,
                 lines.Select(line => new SalesOrderDraftLine(line.ProductId ?? Guid.Empty, line.Quantity)).ToList());
 
-            var saved = confirm ? await Orders.ConfirmAsync(draft) : await Orders.SaveDraftAsync(draft);
+            // 確定は、だれが確定したかを、監査の記録に残す
+            var saved = confirm
+                ? await Orders.ConfirmAsync(draft, (await AuthenticationState).User.ToActor())
+                : await Orders.SaveDraftAsync(draft);
             if (saved.IsFailure)
             {
                 // 失敗したとき(ほかの人とぶつかったときも)は、理由を出すだけにする。

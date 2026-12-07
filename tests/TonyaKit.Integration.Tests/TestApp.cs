@@ -7,6 +7,7 @@ using TonyaKit.Application;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
+using TonyaKit.Domain.Auth;
 using TonyaKit.Infrastructure;
 using TonyaKit.Infrastructure.Auth;
 using TonyaKit.Infrastructure.Persistence;
@@ -22,6 +23,12 @@ internal sealed class TestApp : IAsyncDisposable
 {
     /// <summary>テストの時計の初めの時刻。UTC では 1/4、日本時間では 1/5(日付が変わった後)。</summary>
     public static readonly DateTimeOffset StartTime = new(2026, 1, 4, 16, 30, 0, TimeSpan.Zero);
+
+    /// <summary>受注を確定する人(事務)。監査の記録の「だれが」になる。</summary>
+    public static readonly Actor OfficeClerk = new(Guid.CreateVersion7(), "事務(見本)", [UserRole.Office]);
+
+    /// <summary>出荷を確定する人(倉庫)。</summary>
+    public static readonly Actor WarehouseWorker = new(Guid.CreateVersion7(), "倉庫(見本)", [UserRole.Warehouse]);
 
     private readonly TestDatabase _database = new();
     private readonly ServiceProvider _provider;
@@ -104,7 +111,10 @@ internal sealed class TestApp : IAsyncDisposable
 
     /// <summary>事務の画面の「確定する」と同じことをする:受注を開き、その中身と版のまま、確定を頼む。</summary>
     public async Task<Result<SalesOrderSaved>> ConfirmAsync(Guid id) =>
-        await SalesOrders.ConfirmAsync(await OpenAsync(id));
+        await SalesOrders.ConfirmAsync(await OpenAsync(id), OfficeClerk);
+
+    /// <summary>倉庫の画面の「出荷を確定する」と同じことをする。</summary>
+    public Task<Result> ConfirmShipmentAsync(Guid shipmentId) => Shipments.ConfirmAsync(shipmentId, WarehouseWorker);
 
     /// <summary>入力の明細を1行作る(商品は、見本のコードで選ぶ)。</summary>
     public async Task<SalesOrderDraftLine> LineAsync(string productCode, int quantity) =>
