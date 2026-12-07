@@ -1,0 +1,13 @@
+# 依存の一覧を GitHub に送る(Automatic dependency submission)ために置く。
+# .NET の送り出しは、ここに nuget が書いてあるか、いちばん上のフォルダに
+# .sln や .csproj があるときだけ動く。このリポジトリは TonyaKit.slnx と、
+# 下のフォルダの .csproj なので、ここに nuget を書いて動かす。
+# 版を上げるPRは出さない(open-pull-requests-limit: 0)。
+# 弱点の知らせは、Dependabot alerts で受け取る(docs/05-architecture.md の「CI」)。
+version: 2
+updates:
+  - package-ecosystem: "nuget"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
