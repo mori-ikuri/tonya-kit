@@ -2,7 +2,7 @@ using TonyaKit.Domain.Sales;
 
 namespace TonyaKit.Application.Sales;
 
-/// <summary>受注の一覧の1行。</summary>
+/// <summary>受注の一覧の1行。BackorderQuantity は、受注残の数の合計(出荷を待っている受注だけ。ほかは0)。</summary>
 public sealed record SalesOrderSummary(
     Guid Id,
     string Number,
@@ -10,7 +10,12 @@ public sealed record SalesOrderSummary(
     string CustomerName,
     SalesOrderStatus Status,
     int LineCount,
-    int TotalQuantity);
+    int TotalQuantity,
+    int BackorderQuantity)
+{
+    /// <summary>受注残があるか。</summary>
+    public bool HasBackorder => BackorderQuantity > 0;
+}
 
 /// <summary>
 /// 受注1件の中身(明細つき)。
@@ -29,14 +34,21 @@ public sealed record SalesOrderDetail(
     RowVersion Version,
     IReadOnlyList<SalesOrderDetailLine> Lines);
 
-/// <summary>受注の明細の1行。数量はバラの数。UnitsPerCase は、商品の入数。</summary>
+/// <summary>
+/// 受注の明細の1行。数量はバラの数。UnitsPerCase は、商品の入数。
+/// 引当・出荷済み・受注残は、確定のあとに動く(出荷を待っている受注では、数量 = 引当 + 出荷済み + 受注残)。
+/// 受注残(在庫が足りず、まだ引き当てていない分)は、出荷を待っている受注(確定・一部出荷)だけが持つ。ほかは0。
+/// </summary>
 public sealed record SalesOrderDetailLine(
     Guid ProductId,
     string ProductCode,
     string ProductName,
     int Quantity,
     decimal UnitPrice,
-    int UnitsPerCase);
+    int UnitsPerCase,
+    int AllocatedQuantity,
+    int ShippedQuantity,
+    int BackorderQuantity);
 
 /// <summary>
 /// 下書きの保存と確定のときの入力(画面の中身)。Id が空なら、新しい受注として作る。

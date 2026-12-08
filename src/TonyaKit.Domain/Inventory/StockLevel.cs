@@ -4,7 +4,8 @@ namespace TonyaKit.Domain.Inventory;
 /// 在庫。商品・倉庫・棚ごとの数(バラ)。
 /// 数は、受け払いを記録する操作(<see cref="Record"/>)でだけ動き、そのたびに同じ数の受け払いができる。
 /// だから、在庫の数は、いつも受け払いの合計と一致する。
-/// 引当の数も持つ(使える在庫 = 在庫 − 引当)。引き当てる動きは、期1-2で作る。
+/// 引当の数も持つ(使える在庫 = 在庫 − 引当)。引当は、受注の明細の引当と同じだけ動かすので、
+/// <see cref="Sales.StockAllocation"/> からだけ動かす。引当の数は、0から在庫の数までにとどまる。
 /// </summary>
 public sealed class StockLevel
 {
@@ -88,6 +89,12 @@ public sealed class StockLevel
             return InventoryErrors.InsufficientStock;
         }
 
+        // 引き当てた分は、受注のために取り置いてあるので、減らせない(引当を戻してから減らす)
+        if (next < AllocatedQuantity)
+        {
+            return InventoryErrors.BelowAllocated;
+        }
+
         if (next > int.MaxValue)
         {
             return InventoryErrors.TooMuchStock;
@@ -103,5 +110,27 @@ public sealed class StockLevel
         _movements.Add(movement);
         Quantity = (int)next;
         return movement;
+    }
+
+    /// <summary>引き当てる:使える在庫の範囲で、引当の数を増やす。数は、1以上で、使える在庫まで。</summary>
+    internal void Allocate(int quantity)
+    {
+        if (quantity < 1 || quantity > AvailableQuantity)
+        {
+            throw new ArgumentOutOfRangeException(nameof(quantity), quantity, "引き当てる数は、1以上で、使える在庫までです。");
+        }
+
+        AllocatedQuantity += quantity;
+    }
+
+    /// <summary>引当を戻す:引当の数を減らす(使える在庫が増える)。数は、1以上で、引当の数まで。</summary>
+    internal void Release(int quantity)
+    {
+        if (quantity < 1 || quantity > AllocatedQuantity)
+        {
+            throw new ArgumentOutOfRangeException(nameof(quantity), quantity, "戻す数は、1以上で、引当の数までです。");
+        }
+
+        AllocatedQuantity -= quantity;
     }
 }

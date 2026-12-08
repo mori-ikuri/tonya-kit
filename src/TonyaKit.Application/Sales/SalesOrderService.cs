@@ -14,6 +14,8 @@ public sealed class SalesOrderService(
     IDocumentNumberSequence numbers,
     TimeProvider clock)
 {
+    private readonly BackorderReallocation _reallocation = new(numbers);
+
     /// <summary>受注の一覧(新しい順)。</summary>
     public Task<IReadOnlyList<SalesOrderSummary>> ListAsync(CancellationToken cancellationToken = default) =>
         queries.ListAllAsync(cancellationToken);
@@ -32,8 +34,9 @@ public sealed class SalesOrderService(
         SaveAsync(draft, confirmedBy: null, cancellationToken);
 
     /// <summary>
-    /// 確定する:画面の中身を保存し、続けて 下書き → 確定 にして、出荷待ちの出荷を作る。
-    /// 保存と確定と監査の記録は、1つの作業のまとまり。全部通るか、何も変わらないかの、どちらかになる
+    /// 確定する:画面の中身を保存し、続けて 下書き → 確定 にして、使える在庫の範囲で引き当てる。
+    /// 引き当てた分から、出荷待ちの出荷を作る。足りない分は、受注残になる(在庫が増えたら、古い受注から順に引き当て直す)。
+    /// 保存と確定と引当と監査の記録は、1つの作業のまとまり。全部通るか、何も変わらないかの、どちらかになる
     /// (保存だけ通って、確定は通らなかった、という半端な形を残さない)。
     /// </summary>
     public Task<Result<SalesOrderSaved>> ConfirmAsync(
@@ -194,16 +197,12 @@ public sealed class SalesOrderService(
                 return confirmed.Error;
             }
 
-            var serial = await numbers.NextAsync(DocumentKind.Shipment, cancellationToken);
-            var number = DocumentNumber.Format(DocumentNumber.ShipmentPrefix, today, serial);
-
-            var shipment = Shipment.CreateFor(order, Guid.CreateVersion7(now), number);
-            if (shipment.IsFailure)
+            // 使える在庫の範囲で引き当て、引き当てた分から、出荷待ちの出荷を作る。足りない分は、受注残になる
+            var stockLevels = await unitOfWork.Stock.ListAllocatableStockAsync(ProductIdsOf(order), cancellationToken);
+            if (StockAllocation.AllocateBackorders(order, stockLevels) > 0)
             {
-                return shipment.Error;
+                await _reallocation.PrepareShipmentAsync(unitOfWork, order, now, cancellationToken);
             }
-
-            unitOfWork.Shipments.Add(shipment.Value);
 
             unitOfWork.AuditLogs.Record(
                 confirmedBy,
@@ -214,7 +213,7 @@ public sealed class SalesOrderService(
                 SalesOrderSnapshot.Of(order));
         }
 
-        // 受注の中身・確定・出荷・監査の記録を、1回で保存する(全部通るか、何も変わらないか)
+        // 受注の中身・確定・引当・出荷・監査の記録を、1回で保存する(全部通るか、何も変わらないか)
         var saved = await unitOfWork.SaveChangesAsync(cancellationToken);
         if (saved.IsFailure)
         {
@@ -225,9 +224,10 @@ public sealed class SalesOrderService(
     }
 
     /// <summary>
-    /// 取り消す:確定 → 取消。確定のあと・出荷の前(確定のまま)だけできる。出荷待ちの出荷も、取消にする。
+    /// 取り消す:確定 → 取消。確定のあと・出荷の前(確定のまま)だけできる。
+    /// 引当を戻し、出荷待ちの出荷も取消にする。戻した在庫は、ほかの受注の受注残に、古い順に引き当て直す。
     /// 画面を開いたときの版(version)から変わっていたら、何も変えずに「ぶつかった」を返す。
-    /// 取り消しと監査の記録は、1回で保存する。
+    /// 取り消し・引当の戻しと引き当て直し・監査の記録は、1回で保存する。
     /// </summary>
     public async Task<Result<SalesOrderSaved>> CancelAsync(
         Guid id, RowVersion version, Actor actor, CancellationToken cancellationToken = default)
@@ -247,8 +247,10 @@ public sealed class SalesOrderService(
             return ApplicationErrors.Conflict;
         }
 
+        var now = clock.GetUtcNow();
         var before = SalesOrderSnapshot.Of(order);
-        var cancelled = order.Cancel();
+        var stockLevels = await unitOfWork.Stock.ListAllocatableStockAsync(ProductIdsOf(order), cancellationToken);
+        var cancelled = StockAllocation.Cancel(order, stockLevels);
         if (cancelled.IsFailure)
         {
             return cancelled.Error;
@@ -264,9 +266,12 @@ public sealed class SalesOrderService(
             }
         }
 
+        // 戻した在庫を、ほかの受注の受注残に、古い受注から順に引き当て直す
+        await _reallocation.ReallocateAsync(unitOfWork, stockLevels, now, cancellationToken);
+
         unitOfWork.AuditLogs.Record(
             actor,
-            clock.GetUtcNow(),
+            now,
             new AuditTarget(AuditTargetType.SalesOrder, order.Id, order.Number),
             AuditAction.Cancel,
             before,
@@ -317,4 +322,7 @@ public sealed class SalesOrderService(
 
         return lines;
     }
+
+    private static List<Guid> ProductIdsOf(SalesOrder order) =>
+        order.Lines.Select(line => line.ProductId).Distinct().ToList();
 }

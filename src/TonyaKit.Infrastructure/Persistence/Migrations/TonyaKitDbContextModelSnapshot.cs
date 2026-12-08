@@ -426,7 +426,10 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_stock_levels_product_id_warehouse_id_location_id");
 
-                    b.ToTable("stock_levels", (string)null);
+                    b.ToTable("stock_levels", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_stock_levels_allocated_quantity", "allocated_quantity >= 0 AND allocated_quantity <= quantity");
+                        });
                 });
 
             modelBuilder.Entity("TonyaKit.Domain.Inventory.StockMovement", b =>
@@ -1122,6 +1125,10 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                                 .HasColumnType("uuid")
                                 .HasColumnName("id");
 
+                            b1.Property<int>("AllocatedQuantity")
+                                .HasColumnType("integer")
+                                .HasColumnName("allocated_quantity");
+
                             b1.Property<int>("LineNumber")
                                 .HasColumnType("integer")
                                 .HasColumnName("line_number");
@@ -1138,6 +1145,10 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                                 .HasColumnType("uuid")
                                 .HasColumnName("sales_order_id");
 
+                            b1.Property<int>("ShippedQuantity")
+                                .HasColumnType("integer")
+                                .HasColumnName("shipped_quantity");
+
                             b1.Property<decimal>("UnitPrice")
                                 .HasPrecision(12, 2)
                                 .HasColumnType("numeric(12,2)")
@@ -1153,7 +1164,10 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                                 .IsUnique()
                                 .HasDatabaseName("ix_sales_order_lines_sales_order_id_line_number");
 
-                            b1.ToTable("sales_order_lines", (string)null);
+                            b1.ToTable("sales_order_lines", null, t =>
+                                {
+                                    t.HasCheckConstraint("ck_sales_order_lines_quantities", "allocated_quantity >= 0 AND shipped_quantity >= 0 AND allocated_quantity + shipped_quantity <= quantity");
+                                });
 
                             b1.HasOne("TonyaKit.Domain.MasterData.Product", null)
                                 .WithMany()

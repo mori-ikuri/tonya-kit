@@ -7,6 +7,9 @@ namespace TonyaKit.Infrastructure.Persistence.Configurations;
 
 internal sealed class SalesOrderConfiguration : IEntityTypeConfiguration<SalesOrder>
 {
+    /// <summary>明細の、引当と出荷済みの数の決まり(DBの側の守り)。</summary>
+    public const string LineQuantitiesCheckName = "ck_sales_order_lines_quantities";
+
     public void Configure(EntityTypeBuilder<SalesOrder> builder)
     {
         builder.HasKey(order => order.Id);
@@ -25,15 +28,21 @@ internal sealed class SalesOrderConfiguration : IEntityTypeConfiguration<SalesOr
             .HasForeignKey(order => order.ShipToId)
             .OnDelete(DeleteBehavior.Restrict);
         builder.UseXminAsConcurrencyToken();
+        builder.Ignore(order => order.IsOpen);
+        builder.Ignore(order => order.HasBackorder);
 
         // 明細は、受注といっしょに読み書きする(受注の一部として扱う)
         builder.OwnsMany(order => order.Lines, lines =>
         {
-            lines.ToTable("sales_order_lines");
+            // 引当と出荷済みは、0から数量まで(受注残 = 数量 − 引当 − 出荷済み が、0より少なくならない)
+            lines.ToTable("sales_order_lines", table => table.HasCheckConstraint(
+                LineQuantitiesCheckName,
+                "allocated_quantity >= 0 AND shipped_quantity >= 0 AND allocated_quantity + shipped_quantity <= quantity"));
             lines.WithOwner().HasForeignKey("SalesOrderId");
             lines.HasKey(line => line.Id);
             lines.Property(line => line.Id).ValueGeneratedNever();
             lines.Property(line => line.UnitPrice).HasPrecision(12, 2);
+            lines.Ignore(line => line.BackorderQuantity);
             lines.HasOne<Product>()
                 .WithMany()
                 .HasForeignKey(line => line.ProductId)

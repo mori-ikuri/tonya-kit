@@ -33,6 +33,9 @@ public static class InventoryErrors
     public static readonly Error InsufficientStock =
         new("inventory.insufficient_stock", "在庫が足りません(在庫の数は、0より少なくできません)。");
 
+    public static readonly Error BelowAllocated =
+        new("inventory.below_allocated", "在庫の数は、引き当てた数より少なくできません(受注のために取り置いてあります)。");
+
     public static readonly Error TooMuchStock =
         new("inventory.too_much_stock", "在庫の数が、扱える大きさを超えます。");
 

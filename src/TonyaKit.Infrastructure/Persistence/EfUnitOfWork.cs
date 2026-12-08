@@ -45,6 +45,16 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     Task<SalesOrder?> ISalesOrderRepository.FindAsync(Guid id, CancellationToken cancellationToken) =>
         db.SalesOrders.SingleOrDefaultAsync(order => order.Id == id, cancellationToken);
 
+    async Task<IReadOnlyList<SalesOrder>> ISalesOrderRepository.ListWithBackorderAsync(
+        IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken) =>
+        await db.SalesOrders
+            .Where(order => (order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.PartiallyShipped)
+                && order.Lines.Any(line => productIds.Contains(line.ProductId)
+                    && line.Quantity - line.AllocatedQuantity - line.ShippedQuantity > 0))
+            .OrderBy(order => order.OrderDate)
+            .ThenBy(order => order.Id)
+            .ToListAsync(cancellationToken);
+
     void ISalesOrderRepository.Add(SalesOrder order) => db.SalesOrders.Add(order);
 
     // 版の中身は、受注の行の xmin。保存が通ると、EF Core が、DBの新しい値に入れ替えている
@@ -55,11 +65,16 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
         db.Shipments.SingleOrDefaultAsync(shipment => shipment.Id == id, cancellationToken);
 
     async Task<IReadOnlyList<Shipment>> IShipmentRepository.ListPendingForOrderAsync(
-        Guid salesOrderId, CancellationToken cancellationToken) =>
-        await db.Shipments
+        Guid salesOrderId, CancellationToken cancellationToken)
+    {
+        var shipments = await db.Shipments
             .Where(shipment => shipment.SalesOrderId == salesOrderId && shipment.Status == ShipmentStatus.Pending)
             .OrderBy(shipment => shipment.Id)
             .ToListAsync(cancellationToken);
+
+        // この作業のまとまりで、すでに取消にした出荷(まだ保存していない)は、除く
+        return shipments.Where(shipment => shipment.Status == ShipmentStatus.Pending).ToList();
+    }
 
     void IShipmentRepository.Add(Shipment shipment) => db.Shipments.Add(shipment);
 
@@ -87,6 +102,39 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
         await db.StockLevels
             .Where(level => level.ProductId == productId && level.WarehouseId == warehouseId)
             .ToListAsync(cancellationToken);
+
+    async Task<IReadOnlyList<StockLevel>> IStockRepository.ListAllocatableStockAsync(
+        IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken)
+    {
+        var levels = await db.StockLevels
+            .Where(level => productIds.Contains(level.ProductId))
+            .ToListAsync(cancellationToken);
+
+        // この作業のまとまりで足して、まだ保存していない在庫(初めて在庫を置いた棚)も、引当に使う
+        var added = db.ChangeTracker.Entries<StockLevel>()
+            .Where(entry => entry.State == EntityState.Added && productIds.Contains(entry.Entity.ProductId))
+            .Select(entry => entry.Entity);
+        levels = levels.Union(added).ToList();
+        if (levels.Count == 0)
+        {
+            return [];
+        }
+
+        // 倉庫のコードの順、棚のコードの順に並べる
+        var locationIds = levels.Select(level => level.LocationId).Distinct().ToList();
+        var order = await (
+            from location in db.Locations.AsNoTracking()
+            join warehouse in db.Warehouses.IgnoreAutoIncludes().AsNoTracking() on location.WarehouseId equals warehouse.Id
+            where locationIds.Contains(location.Id)
+            select new { location.Id, WarehouseCode = warehouse.Code, LocationCode = location.Code })
+            .ToDictionaryAsync(location => location.Id, cancellationToken);
+
+        return levels
+            .OrderBy(level => order[level.LocationId].WarehouseCode, StringComparer.Ordinal)
+            .ThenBy(level => order[level.LocationId].LocationCode, StringComparer.Ordinal)
+            .ThenBy(level => level.ProductId)
+            .ToList();
+    }
 
     void IStockRepository.Add(StockLevel stockLevel) => db.StockLevels.Add(stockLevel);
 

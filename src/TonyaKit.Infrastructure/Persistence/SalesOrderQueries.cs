@@ -24,7 +24,12 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
                 customer.Name,
                 order.Status,
                 order.Lines.Count,
-                order.Lines.Sum(line => line.Quantity)))
+                order.Lines.Sum(line => line.Quantity),
+
+                // 受注残は、出荷を待っている受注(確定・一部出荷)だけが持つ
+                order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.PartiallyShipped
+                    ? order.Lines.Sum(line => line.Quantity - line.AllocatedQuantity - line.ShippedQuantity)
+                    : 0))
             .ToListAsync(cancellationToken);
     }
 
@@ -62,6 +67,8 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
             return null;
         }
 
+        // 受注残は、出荷を待っている受注(確定・一部出荷)だけが持つ(一覧と同じ決まり)
+        var open = header.Status is SalesOrderStatus.Confirmed or SalesOrderStatus.PartiallyShipped;
         var lines = await (
             from order in db.SalesOrders.AsNoTracking()
             where order.Id == id
@@ -69,7 +76,15 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
             join product in db.Products.AsNoTracking() on line.ProductId equals product.Id
             orderby line.LineNumber
             select new SalesOrderDetailLine(
-                line.ProductId, product.Code, product.Name, line.Quantity, line.UnitPrice, product.UnitsPerCase))
+                line.ProductId,
+                product.Code,
+                product.Name,
+                line.Quantity,
+                line.UnitPrice,
+                product.UnitsPerCase,
+                line.AllocatedQuantity,
+                line.ShippedQuantity,
+                open ? line.Quantity - line.AllocatedQuantity - line.ShippedQuantity : 0))
             .ToListAsync(cancellationToken);
 
         return new SalesOrderDetail(

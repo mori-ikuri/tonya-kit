@@ -45,8 +45,14 @@ internal sealed class LocationConfiguration : IEntityTypeConfiguration<Location>
 /// </summary>
 internal sealed class StockLevelConfiguration : IEntityTypeConfiguration<StockLevel>
 {
+    /// <summary>引当の数の決まり(DBの側の守り)。</summary>
+    public const string AllocatedQuantityCheckName = "ck_stock_levels_allocated_quantity";
+
     public void Configure(EntityTypeBuilder<StockLevel> builder)
     {
+        // 引当の数は、0から在庫の数まで(在庫の数も、0より少なくならない)
+        builder.ToTable(table => table.HasCheckConstraint(
+            AllocatedQuantityCheckName, "allocated_quantity >= 0 AND allocated_quantity <= quantity"));
         builder.HasKey(level => level.Id);
         builder.Property(level => level.Id).ValueGeneratedNever();
         builder.Ignore(level => level.AvailableQuantity);

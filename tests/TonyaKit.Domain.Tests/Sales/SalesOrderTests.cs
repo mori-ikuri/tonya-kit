@@ -251,7 +251,7 @@ public class SalesOrderTests
     {
         var order = SalesTestData.Confirmed();
 
-        var result = order.Cancel();
+        var result = StockAllocation.Cancel(order, []);
 
         Assert.True(result.IsSuccess);
         Assert.Equal(SalesOrderStatus.Cancelled, order.Status);
@@ -263,11 +263,11 @@ public class SalesOrderTests
         var draft = SalesTestData.DraftWithLine();
         var shipped = SalesTestData.Shipped();
         var cancelled = SalesTestData.Confirmed();
-        Assert.True(cancelled.Cancel().IsSuccess);
+        Assert.True(StockAllocation.Cancel(cancelled, []).IsSuccess);
 
-        Assert.Equal(SalesErrors.NotCancellable, draft.Cancel().Error);
-        Assert.Equal(SalesErrors.NotCancellable, shipped.Cancel().Error);
-        Assert.Equal(SalesErrors.NotCancellable, cancelled.Cancel().Error);
+        Assert.Equal(SalesErrors.NotCancellable, StockAllocation.Cancel(draft, []).Error);
+        Assert.Equal(SalesErrors.NotCancellable, StockAllocation.Cancel(shipped, []).Error);
+        Assert.Equal(SalesErrors.NotCancellable, StockAllocation.Cancel(cancelled, []).Error);
         Assert.Equal(SalesOrderStatus.Draft, draft.Status);
         Assert.Equal(SalesOrderStatus.Shipped, shipped.Status);
         Assert.Equal(SalesOrderStatus.Cancelled, cancelled.Status);
@@ -277,7 +277,7 @@ public class SalesOrderTests
     public void Cancelled_order_cannot_be_confirmed_or_edited()
     {
         var order = SalesTestData.Confirmed();
-        Assert.True(order.Cancel().IsSuccess);
+        Assert.True(StockAllocation.Cancel(order, []).IsSuccess);
 
         Assert.Equal(SalesErrors.AlreadyConfirmed, order.Confirm().Error);
         Assert.Equal(SalesErrors.NotEditable, order.ReplaceLines([]).Error);

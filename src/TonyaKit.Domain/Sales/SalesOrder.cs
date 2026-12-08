@@ -49,6 +49,12 @@ public sealed class SalesOrder
 
     public IReadOnlyList<SalesOrderLine> Lines => _lines;
 
+    /// <summary>出荷を待っている受注か(確定か一部出荷)。引当と、受注残の引き当て直しの相手になる。</summary>
+    public bool IsOpen => Status is SalesOrderStatus.Confirmed or SalesOrderStatus.PartiallyShipped;
+
+    /// <summary>受注残(在庫が足りず、まだ引き当てていない分)があるか。出荷を待っている受注だけが持つ。</summary>
+    public bool HasBackorder => IsOpen && _lines.Any(line => line.BackorderQuantity > 0);
+
     /// <summary>下書きの受注を作る。明細は、あとから入れる。</summary>
     public static Result<SalesOrder> CreateDraft(Guid id, string number, Guid customerId, DateOnly orderDate)
     {
@@ -205,18 +211,30 @@ public sealed class SalesOrder
     }
 
     /// <summary>
-    /// 取り消す:確定 → 取消。確定のあと・出荷の前(確定のまま)だけできる。
+    /// 取り消せるか:確定のあと・出荷の前(確定のまま)だけ。
     /// 下書きは取り消さない(下書きのまま置いておける)。1つでも出荷した受注は、取り消さない(返品で扱う)。
     /// </summary>
-    public Result Cancel()
+    public Result CanCancel() =>
+        Status == SalesOrderStatus.Confirmed ? Result.Success() : SalesErrors.NotCancellable;
+
+    /// <summary>
+    /// 取り消す:確定 → 取消。引当は、全部戻す(戻した数を、明細ごとに返す)。
+    /// 在庫の引当も同じだけ戻すので、<see cref="StockAllocation.Cancel"/> からだけ呼ぶ。
+    /// </summary>
+    internal Result<IReadOnlyList<(Guid ProductId, int Quantity)>> Cancel()
     {
-        if (Status != SalesOrderStatus.Confirmed)
+        var cancellable = CanCancel();
+        if (cancellable.IsFailure)
         {
-            return SalesErrors.NotCancellable;
+            return cancellable.Error;
         }
 
+        var released = _lines
+            .Select(line => (line.ProductId, Quantity: line.ReleaseAllocation()))
+            .Where(release => release.Quantity > 0)
+            .ToList();
         Status = SalesOrderStatus.Cancelled;
-        return Result.Success();
+        return released;
     }
 
     /// <summary>

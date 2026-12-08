@@ -15,5 +15,13 @@ public interface IStockRepository
     Task<IReadOnlyList<StockLevel>> ListStockLevelsAsync(
         Guid productId, Guid warehouseId, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// 引当に使う在庫:渡した商品の在庫を、倉庫のコードの順、棚のコードの順に返す
+    /// (倉庫が1つなら、その倉庫の棚の順。この作業のまとまりで足して、まだ保存していない在庫も含める)。
+    /// 引き当てるときは、この順に使い、引当を戻すときや出荷するときも、この順に見る。
+    /// </summary>
+    Task<IReadOnlyList<StockLevel>> ListAllocatableStockAsync(
+        IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default);
+
     void Add(StockLevel stockLevel);
 }
