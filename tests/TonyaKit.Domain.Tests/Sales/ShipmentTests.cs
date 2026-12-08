@@ -216,6 +216,25 @@ public class ShipmentTests
         Assert.Equal((100, 12), (stock.Quantity, stock.AllocatedQuantity));
     }
 
+    [Fact(DisplayName = "受注が出荷済みなら、出荷待ちの出荷は確定できない(出荷は出荷待ちのまま。在庫も変わらない)")]
+    public void Confirm_when_the_order_is_already_shipped_fails()
+    {
+        // 受注1件の出荷待ちは1つだが、決まりとして、出荷を待っていない受注の出荷は進まないことを確かめる
+        // (1-1 の同じテストを、引当のある形に書き直したもの)
+        var (order, stock) = SalesTestData.Allocated();
+        var first = SalesTestData.PendingShipmentFor(order);
+        var second = SalesTestData.PendingShipmentFor(order);
+        Assert.True(first.Confirm(order, [stock], ShippedAt).IsSuccess);
+        Assert.Equal(SalesOrderStatus.Shipped, order.Status);
+
+        var result = second.Confirm(order, [stock], ShippedAt);
+
+        Assert.Equal(SalesErrors.OrderNotConfirmed, result.Error);
+        Assert.Equal(ShipmentStatus.Pending, second.Status);
+        Assert.Null(second.ShippedOn);
+        Assert.Equal((88, 0), (stock.Quantity, stock.AllocatedQuantity));
+    }
+
     [Fact(DisplayName = "引当のある在庫が渡されていないのは、呼ぶ側のまちがいとして止める(何も変えない)")]
     public void Confirm_without_the_stock_is_a_caller_mistake()
     {
