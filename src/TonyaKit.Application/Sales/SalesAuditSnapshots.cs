@@ -45,3 +45,25 @@ internal sealed record ShipmentSnapshot(
 }
 
 internal sealed record ShipmentLineSnapshot(int LineNumber, Guid SalesOrderLineId, int Quantity);
+
+/// <summary>監査の記録に残す、売上の中身(明細つき)。</summary>
+internal sealed record SaleSnapshot(
+    string Number,
+    Guid ShipmentId,
+    Guid SalesOrderId,
+    Guid CustomerId,
+    DateOnly SalesDate,
+    IReadOnlyList<SaleLineSnapshot> Lines)
+{
+    public static SaleSnapshot Of(Sale sale) => new(
+        sale.Number,
+        sale.ShipmentId,
+        sale.SalesOrderId,
+        sale.CustomerId,
+        sale.SalesDate,
+        sale.Lines
+            .Select(line => new SaleLineSnapshot(line.LineNumber, line.ProductId, line.Quantity, line.UnitPrice, line.Amount))
+            .ToList());
+}
+
+internal sealed record SaleLineSnapshot(int LineNumber, Guid ProductId, int Quantity, decimal UnitPrice, decimal Amount);

@@ -102,3 +102,53 @@ internal sealed class ShipmentConfiguration : IEntityTypeConfiguration<Shipment>
         });
     }
 }
+
+internal sealed class SaleConfiguration : IEntityTypeConfiguration<Sale>
+{
+    /// <summary>売上の明細が、どの売上のものかを持つ、影の項目の名前。</summary>
+    public const string SaleIdPropertyName = "SaleId";
+
+    /// <summary>出荷1回につき、売上1件(DBの側の守り)。この一意の索引の名前。</summary>
+    public const string ShipmentIndexName = "ix_sales_shipment_id";
+
+    public void Configure(EntityTypeBuilder<Sale> builder)
+    {
+        builder.HasKey(sale => sale.Id);
+        builder.Property(sale => sale.Id).ValueGeneratedNever();
+        builder.Property(sale => sale.Number).HasMaxLength(20);
+        builder.HasIndex(sale => sale.Number).IsUnique();
+        builder.HasIndex(sale => sale.ShipmentId).IsUnique().HasDatabaseName(ShipmentIndexName);
+        builder.HasOne<Shipment>()
+            .WithMany()
+            .HasForeignKey(sale => sale.ShipmentId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<SalesOrder>()
+            .WithMany()
+            .HasForeignKey(sale => sale.SalesOrderId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Customer>()
+            .WithMany()
+            .HasForeignKey(sale => sale.CustomerId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.UseXminAsConcurrencyToken();
+        builder.Ignore(sale => sale.TotalAmount);
+
+        // 明細は、売上といっしょに読み書きする(売上の一部として扱う)
+        builder.OwnsMany(sale => sale.Lines, lines =>
+        {
+            lines.ToTable("sale_lines");
+            lines.WithOwner().HasForeignKey(SaleIdPropertyName);
+            lines.HasKey(line => line.Id);
+            lines.Property(line => line.Id).ValueGeneratedNever();
+            lines.Property(line => line.UnitPrice).HasPrecision(12, 2);
+
+            // 金額は円の整数。数量(int の最大)× 単価(12,2 の最大)でも、あふれない桁にする
+            lines.Property(line => line.Amount).HasPrecision(20, 0);
+            lines.HasOne<Product>()
+                .WithMany()
+                .HasForeignKey(line => line.ProductId)
+                .OnDelete(DeleteBehavior.Restrict);
+            lines.HasIndex(SaleIdPropertyName, nameof(SaleLine.LineNumber)).IsUnique();
+        });
+    }
+}

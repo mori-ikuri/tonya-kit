@@ -62,6 +62,9 @@ internal sealed class TestApp : IAsyncDisposable
 
     public ShipmentService Shipments => Get<ShipmentService>();
 
+    /// <summary>売上と納品書(見るだけ)。</summary>
+    public SaleService Sales => Get<SaleService>();
+
     public PartnerOrderService PartnerOrders => Get<PartnerOrderService>();
 
     public MasterDataService MasterData => Get<MasterDataService>();

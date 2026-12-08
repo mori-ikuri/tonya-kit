@@ -21,6 +21,7 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     : IUnitOfWork,
         ISalesOrderRepository,
         IShipmentRepository,
+        ISaleRepository,
         ICompanySettingsRepository,
         IStockRepository,
         IStoredDocumentRepository,
@@ -33,6 +34,8 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     public ISalesOrderRepository SalesOrders => this;
 
     public IShipmentRepository Shipments => this;
+
+    public ISaleRepository Sales => this;
 
     public ICompanySettingsRepository CompanySettings => this;
 
@@ -81,6 +84,8 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     // 版の中身は、出荷の行の xmin。明細だけが変わったときも、保存の前に出荷の行を更新して、版を進める
     RowVersion IShipmentRepository.VersionOf(Shipment shipment) =>
         new(db.Entry(shipment).Property<uint>(ConfigurationExtensions.VersionPropertyName).CurrentValue);
+
+    void ISaleRepository.Add(Sale sale) => db.Sales.Add(sale);
 
     // 会社の設定は1件だけ持つ(MasterDataQueries と同じ選び方にする)
     Task<CompanySettings?> ICompanySettingsRepository.FindAsync(CancellationToken cancellationToken) =>
@@ -176,6 +181,12 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
             when (IsUniqueViolationOf(exception, CompanySettingsConfiguration.SingleRowIndexName))
         {
             // まだ会社の設定が無いときに、ほかの人が先に作っていた(会社の設定は、DBの側でも1行だけ)
+            return ApplicationErrors.Conflict;
+        }
+        catch (DbUpdateException exception)
+            when (IsUniqueViolationOf(exception, SaleConfiguration.ShipmentIndexName))
+        {
+            // 同じ出荷の売上を、ほかの人が先に立てていた(出荷1回につき、売上1件。DBの側でも守る)
             return ApplicationErrors.Conflict;
         }
     }

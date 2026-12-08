@@ -23,6 +23,8 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.HasSequence("sale_number_seq");
+
             modelBuilder.HasSequence("sales_order_number_seq");
 
             modelBuilder.HasSequence("shipment_number_seq");
@@ -738,6 +740,60 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                     b.ToTable("ship_tos", (string)null);
                 });
 
+            modelBuilder.Entity("TonyaKit.Domain.Sales.Sale", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("number");
+
+                    b.Property<DateOnly>("SalesDate")
+                        .HasColumnType("date")
+                        .HasColumnName("sales_date");
+
+                    b.Property<Guid>("SalesOrderId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sales_order_id");
+
+                    b.Property<Guid>("ShipmentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("shipment_id");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("pk_sales");
+
+                    b.HasIndex("CustomerId")
+                        .HasDatabaseName("ix_sales_customer_id");
+
+                    b.HasIndex("Number")
+                        .IsUnique()
+                        .HasDatabaseName("ix_sales_number");
+
+                    b.HasIndex("SalesOrderId")
+                        .HasDatabaseName("ix_sales_sales_order_id");
+
+                    b.HasIndex("ShipmentId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_sales_shipment_id");
+
+                    b.ToTable("sales", (string)null);
+                });
+
             modelBuilder.Entity("TonyaKit.Domain.Sales.SalesOrder", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1153,6 +1209,88 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_ship_tos_customers_customer_id");
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.Sales.Sale", b =>
+                {
+                    b.HasOne("TonyaKit.Domain.MasterData.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_sales_customers_customer_id");
+
+                    b.HasOne("TonyaKit.Domain.Sales.SalesOrder", null)
+                        .WithMany()
+                        .HasForeignKey("SalesOrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_sales_sales_orders_sales_order_id");
+
+                    b.HasOne("TonyaKit.Domain.Sales.Shipment", null)
+                        .WithMany()
+                        .HasForeignKey("ShipmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_sales_shipments_shipment_id");
+
+                    b.OwnsMany("TonyaKit.Domain.Sales.SaleLine", "Lines", b1 =>
+                        {
+                            b1.Property<Guid>("Id")
+                                .HasColumnType("uuid")
+                                .HasColumnName("id");
+
+                            b1.Property<decimal>("Amount")
+                                .HasPrecision(20)
+                                .HasColumnType("numeric(20,0)")
+                                .HasColumnName("amount");
+
+                            b1.Property<int>("LineNumber")
+                                .HasColumnType("integer")
+                                .HasColumnName("line_number");
+
+                            b1.Property<Guid>("ProductId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("product_id");
+
+                            b1.Property<int>("Quantity")
+                                .HasColumnType("integer")
+                                .HasColumnName("quantity");
+
+                            b1.Property<Guid>("SaleId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("sale_id");
+
+                            b1.Property<decimal>("UnitPrice")
+                                .HasPrecision(12, 2)
+                                .HasColumnType("numeric(12,2)")
+                                .HasColumnName("unit_price");
+
+                            b1.HasKey("Id")
+                                .HasName("pk_sale_lines");
+
+                            b1.HasIndex("ProductId")
+                                .HasDatabaseName("ix_sale_lines_product_id");
+
+                            b1.HasIndex("SaleId", "LineNumber")
+                                .IsUnique()
+                                .HasDatabaseName("ix_sale_lines_sale_id_line_number");
+
+                            b1.ToTable("sale_lines", (string)null);
+
+                            b1.HasOne("TonyaKit.Domain.MasterData.Product", null)
+                                .WithMany()
+                                .HasForeignKey("ProductId")
+                                .OnDelete(DeleteBehavior.Restrict)
+                                .IsRequired()
+                                .HasConstraintName("fk_sale_lines_products_product_id");
+
+                            b1.WithOwner()
+                                .HasForeignKey("SaleId")
+                                .HasConstraintName("fk_sale_lines_sales_sale_id");
+                        });
+
+                    b.Navigation("Lines");
                 });
 
             modelBuilder.Entity("TonyaKit.Domain.Sales.SalesOrder", b =>

@@ -17,6 +17,9 @@ public interface IUnitOfWork : IAsyncDisposable
 
     IShipmentRepository Shipments { get; }
 
+    /// <summary>売上(出荷の確定で足すだけ)。</summary>
+    ISaleRepository Sales { get; }
+
     ICompanySettingsRepository CompanySettings { get; }
 
     /// <summary>在庫(数を動かすと、同じ数の受け払いが足される)。</summary>

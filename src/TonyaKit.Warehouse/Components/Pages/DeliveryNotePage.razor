@@ -1,0 +1,121 @@
+@page "/shipments/{Id:guid}/delivery-note"
+@inject SaleService Sales
+@inject IJSRuntime JS
+
+<PageTitle>納品書 - 倉庫</PageTitle>
+
+@if (!loaded)
+{
+    <p>読み込み中…</p>
+}
+else if (note is null)
+{
+    <h1>納品書</h1>
+    <p>この出荷の納品書は、見つかりませんでした。納品書は、出荷を確定すると出ます。</p>
+    <p class="d-flex gap-2">
+        <a class="btn btn-outline-secondary" href="@($"shipments/{Id}")">出荷の確定に戻る</a>
+        <a class="btn btn-outline-secondary" href="shipments">出荷待ちに戻る</a>
+    </p>
+}
+else
+{
+    @* 印刷できる見た目にする(上の帯とボタンは、印刷では出さない)。消費税額は載せない(請求書で計算する) *@
+    <article data-testid="delivery-note">
+        <h1 class="text-center mb-4">納品書</h1>
+
+        <div class="d-flex flex-wrap justify-content-between gap-3 mb-3">
+            <div>
+                <p class="fs-5 mb-1 border-bottom" data-testid="delivery-note-customer">@note.CustomerName 御中</p>
+                @if (note.ShipToName is { } shipToName)
+                {
+                    <p class="mb-0" data-testid="delivery-note-ship-to">
+                        納品先:@shipToName
+                        @if (note.ShipToAddress is { } address)
+                        {
+                            <br />@address
+                        }
+                    </p>
+                }
+            </div>
+            <div>
+                <dl class="row mb-2">
+                    <dt class="col-5 fw-normal">番号</dt>
+                    <dd class="col-7 mb-0" data-testid="delivery-note-number">@note.Number</dd>
+                    <dt class="col-5 fw-normal">出荷日</dt>
+                    <dd class="col-7 mb-0" data-testid="delivery-note-date">@DisplayFormat.Date(note.ShippedOn)</dd>
+                    <dt class="col-5 fw-normal">ご注文の番号</dt>
+                    <dd class="col-7 mb-0">@note.SalesOrderNumber</dd>
+                </dl>
+                @if (note.Issuer is { } issuer)
+                {
+                    <p class="mb-0" data-testid="delivery-note-issuer">
+                        @issuer.CompanyName
+                        @if (issuer.Address is { } issuerAddress)
+                        {
+                            <br />@issuerAddress
+                        }
+                        @if (issuer.Phone is { } phone)
+                        {
+                            <br />@($"電話 {phone}")
+                        }
+                    </p>
+                }
+            </div>
+        </div>
+
+        <p>下記のとおり、納品いたします。</p>
+
+        <table class="table table-sm align-middle">
+            <thead>
+                <tr>
+                    <th>商品</th>
+                    <th class="text-end">数量</th>
+                    <th class="text-end">単価</th>
+                    <th class="text-end">金額</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var line in note.Lines)
+                {
+                    <tr data-testid="delivery-note-line">
+                        <td>@line.ProductCode @line.ProductName</td>
+                        <td class="text-end">@line.Quantity</td>
+                        <td class="text-end">@DisplayFormat.UnitPrice(line.UnitPrice)</td>
+                        <td class="text-end">@DisplayFormat.Yen(line.Amount)</td>
+                    </tr>
+                }
+            </tbody>
+            <tfoot>
+                <tr>
+                    <th colspan="3" class="text-end">合計(税抜)</th>
+                    <td class="text-end fw-bold" data-testid="delivery-note-total">@DisplayFormat.Yen(note.TotalAmount)</td>
+                </tr>
+            </tfoot>
+        </table>
+
+        <p class="small">金額は、税抜です。消費税は、請求書でまとめて計算します。</p>
+    </article>
+
+    <p class="d-flex flex-wrap gap-2 d-print-none">
+        <button type="button" class="btn btn-primary" @onclick="PrintAsync">印刷する</button>
+        <a class="btn btn-outline-secondary" href="@($"shipments/{Id}")">出荷の確定に戻る</a>
+        <a class="btn btn-outline-secondary" href="shipments">出荷待ちに戻る</a>
+    </p>
+}
+
+@code {
+    private DeliveryNote? note;
+    private bool loaded;
+
+    [Parameter]
+    public Guid Id { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        note = await Sales.FindDeliveryNoteAsync(Id);
+        loaded = true;
+    }
+
+    // ブラウザの印刷を開く(印刷できる見た目にしてあるだけで、PDFは作らない)
+    private async Task PrintAsync() => await JS.InvokeVoidAsync("print");
+}

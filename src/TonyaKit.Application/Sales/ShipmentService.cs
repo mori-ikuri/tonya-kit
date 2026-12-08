@@ -1,6 +1,7 @@
 using TonyaKit.Application.Audit;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Audit;
+using TonyaKit.Domain.Sales;
 
 namespace TonyaKit.Application.Sales;
 
@@ -8,6 +9,7 @@ namespace TonyaKit.Application.Sales;
 public sealed class ShipmentService(
     IUnitOfWorkFactory unitOfWorkFactory,
     IShipmentQueries queries,
+    IDocumentNumberSequence numbers,
     TimeProvider clock)
 {
     /// <summary>出荷待ちの一覧(古い順)。</summary>
@@ -20,10 +22,10 @@ public sealed class ShipmentService(
 
     /// <summary>
     /// 出荷を確定する:出荷待ち → 出荷済み。出荷日は、今日(日本時間)。
-    /// 在庫が減り(受け払い:出荷)、引当が減り、受注は一部出荷か出荷済みになる。
+    /// 在庫が減り(受け払い:出荷)、引当が減り、受注は一部出荷か出荷済みになり、売上が立つ(出荷1回につき1件)。
     /// 確かめの画面を開いたときの版(version)から変わっていたら(ほかの人が確定した・引当が増えて明細が変わった・
     /// 受注が取り消された)、何も変えずに「ぶつかった」を返す。
-    /// 確定・在庫・受注・監査の記録は、1つの作業のまとまりで保存する(全部通るか、何も変わらないか)。
+    /// 確定・在庫・受注・売上・監査の記録は、1つの作業のまとまりで保存する(全部通るか、何も変わらないか)。
     /// </summary>
     public async Task<Result> ConfirmAsync(
         Guid shipmentId, RowVersion version, Actor actor, CancellationToken cancellationToken = default)
@@ -67,6 +69,21 @@ public sealed class ShipmentService(
             return confirmed;
         }
 
+        // 売上を立てる。行の金額の端数は、会社の設定の端数処理で丸める(会社の設定がまだ無ければ、既定の切り捨て)
+        var settings = await unitOfWork.CompanySettings.FindAsync(cancellationToken);
+        var serial = await numbers.NextAsync(DocumentKind.Sale, cancellationToken);
+        var number = DocumentNumber.Format(DocumentNumber.SalePrefix, shipment.ShippedOn!.Value, serial);
+        var created = Sale.CreateFor(
+            shipment, order, Guid.CreateVersion7(now), number, settings?.RoundingMode ?? RoundingMode.Floor);
+        if (created.IsFailure)
+        {
+            // 確定したばかりの出荷から作るので、失敗するのは、プログラムのまちがい
+            throw new InvalidOperationException($"出荷から売上を作れませんでした:{created.Error.Message}");
+        }
+
+        var sale = created.Value;
+        unitOfWork.Sales.Add(sale);
+
         unitOfWork.AuditLogs.Record(
             actor,
             now,
@@ -74,6 +91,13 @@ public sealed class ShipmentService(
             AuditAction.Confirm,
             before,
             ShipmentSnapshot.Of(shipment));
+        unitOfWork.AuditLogs.Record(
+            actor,
+            now,
+            new AuditTarget(AuditTargetType.Sale, sale.Id, sale.Number),
+            AuditAction.Create,
+            null,
+            SaleSnapshot.Of(sale));
 
         return await unitOfWork.SaveChangesAsync(cancellationToken);
     }

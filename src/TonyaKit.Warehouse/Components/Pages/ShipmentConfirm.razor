@@ -66,9 +66,16 @@ else
 
     @if (detail.Status == ShipmentStatus.Pending)
     {
-        <p>この商品と数量で、出荷を確定します。確定すると、在庫が減ります。</p>
+        <p>この商品と数量で、出荷を確定します。確定すると、在庫が減り、売上が立ちます。</p>
         <p>
             <button type="button" class="btn btn-primary w-100" disabled="@busy" @onclick="ConfirmAsync">確定する</button>
+        </p>
+    }
+    else if (detail.Status == ShipmentStatus.Shipped)
+    {
+        @* 出荷を確定すると、納品書が出る(出荷につける書類) *@
+        <p>
+            <a class="btn btn-primary w-100" href="@($"shipments/{detail.Id}/delivery-note")">納品書を見る</a>
         </p>
     }
 

@@ -129,6 +129,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<IUnitOfWorkFactory, EfUnitOfWorkFactory>();
         services.AddSingleton<ISalesOrderQueries, SalesOrderQueries>();
         services.AddSingleton<IShipmentQueries, ShipmentQueries>();
+        services.AddSingleton<ISaleQueries, SaleQueries>();
         services.AddSingleton<IMasterDataQueries, MasterDataQueries>();
         services.AddSingleton<ITaxRateQueries, TaxRateQueries>();
         services.AddSingleton<IStoredDocumentQueries, StoredDocumentQueries>();

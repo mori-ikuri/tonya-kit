@@ -20,6 +20,10 @@ public static class DisplayFormat
     public static string UnitPrice(decimal unitPrice) =>
         unitPrice.ToString("#,0.##", CultureInfo.InvariantCulture) + "円";
 
+    /// <summary>金額(円の整数。例:2,148円)。</summary>
+    public static string Yen(decimal amount) =>
+        amount.ToString("#,0", CultureInfo.InvariantCulture) + "円";
+
     /// <summary>端数処理の名前。</summary>
     public static string Rounding(RoundingMode mode) => mode switch
     {

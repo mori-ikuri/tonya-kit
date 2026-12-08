@@ -8,6 +8,9 @@ public enum DocumentKind
 
     /// <summary>出荷。</summary>
     Shipment = 2,
+
+    /// <summary>売上。</summary>
+    Sale = 3,
 }
 
 /// <summary>伝票の連番を採る口。実装は、DBのシーケンスを使う。</summary>

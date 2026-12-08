@@ -56,4 +56,7 @@ public static class SalesErrors
 
     public static readonly Error ShipmentCancelled =
         new("shipment.cancelled", "この出荷は、受注の取り消しで、取り消されています。");
+
+    public static readonly Error ShipmentNotShipped =
+        new("sale.shipment_not_shipped", "売上は、確定した出荷からだけ作れます。");
 }

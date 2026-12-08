@@ -17,6 +17,7 @@ public static class ApplicationServiceCollectionExtensions
 
         services.AddScoped<SalesOrderService>();
         services.AddScoped<ShipmentService>();
+        services.AddScoped<SaleService>();
         services.AddScoped<PartnerOrderService>();
         services.AddScoped<MasterDataService>();
         services.AddScoped<CompanySettingsService>();
