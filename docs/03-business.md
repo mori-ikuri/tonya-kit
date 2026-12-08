@@ -190,21 +190,29 @@
 | 仕入先 | Supplier | 買う相手の会社 |
 | 商品 | Product | 売り買いする品物 |
 | 入数 | UnitsPerCase | 1ケースに入るバラの数 |
+| 数量の単位 | QuantityUnit | 数量を入れるときの単位。バラ(Piece)かケース(Case)。持つのはバラの数 |
 | 単価 | UnitPrice | バラ1つの税抜の値段 |
+| 単価の決まり | UnitPriceRule | 単価は税抜で、0以上、小数は2桁まで。受注に入れる単価は、得意先ごとの単価があればそれ、なければ商品の標準の単価 |
 | 税率の区分 | TaxCategory | 標準(Standard)か軽減(Reduced) |
 | 倉庫 | Warehouse | 在庫を置く場所 |
 | 棚 | Location | 倉庫の中の置き場 |
 | 受注 | SalesOrder | 得意先からの注文 |
 | 受注の明細 | SalesOrderLine | 受注の中の、商品と数量の1行 |
+| 希望の納期 | RequestedDeliveryDate | 得意先が届けてほしい日。無くてもよい。受注日より前にはできない |
+| 出荷済みの数 | ShippedQuantity | 受注の明細のうち、出荷を確定した数 |
+| 受注残の数 | BackorderQuantity | 数量 − 引当の数 − 出荷済みの数。出荷を待っている受注(確定・一部出荷)だけ |
 | 受注の状態 | SalesOrderStatus | 下書き(Draft)・確定(Confirmed)・一部出荷(PartiallyShipped)・出荷済み(Shipped)・取消(Cancelled)。一部出荷と取消は、期1で足す |
 | 引当 | Allocation | 受注のために在庫を取り置くこと |
 | 受注残 | Backorder | 在庫が足りず、まだ出荷できない分 |
+| 引き当て直し | Reallocate | 在庫が増えたときや、取り消しで在庫が戻ったときに、受注残を、古い受注から順に引き当てること |
 | 出荷 | Shipment | 倉庫から出すこと |
-| 出荷の状態 | ShipmentStatus | 出荷待ち(Pending)・出荷済み(Shipped) |
+| 出荷の状態 | ShipmentStatus | 出荷待ち(Pending)・出荷済み(Shipped)・取消(Cancelled)。取消は、受注を取り消したときの、出荷待ちの出荷 |
 | 出荷の明細 | ShipmentLine | 出荷の中の、受注の明細ごとの数量。分けて出荷するときに使う |
+| 出荷日 | ShippedOn | 出荷を確定した日(時計の今日。日本時間) |
 | 納品書 | DeliveryNote | 出荷につける書類 |
 | 売上 | Sale | 出荷で立つ、売った記録 |
-| 売上の明細 | SaleLine | 売上の中の、商品と数量と金額の1行 |
+| 売上の日 | SalesDate | 売上が立った日。出荷日と同じ |
+| 売上の明細 | SaleLine | 売上の中の、商品と数量と金額の1行。税率の区分を、売上を立てた時の商品から写して持つ |
 | 請求書 | Invoice | 得意先に出す請求。適格請求書 |
 | 締め | BillingClose | 期間の売上をまとめて請求にすること |
 | 請求の形 | BillingMethod | 締め請求(Closing)か、都度請求(PerSale)。得意先ごとに持つ |
@@ -235,8 +243,8 @@
 | 保存した書類の種類 | StoredDocumentType | 注文書(OrderDocument)・請求書(Invoice)・納品書(DeliveryNote)・仕入先の請求書(SupplierInvoice) |
 | 保存した書類の版 | StoredDocumentVersion | 保存した書類の1つの版。差し替えるたびに足し、前の版も残す |
 | 監査の記録 | AuditLog | だれが・いつ・何をしたかの記録 |
-| 監査の記録の対象 | AuditTargetType | 記録が指すものの種類。会社の設定・受注・出荷・保存した書類など。記録する操作を足すときに、あわせて足す |
-| 監査の記録の操作 | AuditAction | 作成(Create)・変更(Update)・確定(Confirm)・保存(Store)・差し替え(Replace)など。記録する操作を足すときに、あわせて足す |
+| 監査の記録の対象 | AuditTargetType | 記録が指すものの種類。会社の設定・受注・出荷・売上・保存した書類など。記録する操作を足すときに、あわせて足す |
+| 監査の記録の操作 | AuditAction | 作成(Create)・変更(Update)・確定(Confirm)・保存(Store)・差し替え(Replace)・取消(Cancel)など。記録する操作を足すときに、あわせて足す |
 | 読み取り役 | OrderDocumentReader | 注文書から受注の下書きを作る口 |
 | 会社の設定 | CompanySettings | 会社名・登録番号・端数処理など |
 | 伝票の番号 | DocumentNumber | 種類の頭 + 年月 + 連番(例:SO-2701-0001) |
