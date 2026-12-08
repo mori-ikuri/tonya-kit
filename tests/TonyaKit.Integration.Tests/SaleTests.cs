@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using TonyaKit.Application;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
@@ -108,7 +110,9 @@ public sealed class SaleTests : IAsyncLifetime
         await using var unitOfWork = _app.Get<IUnitOfWorkFactory>().Begin();
         var shipment = await unitOfWork.Shipments.FindAsync(shipmentId);
         var order = await unitOfWork.SalesOrders.FindAsync(shipment!.SalesOrderId);
-        var duplicate = Sale.CreateFor(shipment, order!, Guid.CreateVersion7(), "SA-2601-9999", RoundingMode.Floor);
+        var taxCategories = await unitOfWork.Sales.GetTaxCategoriesAsync(order!.Lines.Select(line => line.ProductId).ToList());
+        var duplicate = Sale.CreateFor(
+            shipment, order, taxCategories, Guid.CreateVersion7(), "SA-2601-9999", RoundingMode.Floor);
         unitOfWork.Sales.Add(duplicate.Value);
 
         var saved = await unitOfWork.SaveChangesAsync();
@@ -145,6 +149,63 @@ public sealed class SaleTests : IAsyncLifetime
         Assert.Equal(TestApp.WarehouseWorker.UserId, log.ActorUserId);
         Assert.Null(log.Before);
         Assert.Contains("\"Amount\": 2148", log.After);
+        Assert.Contains("\"TaxCategory\": \"Reduced\"", log.After);
+    }
+
+    [Fact(DisplayName = "売上の明細には、売上を立てるときの商品の税率の区分(軽減・標準)を写す。金額は税抜のまま")]
+    public async Task Sale_lines_copy_the_tax_category_of_the_products()
+    {
+        // 緑茶は軽減、食器用洗剤は標準
+        await ShipNewAsync("C0001", ("P0001", 24), ("P0008", 6));
+
+        Assert.Equal(["1:P0001:Reduced", "2:P0008:Standard"], await SaleLineTaxCategoriesAsync());
+
+        // 消費税額は、売上では計算しない(合計は、行の金額(税抜)の合計)
+        Assert.Equal(3216m, Assert.Single(await _app.Sales.ListAsync()).TotalAmount);
+    }
+
+    [Fact(DisplayName = "あとで商品の税率の区分が変わっても、立てた売上の明細は変わらない。次に立てる売上には、変わったあとの区分を写す")]
+    public async Task Changing_the_product_tax_category_later_keeps_recorded_sales()
+    {
+        await ShipNewAsync("C0001", ("P0001", 24));
+
+        // 商品の区分が変わる(商品を直す画面は、まだ無いので、DBをじかに変える)
+        await _app.ExecuteAsync("UPDATE products SET tax_category = 'Standard' WHERE code = 'P0001'");
+        _app.Clock.Advance(TimeSpan.FromDays(1));
+        await ShipNewAsync("C0001", ("P0001", 24));
+
+        Assert.Equal(
+            ["SA-2601-0001:P0001:Reduced", "SA-2601-0002:P0001:Standard"],
+            await _app.QueryStringsAsync(
+                """
+                SELECT sa.number || ':' || p.code || ':' || l.tax_category
+                FROM sale_lines l JOIN sales sa ON sa.id = l.sale_id JOIN products p ON p.id = l.product_id
+                ORDER BY sa.number, l.line_number
+                """));
+    }
+
+    [Fact(DisplayName = "区分を足す前に立てた売上の明細(期1-2の途中のDB)には、マイグレーションで、商品の今の区分が入る")]
+    public async Task Migration_fills_the_tax_category_of_existing_sale_lines()
+    {
+        // 売上を立ててから、区分を足すマイグレーションの1つ前まで戻す(明細に区分の列が無いDBにする)
+        await ShipNewAsync("C0001", ("P0001", 24), ("P0008", 6));
+        await using (var db = _app.CreateDbContext())
+        {
+            var migrations = db.Database.GetMigrations().ToList();
+            var previous = migrations[
+                migrations.FindIndex(name => name.EndsWith("_AddSaleLineTaxCategory", StringComparison.Ordinal)) - 1];
+            await db.GetService<IMigrator>().MigrateAsync(previous);
+        }
+
+        Assert.Empty(await TaxCategoryColumnAsync());
+
+        // 残りのマイグレーションを当てる
+        await _app.PrepareDatabaseAsync();
+
+        Assert.Equal(["1:P0001:Reduced", "2:P0008:Standard"], await SaleLineTaxCategoriesAsync());
+
+        // 入れたあとは、区分の無い明細を許さない
+        Assert.Equal(["NO"], await TaxCategoryColumnAsync());
     }
 
     [Fact(DisplayName = "売上の一覧は、新しい順に、売上の日・得意先・受注・出荷(納品書)・金額(税抜)を返す")]
@@ -225,6 +286,22 @@ public sealed class SaleTests : IAsyncLifetime
         SELECT l.line_number || ':' || p.code || ':' || l.quantity || ':' || l.unit_price || ':' || l.amount
         FROM sale_lines l JOIN products p ON p.id = l.product_id
         ORDER BY l.line_number
+        """);
+
+    /// <summary>売上の明細を「行:商品:税率の区分」で返す。</summary>
+    private Task<List<string>> SaleLineTaxCategoriesAsync() => _app.QueryStringsAsync(
+        """
+        SELECT l.line_number || ':' || p.code || ':' || l.tax_category
+        FROM sale_lines l JOIN products p ON p.id = l.product_id
+        ORDER BY l.line_number
+        """);
+
+    /// <summary>売上の明細の、税率の区分の列が空を許すか(YES・NO)。列が無ければ、空の一覧。</summary>
+    private Task<List<string>> TaxCategoryColumnAsync() => _app.QueryStringsAsync(
+        """
+        SELECT is_nullable::text
+        FROM information_schema.columns
+        WHERE table_name = 'sale_lines' AND column_name = 'tax_category'
         """);
 
     /// <summary>会社の設定の端数処理を、管理者が「会社の設定」の画面で変えたのと同じように変える。</summary>

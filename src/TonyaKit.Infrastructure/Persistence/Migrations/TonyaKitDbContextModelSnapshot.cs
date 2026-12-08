@@ -1261,6 +1261,12 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                                 .HasColumnType("uuid")
                                 .HasColumnName("sale_id");
 
+                            b1.Property<string>("TaxCategory")
+                                .IsRequired()
+                                .HasMaxLength(20)
+                                .HasColumnType("character varying(20)")
+                                .HasColumnName("tax_category");
+
                             b1.Property<decimal>("UnitPrice")
                                 .HasPrecision(12, 2)
                                 .HasColumnType("numeric(12,2)")

@@ -103,6 +103,16 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     RowVersion IShipmentRepository.VersionOf(Shipment shipment) =>
         new(db.Entry(shipment).Property<uint>(ConfigurationExtensions.VersionPropertyName).CurrentValue);
 
+    async Task<IReadOnlyDictionary<Guid, TaxCategory>> ISaleRepository.GetTaxCategoriesAsync(
+        IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Products
+            .Where(product => productIds.Contains(product.Id))
+            .Select(product => new { product.Id, product.TaxCategory })
+            .ToDictionaryAsync(product => product.Id, product => product.TaxCategory, cancellationToken);
+    }
+
     void ISaleRepository.Add(Sale sale) => db.Sales.Add(sale);
 
     // 会社の設定は1件だけ持つ(MasterDataQueries と同じ選び方にする)

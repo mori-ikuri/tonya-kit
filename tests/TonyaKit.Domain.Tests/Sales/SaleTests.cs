@@ -1,3 +1,4 @@
+using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
 using static TonyaKit.Domain.Tests.Sales.SalesTestData;
 
@@ -6,6 +7,13 @@ namespace TonyaKit.Domain.Tests.Sales;
 public class SaleTests
 {
     private static readonly Guid OtherProductId = Guid.CreateVersion7();
+
+    /// <summary>売上を立てるときの、商品の税率の区分(緑茶のような飲食料品は軽減、洗剤のような日用雑貨は標準)。</summary>
+    private static readonly Dictionary<Guid, TaxCategory> TaxCategories = new()
+    {
+        [ProductId] = TaxCategory.Reduced,
+        [OtherProductId] = TaxCategory.Standard,
+    };
 
     [Fact(DisplayName = "売上は、確定した出荷から作る。明細は出荷の明細ごと、単価は受注の単価、売上の日は出荷日、得意先は受注の得意先")]
     public void Sale_is_made_from_a_shipped_shipment()
@@ -24,7 +32,7 @@ public class SaleTests
         Assert.True(shipment.Confirm(order, stock, Now).IsSuccess);
         var id = Guid.CreateVersion7();
 
-        var sale = Sale.CreateFor(shipment, order, id, "SA-2701-0001", RoundingMode.Floor).Value;
+        var sale = Sale.CreateFor(shipment, order, TaxCategories, id, "SA-2701-0001", RoundingMode.Floor).Value;
 
         Assert.Equal(id, sale.Id);
         Assert.Equal("SA-2701-0001", sale.Number);
@@ -70,7 +78,7 @@ public class SaleTests
         var shipment = PendingShipmentFor(order);
         Assert.True(shipment.Confirm(order, [stock], Now).IsSuccess);
 
-        var sale = Sale.CreateFor(shipment, order, Guid.CreateVersion7(), "SA-2701-0001", roundingMode).Value;
+        var sale = Sale.CreateFor(shipment, order, TaxCategories, Guid.CreateVersion7(), "SA-2701-0001", roundingMode).Value;
 
         Assert.Equal(expected, Assert.Single(sale.Lines).Amount);
         Assert.Equal(expected, sale.TotalAmount);
@@ -94,7 +102,7 @@ public class SaleTests
         var shipment = PendingShipmentFor(order);
         Assert.True(shipment.Confirm(order, stock, Now).IsSuccess);
 
-        var sale = Sale.CreateFor(shipment, order, Guid.CreateVersion7(), "SA-2701-0001", RoundingMode.Floor).Value;
+        var sale = Sale.CreateFor(shipment, order, TaxCategories, Guid.CreateVersion7(), "SA-2701-0001", RoundingMode.Floor).Value;
 
         var line = Assert.Single(sale.Lines);
         Assert.Equal((1, ProductId, 12, 1176m), (line.LineNumber, line.ProductId, line.Quantity, line.Amount));
@@ -121,11 +129,42 @@ public class SaleTests
         var secondShipment = Shipment.CreateFor(order, Guid.CreateVersion7(), "SH-2701-0002").Value;
         Assert.True(secondShipment.Confirm(order, [first, second], later).IsSuccess);
 
-        var firstSale = Sale.CreateFor(firstShipment, order, Guid.CreateVersion7(), "SA-2701-0001", RoundingMode.Floor).Value;
-        var secondSale = Sale.CreateFor(secondShipment, order, Guid.CreateVersion7(), "SA-2701-0002", RoundingMode.Floor).Value;
+        var firstSale = Sale.CreateFor(firstShipment, order, TaxCategories, Guid.CreateVersion7(), "SA-2701-0001", RoundingMode.Floor).Value;
+        var secondSale = Sale.CreateFor(secondShipment, order, TaxCategories, Guid.CreateVersion7(), "SA-2701-0002", RoundingMode.Floor).Value;
 
         Assert.Equal((new DateOnly(2027, 1, 4), 4, 392m), (firstSale.SalesDate, Assert.Single(firstSale.Lines).Quantity, firstSale.TotalAmount));
         Assert.Equal((new DateOnly(2027, 1, 6), 2, 196m), (secondSale.SalesDate, Assert.Single(secondSale.Lines).Quantity, secondSale.TotalAmount));
+    }
+
+    [Fact(DisplayName = "売上の明細は、売上を立てるときの商品の税率の区分を、明細ごとに写す(軽減と標準が混ざる出荷)")]
+    public void Lines_copy_the_tax_category_of_each_product()
+    {
+        var (order, shipment) = ShippedTwoProducts();
+        var taxCategories = new Dictionary<Guid, TaxCategory>(TaxCategories);
+
+        var sale = Sale.CreateFor(shipment, order, taxCategories, Guid.CreateVersion7(), "SA-2701-0001", RoundingMode.Floor).Value;
+
+        Assert.Equal(
+            [(ProductId, TaxCategory.Reduced), (OtherProductId, TaxCategory.Standard)],
+            sale.Lines.Select(line => (line.ProductId, line.TaxCategory)));
+
+        // 写したあとに、商品の区分が変わっても、作った売上の明細は変わらない
+        taxCategories[ProductId] = TaxCategory.Standard;
+        Assert.Equal(TaxCategory.Reduced, sale.Lines[0].TaxCategory);
+
+        // 金額は税抜のまま(消費税額は、売上では計算しない)
+        Assert.Equal([2148m, 1068m], sale.Lines.Select(line => line.Amount));
+        Assert.Equal(3216m, sale.TotalAmount);
+    }
+
+    [Fact(DisplayName = "出す商品の税率の区分が渡されていなければ、売上を作らずに止める(呼ぶ側のまちがい)")]
+    public void Missing_tax_category_is_a_programming_error()
+    {
+        var (order, shipment) = ShippedTwoProducts();
+        var withoutOther = new Dictionary<Guid, TaxCategory> { [ProductId] = TaxCategory.Reduced };
+
+        Assert.Throws<InvalidOperationException>(
+            () => Sale.CreateFor(shipment, order, withoutOther, Guid.CreateVersion7(), "SA-2701-0001", RoundingMode.Floor));
     }
 
     [Fact(DisplayName = "出荷待ちの出荷からは、売上を作れない")]
@@ -134,7 +173,7 @@ public class SaleTests
         var (order, _) = Allocated();
         var shipment = PendingShipmentFor(order);
 
-        var sale = Sale.CreateFor(shipment, order, Guid.CreateVersion7(), "SA-2701-0001", RoundingMode.Floor);
+        var sale = Sale.CreateFor(shipment, order, TaxCategories, Guid.CreateVersion7(), "SA-2701-0001", RoundingMode.Floor);
 
         Assert.Equal(SalesErrors.ShipmentNotShipped, sale.Error);
     }
@@ -146,7 +185,7 @@ public class SaleTests
         var shipment = PendingShipmentFor(order);
         Assert.True(shipment.Cancel().IsSuccess);
 
-        var sale = Sale.CreateFor(shipment, order, Guid.CreateVersion7(), "SA-2701-0001", RoundingMode.Floor);
+        var sale = Sale.CreateFor(shipment, order, TaxCategories, Guid.CreateVersion7(), "SA-2701-0001", RoundingMode.Floor);
 
         Assert.Equal(SalesErrors.ShipmentNotShipped, sale.Error);
     }
@@ -158,8 +197,26 @@ public class SaleTests
         var shipment = PendingShipmentFor(order);
         Assert.True(shipment.Confirm(order, [stock], Now).IsSuccess);
 
-        var sale = Sale.CreateFor(shipment, Shipped(), Guid.CreateVersion7(), "SA-2701-0001", RoundingMode.Floor);
+        var sale = Sale.CreateFor(shipment, Shipped(), TaxCategories, Guid.CreateVersion7(), "SA-2701-0001", RoundingMode.Floor);
 
         Assert.Equal(SalesErrors.OrderMismatch, sale.Error);
+    }
+
+    /// <summary>2つの商品(ProductId を24個、OtherProductId を6個)を、1回で全部出荷した受注と出荷。</summary>
+    private static (SalesOrder Order, Shipment Shipment) ShippedTwoProducts()
+    {
+        var order = Draft();
+        Assert.True(order.ChangeShipTo(ShipToId).IsSuccess);
+        Assert.True(order.ReplaceLines(
+        [
+            new SalesOrderLineInput(ProductId, 24, 89.50m),
+            new SalesOrderLineInput(OtherProductId, 6, 178m),
+        ]).IsSuccess);
+        Assert.True(order.Confirm().IsSuccess);
+        var stock = new[] { Stock(ProductId, 240), Stock(OtherProductId, 120, "B-02") };
+        Assert.Equal(30, StockAllocation.AllocateBackorders(order, stock));
+        var shipment = PendingShipmentFor(order);
+        Assert.True(shipment.Confirm(order, stock, Now).IsSuccess);
+        return (order, shipment);
     }
 }

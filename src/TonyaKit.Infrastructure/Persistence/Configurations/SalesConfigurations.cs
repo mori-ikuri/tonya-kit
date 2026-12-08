@@ -144,6 +144,9 @@ internal sealed class SaleConfiguration : IEntityTypeConfiguration<Sale>
 
             // 金額は円の整数。数量(int の最大)× 単価(12,2 の最大)でも、あふれない桁にする
             lines.Property(line => line.Amount).HasPrecision(20, 0);
+
+            // 税率の区分は、商品と同じ形(名前の文字)で持つ
+            lines.Property(line => line.TaxCategory).HasConversion<string>().HasMaxLength(20);
             lines.HasOne<Product>()
                 .WithMany()
                 .HasForeignKey(line => line.ProductId)

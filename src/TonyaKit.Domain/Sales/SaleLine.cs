@@ -1,6 +1,8 @@
+using TonyaKit.Domain.MasterData;
+
 namespace TonyaKit.Domain.Sales;
 
-/// <summary>売上の明細。商品と数量と金額の1行。</summary>
+/// <summary>売上の明細。商品と数量と金額と税率の区分の1行。</summary>
 public sealed class SaleLine
 {
     // 保存の仕組みが読み出すときに使う
@@ -8,7 +10,8 @@ public sealed class SaleLine
     {
     }
 
-    internal SaleLine(Guid id, int lineNumber, Guid productId, int quantity, decimal unitPrice, decimal amount)
+    internal SaleLine(
+        Guid id, int lineNumber, Guid productId, int quantity, decimal unitPrice, decimal amount, TaxCategory taxCategory)
     {
         Id = id;
         LineNumber = lineNumber;
@@ -16,6 +19,7 @@ public sealed class SaleLine
         Quantity = quantity;
         UnitPrice = unitPrice;
         Amount = amount;
+        TaxCategory = taxCategory;
     }
 
     public Guid Id { get; private set; }
@@ -33,4 +37,10 @@ public sealed class SaleLine
 
     /// <summary>金額(税抜)。数量 × 単価を、会社の設定の端数処理で、円に丸めたもの。</summary>
     public decimal Amount { get; private set; }
+
+    /// <summary>
+    /// 税率の区分(標準・軽減)。売上を立てたときの、商品の区分を写したもの(あとで商品の区分が変わっても、この明細は変わらない)。
+    /// 消費税額は、売上では計算しない(請求書で、税率の区分ごとにまとめて計算する)。
+    /// </summary>
+    public TaxCategory TaxCategory { get; private set; }
 }

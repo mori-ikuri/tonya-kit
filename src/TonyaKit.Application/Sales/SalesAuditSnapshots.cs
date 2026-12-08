@@ -1,3 +1,4 @@
+using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
 
 namespace TonyaKit.Application.Sales;
@@ -62,8 +63,10 @@ internal sealed record SaleSnapshot(
         sale.CustomerId,
         sale.SalesDate,
         sale.Lines
-            .Select(line => new SaleLineSnapshot(line.LineNumber, line.ProductId, line.Quantity, line.UnitPrice, line.Amount))
+            .Select(line => new SaleLineSnapshot(
+                line.LineNumber, line.ProductId, line.Quantity, line.UnitPrice, line.Amount, line.TaxCategory))
             .ToList());
 }
 
-internal sealed record SaleLineSnapshot(int LineNumber, Guid ProductId, int Quantity, decimal UnitPrice, decimal Amount);
+internal sealed record SaleLineSnapshot(
+    int LineNumber, Guid ProductId, int Quantity, decimal UnitPrice, decimal Amount, TaxCategory TaxCategory);

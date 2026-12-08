@@ -1,8 +1,10 @@
+using TonyaKit.Domain.MasterData;
+
 namespace TonyaKit.Domain.Sales;
 
 /// <summary>
 /// 売上。出荷で立つ、売った記録。出荷1回につき1件で、出荷を確定したときに作る。売上の日は、出荷した日。
-/// 明細は、出荷の明細から作る(商品と数量は出荷の明細、単価は受注の明細)。
+/// 明細は、出荷の明細から作る(商品と数量は出荷の明細、単価は受注の明細、税率の区分は売上を立てるときの商品の区分)。
 /// 行の金額 = 数量 × 単価を、会社の設定の端数処理で、円に丸める。
 /// 消費税は、売上では計算しない(請求書で、税率ごとにまとめて計算する。docs/03)。
 /// </summary>
@@ -51,12 +53,19 @@ public sealed class Sale
     /// <summary>
     /// 確定した出荷から、売上を作る。売上の日は出荷日、得意先は受注の得意先。
     /// 明細は、出荷の明細ごとに1行。金額は、数量 × 受注の単価を、端数処理(<paramref name="roundingMode"/>)で丸める。
+    /// 税率の区分は、渡した、いまの商品の区分(<paramref name="taxCategories"/>。商品ごと)を写す。
     /// </summary>
     public static Result<Sale> CreateFor(
-        Shipment shipment, SalesOrder order, Guid id, string number, RoundingMode roundingMode)
+        Shipment shipment,
+        SalesOrder order,
+        IReadOnlyDictionary<Guid, TaxCategory> taxCategories,
+        Guid id,
+        string number,
+        RoundingMode roundingMode)
     {
         ArgumentNullException.ThrowIfNull(shipment);
         ArgumentNullException.ThrowIfNull(order);
+        ArgumentNullException.ThrowIfNull(taxCategories);
         ArgumentException.ThrowIfNullOrWhiteSpace(number);
 
         if (shipment.SalesOrderId != order.Id)
@@ -75,9 +84,22 @@ public sealed class Sale
             // 出荷の明細は、かならず受注の明細を指す(指していないのは、呼ぶ側のまちがい)
             var orderLine = order.Lines.SingleOrDefault(orderLine => orderLine.Id == line.SalesOrderLineId)
                 ?? throw new InvalidOperationException("出荷の明細が、受注の明細を指していません。");
+
+            // 出す商品の区分は、かならず渡す(渡していないのは、呼ぶ側のまちがい)
+            if (!taxCategories.TryGetValue(orderLine.ProductId, out var taxCategory))
+            {
+                throw new InvalidOperationException("売上の明細の商品の、税率の区分が渡されていません。");
+            }
+
             var amount = YenRounding.Round(line.Quantity * orderLine.UnitPrice, roundingMode);
             sale._lines.Add(new SaleLine(
-                Guid.CreateVersion7(), line.LineNumber, orderLine.ProductId, line.Quantity, orderLine.UnitPrice, amount));
+                Guid.CreateVersion7(),
+                line.LineNumber,
+                orderLine.ProductId,
+                line.Quantity,
+                orderLine.UnitPrice,
+                amount,
+                taxCategory));
         }
 
         return sale;

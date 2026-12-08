@@ -69,12 +69,19 @@ public sealed class ShipmentService(
             return confirmed;
         }
 
-        // 売上を立てる。行の金額の端数は、会社の設定の端数処理で丸める(会社の設定がまだ無ければ、既定の切り捨て)
+        // 売上を立てる。行の金額の端数は、会社の設定の端数処理で丸める(会社の設定がまだ無ければ、既定の切り捨て)。
+        // 明細には、いまの商品の税率の区分を写す(あとで商品の区分が変わっても、この売上は変わらない)
         var settings = await unitOfWork.CompanySettings.FindAsync(cancellationToken);
+        var taxCategories = await unitOfWork.Sales.GetTaxCategoriesAsync(productIds, cancellationToken);
         var serial = await numbers.NextAsync(DocumentKind.Sale, cancellationToken);
         var number = DocumentNumber.Format(DocumentNumber.SalePrefix, shipment.ShippedOn!.Value, serial);
         var created = Sale.CreateFor(
-            shipment, order, Guid.CreateVersion7(now), number, settings?.RoundingMode ?? RoundingMode.Floor);
+            shipment,
+            order,
+            taxCategories,
+            Guid.CreateVersion7(now),
+            number,
+            settings?.RoundingMode ?? RoundingMode.Floor);
         if (created.IsFailure)
         {
             // 確定したばかりの出荷から作るので、失敗するのは、プログラムのまちがい
