@@ -152,6 +152,8 @@ tonya-kit/
   - 弱点の知らせ(Dependabot alerts)。知らせは、オーナーにメールで届く。直すPRを自動で出す機能は入れていない。
   - コードの検査(CodeQL Advanced。`.github/workflows/codeql.yml`)。PRと main と、週に1回(日曜)動く。C#・JavaScript/TypeScript・Actions の3つを見る。結果を GitHub に送るため、この検査だけは、security-events の書き込みの権限を持つ。
   - 弱点を、公開せずに知らせてもらう窓口(Private vulnerability reporting)。
+  - 秘密の検出(Secret Protection)。鍵やトークンらしい文字列がリポジトリに入ったら、知らせる。
+  - 悪いパッケージの知らせ(Dependabot の Malware alerts)。依存しているパッケージが、悪意のあるものと分かったら知らせる。NuGet も対象(2026年に、npm だけから8つの種類に広がった)。
 - PRを開いたときに、別の種類のAI(Codex)の自動レビューが走る。指摘は、オーナーが直すかを決め、直すときは同じPRで直す。
 
 ## 13. 開発の環境
