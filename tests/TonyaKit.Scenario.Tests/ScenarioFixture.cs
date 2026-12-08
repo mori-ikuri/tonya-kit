@@ -165,6 +165,21 @@ public sealed class ScenarioFixture : IAsyncLifetime
     }
 
     /// <summary>
+    /// 商品の在庫の数(棚の合計。バラ)を、テストのDBから読む。筋書きの確かめだけに使う
+    /// (在庫を見る画面は期2で入るので、それまでは、出荷で在庫が減ったことを、DBで確かめる)。
+    /// </summary>
+    public async Task<int> StockOfAsync(string productCode)
+    {
+        await using var connection = new NpgsqlConnection(_database.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT coalesce(sum(s.quantity), 0)::int FROM stock_levels s JOIN products p ON p.id = s.product_id WHERE p.code = @code";
+        command.Parameters.AddWithValue("code", productCode);
+        return (int)(await command.ExecuteScalarAsync() ?? 0);
+    }
+
+    /// <summary>
     /// 開発の道具を、手順書と同じ命令で1回走らせ、道具が出した文を返す。
     /// DB・時計・書類の置き場所は、3つのアプリと同じものを渡す。失敗したら、記録をつけて例外にする。
     /// </summary>
