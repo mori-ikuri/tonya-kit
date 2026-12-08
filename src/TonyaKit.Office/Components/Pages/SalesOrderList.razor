@@ -6,8 +6,10 @@
 
 <h1>受注の一覧</h1>
 
-<p class="d-flex gap-2">
+<p class="d-flex flex-wrap gap-2">
     <a class="btn btn-primary" href="sales-orders/new">受注を登録する</a>
+    <a class="btn btn-outline-primary" href="shipments">出荷の状況</a>
+    <a class="btn btn-outline-primary" href="sales">売上の一覧</a>
     <AuthorizeView Roles="@UserRole.Admin">
         <a class="btn btn-outline-secondary" href="settings/company">会社の設定</a>
     </AuthorizeView>
@@ -29,7 +31,14 @@ else
         </TemplateColumn>
         <TemplateColumn Title="受注日">@DisplayFormat.Date(context.OrderDate)</TemplateColumn>
         <PropertyColumn Title="得意先" Property="@(order => order.CustomerName)" />
-        <TemplateColumn Title="状態">@DisplayFormat.Status(context.Status)</TemplateColumn>
+        <TemplateColumn Title="状態">
+            @DisplayFormat.Status(context.Status)
+            @if (context.HasBackorder)
+            {
+                @* 在庫が足りずに、まだ引き当てていない分がある(在庫が増えると、古い受注から引き当て直す) *@
+                <span class="badge text-bg-warning ms-1" data-testid="backorder-badge">受注残あり @context.BackorderQuantity</span>
+            }
+        </TemplateColumn>
         <PropertyColumn Title="明細の数" Property="@(order => order.LineCount)" Align="Align.End" />
         <PropertyColumn Title="数量の合計" Property="@(order => order.TotalQuantity)" Align="Align.End" />
     </QuickGrid>

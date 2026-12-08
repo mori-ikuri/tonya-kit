@@ -51,6 +51,27 @@ public sealed record SalesOrderDetailLine(
     int BackorderQuantity);
 
 /// <summary>
+/// 出荷を待っている受注(確定・一部出荷)の1件。事務の「出荷の状況」に出す。
+/// 明細ごとに、引当(出荷待ち)・出荷済み・受注残を持つ。
+/// </summary>
+public sealed record OpenSalesOrder(
+    Guid Id,
+    string Number,
+    DateOnly OrderDate,
+    string CustomerName,
+    SalesOrderStatus Status,
+    IReadOnlyList<OpenSalesOrderLine> Lines);
+
+/// <summary>出荷を待っている受注の明細の1行。数量 = 引当 + 出荷済み + 受注残(どれもバラの数)。</summary>
+public sealed record OpenSalesOrderLine(
+    string ProductCode,
+    string ProductName,
+    int Quantity,
+    int AllocatedQuantity,
+    int ShippedQuantity,
+    int BackorderQuantity);
+
+/// <summary>
 /// 下書きの保存と確定のときの入力(画面の中身)。Id が空なら、新しい受注として作る。
 /// すでにある受注のときは、Version に、画面を開いたとき(読み出したとき)の版を入れる。新しい受注には要らない。
 /// 納品先は、下書きのうちは空(null)でもよいが、確定には要る。希望の納期は、無くてもよい。

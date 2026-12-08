@@ -101,6 +101,56 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
             lines);
     }
 
+    public async Task<IReadOnlyList<OpenSalesOrder>> ListOpenAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // 古い順(受注日・登録の順)。受注残を引き当て直す順と同じ
+        var orders = await (
+            from order in db.SalesOrders.AsNoTracking()
+            join customer in db.Customers.AsNoTracking() on order.CustomerId equals customer.Id
+            where order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.PartiallyShipped
+            orderby order.OrderDate, order.Id
+            select new { order.Id, order.Number, order.OrderDate, CustomerName = customer.Name, order.Status })
+            .ToListAsync(cancellationToken);
+
+        if (orders.Count == 0)
+        {
+            return [];
+        }
+
+        var lines = await (
+            from order in db.SalesOrders.AsNoTracking()
+            where order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.PartiallyShipped
+            from line in order.Lines
+            join product in db.Products.AsNoTracking() on line.ProductId equals product.Id
+            orderby line.LineNumber
+            select new
+            {
+                OrderId = order.Id,
+                Line = new OpenSalesOrderLine(
+                    product.Code,
+                    product.Name,
+                    line.Quantity,
+                    line.AllocatedQuantity,
+                    line.ShippedQuantity,
+                    line.Quantity - line.AllocatedQuantity - line.ShippedQuantity),
+            })
+            .ToListAsync(cancellationToken);
+
+        var linesByOrder = lines.ToLookup(line => line.OrderId, line => line.Line);
+
+        return orders
+            .Select(order => new OpenSalesOrder(
+                order.Id,
+                order.Number,
+                order.OrderDate,
+                order.CustomerName,
+                order.Status,
+                linesByOrder[order.Id].ToList()))
+            .ToList();
+    }
+
     public async Task<IReadOnlyList<PartnerOrder>> ListForCustomerAsync(
         Guid customerId,
         IReadOnlyCollection<SalesOrderStatus> statuses,

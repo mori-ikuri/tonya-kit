@@ -5,6 +5,28 @@ namespace TonyaKit.Infrastructure.Persistence;
 
 internal sealed class SaleQueries(IDbContextFactory<TonyaKitDbContext> contextFactory) : ISaleQueries
 {
+    public async Task<IReadOnlyList<SaleSummary>> ListAllAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // 主キーは時刻順のUUID(版7)なので、主キーの逆順が、新しい順になる
+        return await (
+            from sale in db.Sales.AsNoTracking()
+            join customer in db.Customers.AsNoTracking() on sale.CustomerId equals customer.Id
+            join order in db.SalesOrders.AsNoTracking() on sale.SalesOrderId equals order.Id
+            join shipment in db.Shipments.AsNoTracking() on sale.ShipmentId equals shipment.Id
+            orderby sale.Id descending
+            select new SaleSummary(
+                sale.Id,
+                sale.Number,
+                sale.SalesDate,
+                customer.Name,
+                order.Number,
+                shipment.Number,
+                sale.Lines.Sum(line => line.Amount)))
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<DeliveryNote?> FindDeliveryNoteAsync(Guid shipmentId, CancellationToken cancellationToken = default)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);

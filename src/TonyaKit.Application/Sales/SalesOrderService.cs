@@ -24,6 +24,10 @@ public sealed class SalesOrderService(
     public Task<SalesOrderDetail?> FindAsync(Guid id, CancellationToken cancellationToken = default) =>
         queries.FindAsync(id, cancellationToken);
 
+    /// <summary>出荷を待っている受注(確定・一部出荷)の一覧(古い順。明細ごとに、引当・出荷済み・受注残つき)。</summary>
+    public Task<IReadOnlyList<OpenSalesOrder>> ListOpenAsync(CancellationToken cancellationToken = default) =>
+        queries.ListOpenAsync(cancellationToken);
+
     /// <summary>
     /// 下書きで保存する。新しい受注なら作り、すでにある下書きなら、得意先と明細を入れ替える。
     /// すでにある下書きが、画面を開いたときの版(draft.Version)から変わっていたら、何も変えずに「ぶつかった」を返す。

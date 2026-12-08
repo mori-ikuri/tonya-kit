@@ -147,6 +147,25 @@ public sealed class SaleTests : IAsyncLifetime
         Assert.Contains("\"Amount\": 2148", log.After);
     }
 
+    [Fact(DisplayName = "売上の一覧は、新しい順に、売上の日・得意先・受注・出荷(納品書)・金額(税抜)を返す")]
+    public async Task Sales_are_listed_newest_first()
+    {
+        await ShipNewAsync("C0001", ("P0001", 24), ("P0013", 3));
+        _app.Clock.Advance(TimeSpan.FromDays(1));
+        await ShipNewAsync("C0002", ("P0007", 2));
+
+        var sales = await _app.Sales.ListAsync();
+
+        // 得意先Bの清酒は、得意先Bの単価(1,880円)
+        Assert.Equal(
+            [
+                ("SA-2601-0002", new DateOnly(2026, 1, 6), "食堂みなも亭", "SO-2601-0002", "SH-2601-0002", 3760m),
+                ("SA-2601-0001", new DateOnly(2026, 1, 5), "みなも東町ストア", "SO-2601-0001", "SH-2601-0001", 2359m),
+            ],
+            sales.Select(sale => (
+                sale.Number, sale.SalesDate, sale.CustomerName, sale.SalesOrderNumber, sale.ShipmentNumber, sale.TotalAmount)));
+    }
+
     [Fact(DisplayName = "納品書は、出荷の番号(SH)で、得意先・納品先・発行元と、売上の明細と金額(税抜)を載せる")]
     public async Task Delivery_note_shows_the_sale_of_the_shipment()
     {

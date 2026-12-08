@@ -1,5 +1,15 @@
 namespace TonyaKit.Application.Sales;
 
+/// <summary>売上の一覧の1行。金額は、行の金額の合計(税抜)。出荷の番号は、納品書の番号。</summary>
+public sealed record SaleSummary(
+    Guid Id,
+    string Number,
+    DateOnly SalesDate,
+    string CustomerName,
+    string SalesOrderNumber,
+    string ShipmentNumber,
+    decimal TotalAmount);
+
 /// <summary>
 /// 納品書の中身。出荷につける書類で、番号は出荷の番号(SH)。出荷1回につき1枚。
 /// 明細と金額は、その出荷で立った売上のもの。金額は税抜で、消費税額は載せない

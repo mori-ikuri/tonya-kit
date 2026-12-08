@@ -5,7 +5,7 @@ namespace TonyaKit.Integration.Tests;
 
 /// <summary>
 /// 取引先の利用者には、自分の会社(結びついている得意先)の受注だけが返ること。
-/// そのうち、下書きは返らず、確定と出荷済みだけが返ること。
+/// そのうち、下書きは返らず、確定・一部出荷・出荷済み・取消が返ること。
 /// </summary>
 public sealed class PartnerOrderTests : IAsyncLifetime
 {
@@ -91,6 +91,34 @@ public sealed class PartnerOrderTests : IAsyncLifetime
         var only = Assert.Single(withAnotherDraft.Orders);
         Assert.Equal("SO-2601-0001", only.Number);
         Assert.Equal(["緑茶 500ml", "食器用洗剤 詰替"], only.Lines.Select(line => line.ProductName));
+    }
+
+    [Fact(DisplayName = "一部出荷した注文は一部出荷、取り消した注文は取消の状態で、取引先の窓口に返る")]
+    public async Task Partially_shipped_and_cancelled_orders_are_returned()
+    {
+        var partnerA = await _app.UserIdAsync(SampleAccounts.PartnerA);
+
+        // P0012 は在庫が4本だけ。6本の注文は、4本を出荷して一部出荷になる
+        var partial = await _app.SaveDraftAsync("C0001", ("P0012", 6));
+        Assert.True((await _app.ConfirmAsync(partial)).IsSuccess);
+        var shipment = Assert.Single(await _app.Shipments.ListPendingAsync());
+        Assert.True((await _app.ConfirmShipmentAsync(shipment.Id)).IsSuccess);
+
+        // もう1件は、確定してから取り消す
+        _app.Clock.Advance(TimeSpan.FromMinutes(1));
+        var cancelled = await _app.SaveDraftAsync("C0001", ("P0001", 24));
+        Assert.True((await _app.ConfirmAsync(cancelled)).IsSuccess);
+        var opened = await _app.SalesOrders.FindAsync(cancelled);
+        Assert.True((await _app.SalesOrders.CancelAsync(cancelled, opened!.Version, TestApp.OfficeClerk)).IsSuccess);
+
+        var list = await _app.PartnerOrders.ListForUserAsync(partnerA);
+
+        Assert.NotNull(list);
+        Assert.Equal(
+            [("SO-2601-0002", SalesOrderStatus.Cancelled), ("SO-2601-0001", SalesOrderStatus.PartiallyShipped)],
+            list.Orders.Select(order => (order.Number, order.Status)));
+        Assert.Equal(["ミネラルウォーター 2L"], list.Orders[1].Lines.Select(line => line.ProductName));
+        Assert.Equal([6], list.Orders[1].Lines.Select(line => line.Quantity));
     }
 
     [Fact(DisplayName = "注文がまだない取引先には、空の一覧が返る")]

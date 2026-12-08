@@ -1,0 +1,170 @@
+@page "/shipments"
+@inject ShipmentService Shipments
+@inject SalesOrderService Orders
+
+<PageTitle>出荷の状況 - 事務</PageTitle>
+
+<h1>出荷の状況</h1>
+
+<p>
+    <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="LoadAsync">最新にする</button>
+</p>
+
+@if (!loaded)
+{
+    <p>読み込み中…</p>
+}
+else
+{
+    @* 出荷待ち:引き当てた分。倉庫が「出荷の確定」をするのを待っている *@
+    <h2 class="h5 mt-4">出荷待ち(@(pending.Count)件)</h2>
+    @if (pending.Count == 0)
+    {
+        <p>出荷待ちは、ありません。</p>
+    }
+    else
+    {
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th>出荷番号</th>
+                    <th>受注</th>
+                    <th>得意先</th>
+                    <th>出す商品と数量(バラ)</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var shipment in pending)
+                {
+                    <tr data-testid="pending-shipment">
+                        <td>@shipment.Number</td>
+                        <td>@(shipment.SalesOrderNumber)(@DisplayFormat.Date(shipment.OrderDate))</td>
+                        <td>@shipment.CustomerName</td>
+                        <td>
+                            <ul class="list-unstyled mb-0">
+                                @foreach (var line in shipment.Lines)
+                                {
+                                    <li>@line.ProductCode @line.ProductName × @line.Quantity</li>
+                                }
+                            </ul>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+
+    @* 一部出荷:出荷を1回以上したが、まだ出していない分がある受注 *@
+    <h2 class="h5 mt-4">一部出荷(@(partiallyShipped.Count)件)</h2>
+    @if (partiallyShipped.Count == 0)
+    {
+        <p>一部出荷の受注は、ありません。</p>
+    }
+    else
+    {
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th>受注</th>
+                    <th>得意先</th>
+                    <th>商品と、出荷済み / 数量(バラ)</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var order in partiallyShipped)
+                {
+                    <tr data-testid="partially-shipped-order">
+                        <td><a href="sales-orders/@order.Id">@order.Number</a>(@DisplayFormat.Date(order.OrderDate))</td>
+                        <td>@order.CustomerName</td>
+                        <td>
+                            <ul class="list-unstyled mb-0">
+                                @foreach (var line in order.Lines)
+                                {
+                                    <li>@line.ProductCode @line.ProductName @line.ShippedQuantity / @line.Quantity</li>
+                                }
+                            </ul>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+
+    @* 受注残:在庫が足りず、まだ引き当てていない分。在庫が増えると、古い受注から順に引き当て直す *@
+    <h2 class="h5 mt-4">受注残(@(backorders.Count)行)</h2>
+    @if (backorders.Count == 0)
+    {
+        <p>受注残は、ありません。</p>
+    }
+    else
+    {
+        <p class="text-secondary small">在庫が増えると、上(古い受注)から順に引き当てて、出荷待ちにします。</p>
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th>受注</th>
+                    <th>得意先</th>
+                    <th>状態</th>
+                    <th>商品</th>
+                    <th class="text-end">数量(バラ)</th>
+                    <th class="text-end">受注残</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var (order, line) in backorders)
+                {
+                    <tr data-testid="backorder-line">
+                        <td><a href="sales-orders/@order.Id">@order.Number</a>(@DisplayFormat.Date(order.OrderDate))</td>
+                        <td>@order.CustomerName</td>
+                        <td>@DisplayFormat.Status(order.Status)</td>
+                        <td>@line.ProductCode @line.ProductName</td>
+                        <td class="text-end">@line.Quantity</td>
+                        <td class="text-end fw-bold">@line.BackorderQuantity</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+}
+
+<p class="mt-4">
+    <a href="sales-orders">受注の一覧に戻る</a>
+</p>
+
+@code {
+    private IReadOnlyList<PendingShipment> pending = [];
+    private IReadOnlyList<OpenSalesOrder> partiallyShipped = [];
+    private IReadOnlyList<(OpenSalesOrder Order, OpenSalesOrderLine Line)> backorders = [];
+    private bool loaded;
+    private bool busy;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        try
+        {
+            pending = await Shipments.ListPendingAsync();
+
+            // 出荷を待っている受注(古い順)から、一部出荷の受注と、受注残のある明細を取り出す
+            var open = await Orders.ListOpenAsync();
+            partiallyShipped = open.Where(order => order.Status == SalesOrderStatus.PartiallyShipped).ToList();
+            backorders = open
+                .SelectMany(order => order.Lines
+                    .Where(line => line.BackorderQuantity > 0)
+                    .Select(line => (order, line)))
+                .ToList();
+            loaded = true;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

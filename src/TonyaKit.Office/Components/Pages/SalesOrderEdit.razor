@@ -52,6 +52,8 @@ else
             <dd class="col-sm-10" data-testid="order-requested-delivery-date">@DeliveryDateText(detail.RequestedDeliveryDate)</dd>
         </dl>
 
+        @* 確定のあとは、明細ごとに、引当(出荷待ち)・出荷済み・受注残を出す(取り消した受注は、どれも0なので出さない) *@
+        var showProgress = detail.Status is not SalesOrderStatus.Cancelled;
         <table class="table align-middle">
             <thead>
                 <tr>
@@ -59,6 +61,12 @@ else
                     <th>商品</th>
                     <th class="text-end">数量(バラ)</th>
                     <th class="text-end">単価(税抜)</th>
+                    @if (showProgress)
+                    {
+                        <th class="text-end">引当</th>
+                        <th class="text-end">出荷済み</th>
+                        <th class="text-end">受注残</th>
+                    }
                 </tr>
             </thead>
             <tbody>
@@ -69,10 +77,41 @@ else
                         <td>@line.ProductName</td>
                         <td class="text-end">@line.Quantity</td>
                         <td class="text-end">@DisplayFormat.UnitPrice(line.UnitPrice)</td>
+                        @if (showProgress)
+                        {
+                            <td class="text-end" data-testid="line-allocated">@line.AllocatedQuantity</td>
+                            <td class="text-end" data-testid="line-shipped">@line.ShippedQuantity</td>
+                            <td class="text-end" data-testid="line-backorder">@line.BackorderQuantity</td>
+                        }
                     </tr>
                 }
             </tbody>
         </table>
+
+        @if (detail.Status == SalesOrderStatus.Confirmed)
+        {
+            @* 取り消せるのは、確定のあと・出荷の前だけ。取り消すと元に戻せないので、確かめてから取り消す *@
+            @if (!confirmingCancel)
+            {
+                <p>
+                    <button type="button" class="btn btn-outline-danger" disabled="@busy" @onclick="() => confirmingCancel = true">
+                        この受注を取り消す
+                    </button>
+                </p>
+            }
+            else
+            {
+                <div class="alert alert-warning" data-testid="cancel-confirmation">
+                    <p>この受注を取り消します。引き当てた在庫を戻し、倉庫の出荷待ちからも外します。取り消した受注は、元に戻せません。</p>
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-danger" disabled="@busy" @onclick="CancelAsync">取り消す</button>
+                        <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="() => confirmingCancel = false">
+                            やめる
+                        </button>
+                    </div>
+                </div>
+            }
+        }
     }
     else
     {
@@ -191,6 +230,7 @@ else
     private Guid? loadedId;
     private bool keepMessages;
     private bool busy;
+    private bool confirmingCancel;
     private string? notice;
     private string? error;
 
@@ -218,6 +258,7 @@ else
         }
 
         keepMessages = false;
+        confirmingCancel = false;
 
         // 別の受注に移ったので、読み終わるまでは「読み込み中…」を出す(前の受注の中身を、一瞬でも見せない)
         loaded = false;
@@ -341,6 +382,41 @@ else
 
             notice = confirm ? "確定しました。倉庫のアプリの「出荷待ち」に出ます。" : "下書きで保存しました。";
             await ShowAsync(saved.Value.Id);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    /// <summary>
+    /// 受注を取り消す(確定 → 取消)。引当が戻り、倉庫の出荷待ちからも外れる。
+    /// 画面を開いたときの版を付けて送る。その後にほかの人が変えていたら(出荷した・取り消した)、「ぶつかった」が返る。
+    /// </summary>
+    private async Task CancelAsync()
+    {
+        if (busy || detail is null)
+        {
+            return;
+        }
+
+        busy = true;
+        notice = null;
+        error = null;
+        try
+        {
+            // だれが取り消したかを、監査の記録に残す
+            var cancelled = await Orders.CancelAsync(detail.Id, detail.Version, (await AuthenticationState).User.ToActor());
+            if (cancelled.IsFailure)
+            {
+                // 失敗したとき(ほかの人とぶつかったときも)は、理由を出すだけにする(自動では読み直さない)
+                error = cancelled.Error.Message;
+                return;
+            }
+
+            confirmingCancel = false;
+            notice = "取り消しました。引き当てた在庫を戻し、出荷待ちから外しました。";
+            await LoadAsync();
         }
         finally
         {
