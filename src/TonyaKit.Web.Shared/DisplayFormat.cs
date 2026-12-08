@@ -39,4 +39,13 @@ public static class DisplayFormat
         SalesOrderStatus.Cancelled => "取消",
         _ => status.ToString(),
     };
+
+    /// <summary>出荷の状態。</summary>
+    public static string Status(ShipmentStatus status) => status switch
+    {
+        ShipmentStatus.Pending => "出荷待ち",
+        ShipmentStatus.Shipped => "出荷済み",
+        ShipmentStatus.Cancelled => "取消",
+        _ => status.ToString(),
+    };
 }

@@ -31,29 +31,48 @@ internal sealed class SalesOrderConfiguration : IEntityTypeConfiguration<SalesOr
         builder.Ignore(order => order.IsOpen);
         builder.Ignore(order => order.HasBackorder);
 
-        // 明細は、受注といっしょに読み書きする(受注の一部として扱う)
-        builder.OwnsMany(order => order.Lines, lines =>
-        {
-            // 引当と出荷済みは、0から数量まで(受注残 = 数量 − 引当 − 出荷済み が、0より少なくならない)
-            lines.ToTable("sales_order_lines", table => table.HasCheckConstraint(
-                LineQuantitiesCheckName,
-                "allocated_quantity >= 0 AND shipped_quantity >= 0 AND allocated_quantity + shipped_quantity <= quantity"));
-            lines.WithOwner().HasForeignKey("SalesOrderId");
-            lines.HasKey(line => line.Id);
-            lines.Property(line => line.Id).ValueGeneratedNever();
-            lines.Property(line => line.UnitPrice).HasPrecision(12, 2);
-            lines.Ignore(line => line.BackorderQuantity);
-            lines.HasOne<Product>()
-                .WithMany()
-                .HasForeignKey(line => line.ProductId)
-                .OnDelete(DeleteBehavior.Restrict);
-            lines.HasIndex("SalesOrderId", nameof(SalesOrderLine.LineNumber)).IsUnique();
-        });
+        // 明細は、受注といっしょに読み書きする(受注の一部として扱う)。
+        // 出荷の明細から指せるように、明細は受注に持たれる型ではなく、ふつうの表にする(期1-2)
+        builder.HasMany(order => order.Lines)
+            .WithOne()
+            .HasForeignKey(SalesOrderLineConfiguration.SalesOrderIdPropertyName)
+            .IsRequired()
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Navigation(order => order.Lines).AutoInclude();
+    }
+}
+
+internal sealed class SalesOrderLineConfiguration : IEntityTypeConfiguration<SalesOrderLine>
+{
+    /// <summary>明細が、どの受注のものかを持つ、影の項目の名前。</summary>
+    public const string SalesOrderIdPropertyName = "SalesOrderId";
+
+    public void Configure(EntityTypeBuilder<SalesOrderLine> builder)
+    {
+        // 引当と出荷済みは、0から数量まで(受注残 = 数量 − 引当 − 出荷済み が、0より少なくならない)
+        builder.ToTable("sales_order_lines", table => table.HasCheckConstraint(
+            SalesOrderConfiguration.LineQuantitiesCheckName,
+            "allocated_quantity >= 0 AND shipped_quantity >= 0 AND allocated_quantity + shipped_quantity <= quantity"));
+        builder.HasKey(line => line.Id);
+        builder.Property(line => line.Id).ValueGeneratedNever();
+        builder.Property(line => line.UnitPrice).HasPrecision(12, 2);
+        builder.Ignore(line => line.BackorderQuantity);
+        builder.HasOne<Product>()
+            .WithMany()
+            .HasForeignKey(line => line.ProductId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(SalesOrderIdPropertyName, nameof(SalesOrderLine.LineNumber)).IsUnique();
     }
 }
 
 internal sealed class ShipmentConfiguration : IEntityTypeConfiguration<Shipment>
 {
+    /// <summary>出荷の明細が、どの出荷のものかを持つ、影の項目の名前。</summary>
+    public const string ShipmentIdPropertyName = "ShipmentId";
+
+    /// <summary>出荷の明細の数は、1以上(DBの側の守り)。</summary>
+    public const string LineQuantityCheckName = "ck_shipment_lines_quantity";
+
     public void Configure(EntityTypeBuilder<Shipment> builder)
     {
         builder.HasKey(shipment => shipment.Id);
@@ -67,5 +86,19 @@ internal sealed class ShipmentConfiguration : IEntityTypeConfiguration<Shipment>
             .HasForeignKey(shipment => shipment.SalesOrderId)
             .OnDelete(DeleteBehavior.Restrict);
         builder.UseXminAsConcurrencyToken();
+
+        // 明細は、出荷といっしょに読み書きする(出荷の一部として扱う)。受注の明細を指す
+        builder.OwnsMany(shipment => shipment.Lines, lines =>
+        {
+            lines.ToTable("shipment_lines", table => table.HasCheckConstraint(LineQuantityCheckName, "quantity > 0"));
+            lines.WithOwner().HasForeignKey(ShipmentIdPropertyName);
+            lines.HasKey(line => line.Id);
+            lines.Property(line => line.Id).ValueGeneratedNever();
+            lines.HasOne<SalesOrderLine>()
+                .WithMany()
+                .HasForeignKey(line => line.SalesOrderLineId)
+                .OnDelete(DeleteBehavior.Restrict);
+            lines.HasIndex(ShipmentIdPropertyName, nameof(ShipmentLine.LineNumber)).IsUnique();
+        });
     }
 }

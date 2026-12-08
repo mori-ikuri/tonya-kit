@@ -38,6 +38,9 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
 
     public DbSet<SalesOrder> SalesOrders => Set<SalesOrder>();
 
+    /// <summary>受注の明細(ふだんは、受注といっしょに読み書きする。出荷の明細の読み出しで使う)。</summary>
+    public DbSet<SalesOrderLine> SalesOrderLines => Set<SalesOrderLine>();
+
     public DbSet<Shipment> Shipments => Set<Shipment>();
 
     public DbSet<TaxRate> TaxRates => Set<TaxRate>();

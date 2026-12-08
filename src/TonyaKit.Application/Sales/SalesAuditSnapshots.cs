@@ -26,9 +26,22 @@ internal sealed record SalesOrderSnapshot(
 
 internal sealed record SalesOrderLineSnapshot(int LineNumber, Guid ProductId, int Quantity, decimal UnitPrice);
 
-/// <summary>監査の記録に残す、出荷の中身。</summary>
-internal sealed record ShipmentSnapshot(string Number, Guid SalesOrderId, ShipmentStatus Status, DateOnly? ShippedOn)
+/// <summary>監査の記録に残す、出荷の中身(明細つき)。</summary>
+internal sealed record ShipmentSnapshot(
+    string Number,
+    Guid SalesOrderId,
+    ShipmentStatus Status,
+    DateOnly? ShippedOn,
+    IReadOnlyList<ShipmentLineSnapshot> Lines)
 {
-    public static ShipmentSnapshot Of(Shipment shipment) =>
-        new(shipment.Number, shipment.SalesOrderId, shipment.Status, shipment.ShippedOn);
+    public static ShipmentSnapshot Of(Shipment shipment) => new(
+        shipment.Number,
+        shipment.SalesOrderId,
+        shipment.Status,
+        shipment.ShippedOn,
+        shipment.Lines
+            .Select(line => new ShipmentLineSnapshot(line.LineNumber, line.SalesOrderLineId, line.Quantity))
+            .ToList());
 }
+
+internal sealed record ShipmentLineSnapshot(int LineNumber, Guid SalesOrderLineId, int Quantity);

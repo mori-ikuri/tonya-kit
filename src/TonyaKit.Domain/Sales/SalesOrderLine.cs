@@ -61,6 +61,21 @@ public sealed class SalesOrderLine
         AllocatedQuantity = 0;
         return released;
     }
+
+    /// <summary>
+    /// 引き当てた分から出荷する(引当 → 出荷済み)。数は、1以上で、引当まで
+    /// (呼ぶ側の <see cref="Shipment.Confirm"/> が守る)。
+    /// </summary>
+    internal void Ship(int quantity)
+    {
+        if (quantity < 1 || quantity > AllocatedQuantity)
+        {
+            throw new ArgumentOutOfRangeException(nameof(quantity), quantity, "出荷する数は、1以上で、引当までです。");
+        }
+
+        AllocatedQuantity -= quantity;
+        ShippedQuantity += quantity;
+    }
 }
 
 /// <summary>明細に入れる中身(商品・数量・単価)。</summary>

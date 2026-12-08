@@ -133,4 +133,27 @@ public sealed class StockLevel
 
         AllocatedQuantity -= quantity;
     }
+
+    /// <summary>
+    /// 引き当てた分を出荷する:引当の数と在庫の数を、同じだけ減らし、出荷の受け払いを残す(使える在庫は変わらない)。
+    /// 数は、1以上で、引当の数まで。出荷の確定(<see cref="Sales.Shipment.Confirm"/>)からだけ呼ぶ。
+    /// </summary>
+    internal StockMovement ShipAllocated(Guid movementId, int quantity, DateTimeOffset occurredAt, string note)
+    {
+        if (quantity < 1 || quantity > AllocatedQuantity)
+        {
+            throw new ArgumentOutOfRangeException(nameof(quantity), quantity, "出荷する数は、1以上で、引当の数までです。");
+        }
+
+        // 先に引当を減らす(引き当てた分は、引当のままでは減らせないため)
+        AllocatedQuantity -= quantity;
+        var recorded = Record(movementId, StockMovementType.Shipment, -quantity, occurredAt, note);
+        if (recorded.IsFailure)
+        {
+            AllocatedQuantity += quantity;
+            throw new InvalidOperationException($"出荷の受け払いを記録できませんでした({recorded.Error.Code})。");
+        }
+
+        return recorded.Value;
+    }
 }

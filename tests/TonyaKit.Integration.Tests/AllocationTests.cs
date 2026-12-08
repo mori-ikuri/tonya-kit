@@ -32,7 +32,7 @@ public sealed class AllocationTests : IAsyncLifetime
         Assert.NotNull(order);
         Assert.Equal([(24, 0, 0), (6, 0, 0)], order.Lines.Select(Quantities));
         Assert.Equal(["P0001:240:24", "P0008:120:6"], await LevelsAsync("P0001", "P0008"));
-        Assert.Empty(await AllocationMismatchesAsync());
+        Assert.Empty(await _app.AllocationMismatchesAsync());
 
         // 引き当てた受注は、出荷待ちに出る
         Assert.Equal([order.Number], (await _app.Shipments.ListPendingAsync()).Select(shipment => shipment.SalesOrderNumber));
@@ -48,7 +48,7 @@ public sealed class AllocationTests : IAsyncLifetime
         Assert.NotNull(order);
         Assert.Equal([(4, 0, 2), (24, 0, 0)], order.Lines.Select(Quantities));
         Assert.Equal(["P0012:4:4"], await LevelsAsync("P0012"));
-        Assert.Empty(await AllocationMismatchesAsync());
+        Assert.Empty(await _app.AllocationMismatchesAsync());
 
         var summary = Assert.Single(await _app.SalesOrders.ListAsync());
         Assert.Equal(2, summary.BackorderQuantity);
@@ -67,7 +67,7 @@ public sealed class AllocationTests : IAsyncLifetime
         Assert.Equal(
             [(await _app.SalesOrders.FindAsync(first))!.Number],
             (await _app.Shipments.ListPendingAsync()).Select(shipment => shipment.SalesOrderNumber));
-        Assert.Empty(await AllocationMismatchesAsync());
+        Assert.Empty(await _app.AllocationMismatchesAsync());
     }
 
     [Fact(DisplayName = "在庫を足すと(add-stock の口)、受注残を古い受注から順に引き当て直し、出荷待ちを用意する(S07)")]
@@ -102,7 +102,7 @@ public sealed class AllocationTests : IAsyncLifetime
         Assert.Equal([(6, 0, 0)], (await _app.SalesOrders.FindAsync(older))!.Lines.Select(Quantities));
         Assert.Equal([(3, 0, 3)], (await _app.SalesOrders.FindAsync(newer))!.Lines.Select(Quantities));
         Assert.Equal(["P0012:9:9"], await LevelsAsync("P0012"));
-        Assert.Empty(await AllocationMismatchesAsync());
+        Assert.Empty(await _app.AllocationMismatchesAsync());
     }
 
     [Fact(DisplayName = "古い順は、確定した順ではなく、受注日の順")]
@@ -123,7 +123,7 @@ public sealed class AllocationTests : IAsyncLifetime
             added.Value.Reallocated.Select(order => order.SalesOrderNumber));
         Assert.Equal([(6, 0, 0)], (await _app.SalesOrders.FindAsync(older))!.Lines.Select(Quantities));
         Assert.Equal([(4, 0, 2)], (await _app.SalesOrders.FindAsync(newer))!.Lines.Select(Quantities));
-        Assert.Empty(await AllocationMismatchesAsync());
+        Assert.Empty(await _app.AllocationMismatchesAsync());
     }
 
     [Fact(DisplayName = "受注残が無ければ、在庫を足しても、何も引き当てない")]
@@ -155,7 +155,7 @@ public sealed class AllocationTests : IAsyncLifetime
         Assert.Equal([(0, 0, 0)], cancelledOrder.Lines.Select(Quantities));
         Assert.Equal([(3, 0, 0)], (await _app.SalesOrders.FindAsync(waiting))!.Lines.Select(Quantities));
         Assert.Equal(["P0012:4:3"], await LevelsAsync("P0012"));
-        Assert.Empty(await AllocationMismatchesAsync());
+        Assert.Empty(await _app.AllocationMismatchesAsync());
 
         // 取り消した受注の出荷待ちは消え、引き当て直した受注の出荷待ちが出る
         var waitingNumber = (await _app.SalesOrders.FindAsync(waiting))!.Number;
@@ -188,7 +188,7 @@ public sealed class AllocationTests : IAsyncLifetime
 
         Assert.Equal(["P0012:4:4"], await LevelsAsync("P0012"));
         Assert.Equal(SalesOrderStatus.Draft, (await _app.SalesOrders.FindAsync(second))!.Status);
-        Assert.Empty(await AllocationMismatchesAsync());
+        Assert.Empty(await _app.AllocationMismatchesAsync());
     }
 
     [Theory(DisplayName = "DBの決まり:引当は0から在庫の数まで。明細の引当と出荷済みは、合わせて数量まで")]
@@ -264,7 +264,7 @@ public sealed class AllocationTests : IAsyncLifetime
             ORDER BY loc.code
             """);
         Assert.Equal(["A-01:3:3", "A-02:5:5"], levels);
-        Assert.Empty(await AllocationMismatchesAsync(app));
+        Assert.Empty(await app.AllocationMismatchesAsync());
     }
 
     private static (int Allocated, int Shipped, int Backorder) Quantities(SalesOrderDetailLine line) =>
@@ -301,22 +301,5 @@ public sealed class AllocationTests : IAsyncLifetime
         WHERE p.code IN ({string.Join(", ", productCodes.Select(code => $"'{code}'"))})
         GROUP BY p.code
         ORDER BY p.code
-        """);
-
-    private Task<List<string>> AllocationMismatchesAsync() => AllocationMismatchesAsync(_app);
-
-    /// <summary>
-    /// 在庫の引当の合計と、出荷を待っている受注(確定・一部出荷)の明細の引当の合計が合わない商品(あってはならない)。
-    /// </summary>
-    private static Task<List<string>> AllocationMismatchesAsync(TestApp app) => app.QueryStringsAsync(
-        """
-        SELECT coalesce(s.product_id, o.product_id)::text
-        FROM (SELECT product_id, sum(allocated_quantity) AS allocated FROM stock_levels GROUP BY product_id) s
-        FULL JOIN (
-            SELECT l.product_id, sum(l.allocated_quantity) AS allocated
-            FROM sales_order_lines l JOIN sales_orders so ON so.id = l.sales_order_id
-            WHERE so.status IN ('Confirmed', 'PartiallyShipped')
-            GROUP BY l.product_id) o ON o.product_id = s.product_id
-        WHERE coalesce(s.allocated, 0) <> coalesce(o.allocated, 0)
         """);
 }

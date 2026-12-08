@@ -78,6 +78,10 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
 
     void IShipmentRepository.Add(Shipment shipment) => db.Shipments.Add(shipment);
 
+    // 版の中身は、出荷の行の xmin。明細だけが変わったときも、保存の前に出荷の行を更新して、版を進める
+    RowVersion IShipmentRepository.VersionOf(Shipment shipment) =>
+        new(db.Entry(shipment).Property<uint>(ConfigurationExtensions.VersionPropertyName).CurrentValue);
+
     // 会社の設定は1件だけ持つ(MasterDataQueries と同じ選び方にする)
     Task<CompanySettings?> ICompanySettingsRepository.FindAsync(CancellationToken cancellationToken) =>
         db.CompanySettings.OrderBy(settings => settings.Id).FirstOrDefaultAsync(cancellationToken);
@@ -149,6 +153,7 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     public async Task<Result> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         TouchOrdersWhoseLinesChanged();
+        TouchShipmentsWhoseLinesChanged();
         EnsureAppendOnlyRowsAreOnlyAdded();
 
         try
@@ -209,7 +214,7 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
 
         var ordersWithChangedLines = db.ChangeTracker.Entries<SalesOrderLine>()
             .Where(line => line.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
-            .Select(line => (Guid)line.Property("SalesOrderId").CurrentValue!)
+            .Select(line => (Guid)line.Property(SalesOrderLineConfiguration.SalesOrderIdPropertyName).CurrentValue!)
             .ToHashSet();
 
         foreach (var order in db.ChangeTracker.Entries<SalesOrder>())
@@ -217,6 +222,26 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
             if (order.State == EntityState.Unchanged && ordersWithChangedLines.Contains(order.Entity.Id))
             {
                 order.State = EntityState.Modified;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 明細だけが変わった出荷も、出荷の行を更新する(受注と同じ理由)。
+    /// 引き当て直しで出荷待ちの明細が増えたら、版が進むので、前の明細を見て確定しようとした人は「ぶつかった」になる。
+    /// </summary>
+    private void TouchShipmentsWhoseLinesChanged()
+    {
+        var shipmentsWithChangedLines = db.ChangeTracker.Entries<ShipmentLine>()
+            .Where(line => line.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            .Select(line => (Guid)line.Property(ShipmentConfiguration.ShipmentIdPropertyName).CurrentValue!)
+            .ToHashSet();
+
+        foreach (var shipment in db.ChangeTracker.Entries<Shipment>())
+        {
+            if (shipment.State == EntityState.Unchanged && shipmentsWithChangedLines.Contains(shipment.Entity.Id))
+            {
+                shipment.State = EntityState.Modified;
             }
         }
     }

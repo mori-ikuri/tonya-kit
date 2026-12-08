@@ -5,7 +5,7 @@ namespace TonyaKit.Domain.Sales;
 /// <summary>
 /// 受注。得意先からの注文。得意先・納品先・希望の納期・明細(商品・数量・単価)を持つ。
 /// 状態は「下書き → 確定 → 一部出荷 → 出荷済み」。下書きは自由に直せるが、確定したら書き換えられない。
-/// 確定のあと・出荷の前(確定のまま)なら、取り消せる(確定 → 取消)。
+/// 分けて出荷すると、残りがある間は一部出荷になる。確定のあと・出荷の前(確定のまま)なら、取り消せる(確定 → 取消)。
 /// </summary>
 public sealed class SalesOrder
 {
@@ -238,17 +238,18 @@ public sealed class SalesOrder
     }
 
     /// <summary>
-    /// 出荷済みにする:確定 → 出荷済み。
+    /// 出荷したあとの状態にする:全部の明細を出し終えたら出荷済み、まだ残り(引当か受注残)があれば一部出荷。
     /// 出荷の確定(<see cref="Shipment.Confirm"/>)からだけ呼ぶ。受注だけを先に出荷済みにはできない。
     /// </summary>
-    internal Result MarkShipped()
+    internal void UpdateStatusAfterShipment()
     {
-        if (Status != SalesOrderStatus.Confirmed)
+        if (!IsOpen)
         {
-            return SalesErrors.OrderNotConfirmed;
+            throw new InvalidOperationException("出荷できるのは、確定か一部出荷の受注だけです。");
         }
 
-        Status = SalesOrderStatus.Shipped;
-        return Result.Success();
+        Status = _lines.All(line => line.ShippedQuantity == line.Quantity)
+            ? SalesOrderStatus.Shipped
+            : SalesOrderStatus.PartiallyShipped;
     }
 }

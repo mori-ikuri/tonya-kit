@@ -19,7 +19,7 @@ public class StockAllocationTests
     public void Allocates_everything_when_stock_is_enough()
     {
         var order = Confirmed(Jan13, (Water, 12));
-        var level = Stock(Water, 30);
+        var level = SalesTestData.Stock(Water, 30);
 
         var allocated = StockAllocation.AllocateBackorders(order, [level]);
 
@@ -35,7 +35,7 @@ public class StockAllocationTests
     {
         // 見本の P0012 は4本だけ。1ケース(6本)の注文で、2本が受注残になる
         var order = Confirmed(Jan13, (Water, 6));
-        var level = Stock(Water, 4);
+        var level = SalesTestData.Stock(Water, 4);
 
         var allocated = StockAllocation.AllocateBackorders(order, [level]);
 
@@ -50,7 +50,7 @@ public class StockAllocationTests
     public void Without_stock_everything_is_a_backorder()
     {
         var order = Confirmed(Jan13, (Water, 6));
-        var empty = Stock(Water, 0);
+        var empty = SalesTestData.Stock(Water, 0);
 
         Assert.Equal(0, StockAllocation.AllocateBackorders(order, [empty]));
         Assert.Equal(0, StockAllocation.AllocateBackorders(order, []));
@@ -64,8 +64,8 @@ public class StockAllocationTests
     public void Uses_stock_levels_in_the_given_order()
     {
         var order = Confirmed(Jan13, (Water, 12));
-        var first = Stock(Water, 4, "A-01");
-        var second = Stock(Water, 10, "A-02");
+        var first = SalesTestData.Stock(Water, 4, "A-01");
+        var second = SalesTestData.Stock(Water, 10, "A-02");
 
         Assert.Equal(12, StockAllocation.AllocateBackorders(order, [first, second]));
 
@@ -77,7 +77,7 @@ public class StockAllocationTests
     public void Does_not_use_other_products()
     {
         var order = Confirmed(Jan13, (Water, 6));
-        var tea = Stock(Tea, 100);
+        var tea = SalesTestData.Stock(Tea, 100);
 
         Assert.Equal(0, StockAllocation.AllocateBackorders(order, [tea]));
 
@@ -89,8 +89,8 @@ public class StockAllocationTests
     public void Allocates_lines_in_order()
     {
         var order = Confirmed(Jan13, (Water, 8), (Tea, 5), (Water, 8));
-        var water = Stock(Water, 10);
-        var tea = Stock(Tea, 5);
+        var water = SalesTestData.Stock(Water, 10);
+        var tea = SalesTestData.Stock(Tea, 5);
 
         Assert.Equal(15, StockAllocation.AllocateBackorders(order, [water, tea]));
 
@@ -103,7 +103,7 @@ public class StockAllocationTests
     {
         var first = Confirmed(Jan13, (Water, 10));
         var second = Confirmed(Jan13, (Water, 10));
-        var level = Stock(Water, 12);
+        var level = SalesTestData.Stock(Water, 12);
 
         Assert.Equal(10, StockAllocation.AllocateBackorders(first, [level]));
         Assert.Equal(2, StockAllocation.AllocateBackorders(second, [level]));
@@ -118,7 +118,7 @@ public class StockAllocationTests
         var draft = SalesTestData.DraftWithLine();
         var cancelled = Confirmed(Jan13, (Water, 6));
         Assert.True(StockAllocation.Cancel(cancelled, []).IsSuccess);
-        var level = Stock(SalesTestData.ProductId, 100);
+        var level = SalesTestData.Stock(SalesTestData.ProductId, 100);
 
         Assert.Throws<InvalidOperationException>(() => StockAllocation.AllocateBackorders(draft, [level]));
         Assert.Throws<InvalidOperationException>(() => StockAllocation.AllocateBackorders(cancelled, [level]));
@@ -138,7 +138,7 @@ public class StockAllocationTests
     [Fact(DisplayName = "在庫が増えたら、受注残を、古い受注(受注日の順)から順に引き当て直す(S07)")]
     public void Reallocates_oldest_orders_first()
     {
-        var level = Stock(Water, 0);
+        var level = SalesTestData.Stock(Water, 0);
         var jan15 = Confirmed(new DateOnly(2027, 1, 15), (Water, 6));
         var jan13 = Confirmed(Jan13, (Water, 6));
         var jan14 = Confirmed(new DateOnly(2027, 1, 14), (Water, 6));
@@ -159,7 +159,7 @@ public class StockAllocationTests
     {
         var earlier = Confirmed(Jan13, Guid.CreateVersion7(Now), (Water, 6));
         var later = Confirmed(Jan13, Guid.CreateVersion7(Now.AddMinutes(5)), (Water, 6));
-        var level = Stock(Water, 6);
+        var level = SalesTestData.Stock(Water, 6);
 
         var reallocated = StockAllocation.Reallocate([later, earlier], [level]);
 
@@ -171,7 +171,7 @@ public class StockAllocationTests
     [Fact(DisplayName = "引き当て直しは、受注残の無い受注と、取り消した受注をとばす")]
     public void Reallocation_skips_orders_without_backorders()
     {
-        var level = Stock(Water, 6);
+        var level = SalesTestData.Stock(Water, 6);
         var full = Confirmed(Jan13, (Water, 6));
         Assert.Equal(6, StockAllocation.AllocateBackorders(full, [level]));
         var cancelled = Confirmed(Jan13, (Water, 6));
@@ -191,9 +191,9 @@ public class StockAllocationTests
     public void Cancel_releases_the_allocation()
     {
         var order = Confirmed(Jan13, (Water, 12), (Tea, 3));
-        var first = Stock(Water, 4, "A-01");
-        var second = Stock(Water, 10, "A-02");
-        var tea = Stock(Tea, 3);
+        var first = SalesTestData.Stock(Water, 4, "A-01");
+        var second = SalesTestData.Stock(Water, 10, "A-02");
+        var tea = SalesTestData.Stock(Tea, 3);
         Assert.Equal(15, StockAllocation.AllocateBackorders(order, [first, second, tea]));
 
         var cancelled = StockAllocation.Cancel(order, [first, second, tea]);
@@ -209,7 +209,7 @@ public class StockAllocationTests
     [Fact(DisplayName = "取り消しで戻した在庫は、受注残のある受注に引き当て直せる")]
     public void Released_stock_can_be_reallocated()
     {
-        var level = Stock(Water, 6);
+        var level = SalesTestData.Stock(Water, 6);
         var first = Confirmed(Jan13, (Water, 6));
         var second = Confirmed(Jan13, (Water, 4));
         Assert.Equal(6, StockAllocation.AllocateBackorders(first, [level]));
@@ -226,7 +226,7 @@ public class StockAllocationTests
     [Fact(DisplayName = "取り消せない受注は、引当を戻さない")]
     public void Not_cancellable_order_keeps_its_allocation()
     {
-        var level = Stock(Water, 6);
+        var level = SalesTestData.Stock(Water, 6);
         var order = Confirmed(Jan13, (Water, 6));
         Assert.Equal(6, StockAllocation.AllocateBackorders(order, [level]));
         Assert.True(StockAllocation.Cancel(order, [level]).IsSuccess);
@@ -242,7 +242,7 @@ public class StockAllocationTests
     [Fact(DisplayName = "戻す先の在庫が渡されていなければ、何も変えずに止める(呼ぶ側のまちがい)")]
     public void Cancel_without_the_stock_levels_is_a_caller_mistake()
     {
-        var level = Stock(Water, 6);
+        var level = SalesTestData.Stock(Water, 6);
         var order = Confirmed(Jan13, (Water, 6));
         Assert.Equal(6, StockAllocation.AllocateBackorders(order, [level]));
 
@@ -256,7 +256,7 @@ public class StockAllocationTests
     [Fact(DisplayName = "引き当てた分は、在庫から減らせない(引当を戻すまで、取り置いたまま)")]
     public void Allocated_stock_cannot_be_taken_away()
     {
-        var level = Stock(Water, 10);
+        var level = SalesTestData.Stock(Water, 10);
         var order = Confirmed(Jan13, (Water, 8));
         Assert.Equal(8, StockAllocation.AllocateBackorders(order, [level]));
 
@@ -271,7 +271,7 @@ public class StockAllocationTests
     [Fact(DisplayName = "確定・在庫の追加・引き当て直し・取り消しを重ねても、在庫の引当の合計 = 受注の引当の合計")]
     public void Stock_allocation_always_matches_order_allocation()
     {
-        var levels = new[] { Stock(Water, 5, "A-01"), Stock(Water, 3, "A-02"), Stock(Tea, 4, "A-03") };
+        var levels = new[] { SalesTestData.Stock(Water, 5, "A-01"), SalesTestData.Stock(Water, 3, "A-02"), SalesTestData.Stock(Tea, 4, "A-03") };
         var orders = new List<SalesOrder>();
 
         void Check()
@@ -339,19 +339,5 @@ public class StockAllocationTests
         Assert.True(order.ReplaceLines(lines.Select(line => new SalesOrderLineInput(line.ProductId, line.Quantity, 98m))).IsSuccess);
         Assert.True(order.Confirm().IsSuccess);
         return order;
-    }
-
-    /// <summary>商品の、ある棚の在庫(調整の受け払いで、数を入れておく)。</summary>
-    private static StockLevel Stock(Guid productId, int quantity, string locationCode = "A-01")
-    {
-        var warehouse = Warehouse.Create(Guid.CreateVersion7(), "W01", "本社倉庫").Value;
-        var location = warehouse.AddLocation(Guid.CreateVersion7(), locationCode).Value;
-        var level = StockLevel.Open(Guid.CreateVersion7(), productId, location);
-        if (quantity > 0)
-        {
-            Assert.True(level.Record(Guid.CreateVersion7(), StockMovementType.Adjustment, quantity, Now).IsSuccess);
-        }
-
-        return level;
     }
 }

@@ -10,7 +10,7 @@ namespace TonyaKit.Scenario.Tests;
 [Collection(ScenarioCollection.Name)]
 public sealed class S00Tests(ScenarioFixture fixture)
 {
-    [Fact(DisplayName = "S00 事務が受注を登録して確定する → 窓口で「受付」と見える → 倉庫が出荷を確定する → 窓口で「出荷済み」と見える")]
+    [Fact(DisplayName = "S00 事務が受注を登録して確定する → 窓口で「受付」と見える → 倉庫が確かめの画面で出荷を確定する → 窓口で「出荷済み」と見える")]
     public Task Order_flows_through_the_three_apps() => fixture.RunAsync("S00", async page =>
     {
         // 事務:得意先Aの受注を1件登録して、確定する
@@ -60,8 +60,22 @@ public sealed class S00Tests(ScenarioFixture fixture)
         Assert.Contains("緑茶 500ml × 24", cardText);
         Assert.Contains("食器用洗剤 詰替 × 6", cardText);
 
-        await card.GetByRole(AriaRole.Button, new() { Name = "出荷を確定する" }).ClickAsync();
+        // 出荷の確定は、確かめの画面を1枚はさむ(出荷する商品と数量を見て、「確定する」で決める)
+        await card.GetByRole(AriaRole.Link, new() { Name = "出荷を確定する" }).ClickAsync();
+        await page.Heading("出荷の確定").WaitForAsync();
+        Assert.Equal("出荷待ち", await page.GetByTestId("shipment-status").InnerTextAsync());
+        var shipmentLines = page.GetByTestId("shipment-line");
+        Assert.Equal(2, await shipmentLines.CountAsync());
+        Assert.Matches(@"P0001 緑茶 500ml\s+24", await shipmentLines.Nth(0).InnerTextAsync());
+        Assert.Matches(@"P0008 食器用洗剤 詰替\s+6", await shipmentLines.Nth(1).InnerTextAsync());
+
+        await page.GetByRole(AriaRole.Button, new() { Name = "確定する", Exact = true }).ClickAsync();
         await page.GetByText("出荷済みにしました").WaitForAsync();
+        Assert.Equal("出荷済み", await page.GetByTestId("shipment-status").InnerTextAsync());
+
+        // 出荷待ちに戻ると、その出荷は消えている
+        await page.GetByRole(AriaRole.Link, new() { Name = "出荷待ちに戻る" }).ClickAsync();
+        await page.Heading("出荷待ち").WaitForAsync();
         Assert.Equal(0, await card.CountAsync());
 
         // 窓口:ログインしたままの得意先Aの担当が、画面を開き直すと、その注文が「受付」から「出荷済み」に変わっている

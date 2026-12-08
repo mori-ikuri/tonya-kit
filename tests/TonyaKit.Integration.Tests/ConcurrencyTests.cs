@@ -186,26 +186,35 @@ public sealed class ConcurrencyTests : IAsyncLifetime
         var id = await _app.SaveDraftAsync("C0001", ("P0001", 24));
         await _app.ConfirmAsync(id);
         var pending = Assert.Single(await _app.Shipments.ListPendingAsync());
+        var productIds = new[] { (await _app.ProductAsync("P0001")).Id };
         var factory = _app.Get<IUnitOfWorkFactory>();
-        var today = new DateOnly(2026, 1, 5);
+        var now = _app.Clock.GetUtcNow();
 
+        // 2人とも、確定する前の出荷・受注・在庫を読み出す(画面の版の確かめは、2人とも通ったあと)
         await using var first = factory.Begin();
         await using var second = factory.Begin();
         var shipmentOfFirst = await first.Shipments.FindAsync(pending.Id);
         var orderOfFirst = await first.SalesOrders.FindAsync(id);
+        var stockOfFirst = await first.Stock.ListAllocatableStockAsync(productIds);
         var shipmentOfSecond = await second.Shipments.FindAsync(pending.Id);
         var orderOfSecond = await second.SalesOrders.FindAsync(id);
+        var stockOfSecond = await second.Stock.ListAllocatableStockAsync(productIds);
         Assert.NotNull(shipmentOfFirst);
         Assert.NotNull(orderOfFirst);
         Assert.NotNull(shipmentOfSecond);
         Assert.NotNull(orderOfSecond);
 
-        Assert.True(shipmentOfFirst.Confirm(orderOfFirst, today).IsSuccess);
+        Assert.True(shipmentOfFirst.Confirm(orderOfFirst, stockOfFirst, now).IsSuccess);
         Assert.True((await first.SaveChangesAsync()).IsSuccess);
 
-        Assert.True(shipmentOfSecond.Confirm(orderOfSecond, today).IsSuccess);
+        Assert.True(shipmentOfSecond.Confirm(orderOfSecond, stockOfSecond, now).IsSuccess);
         var saved = await second.SaveChangesAsync();
 
+        // 在庫は1回分だけ減る(二重に出荷しない)
         Assert.Equal(ApplicationErrors.Conflict, saved.Error);
+        Assert.Equal(
+            ["216"],
+            await _app.QueryStringsAsync(
+                "SELECT s.quantity::text FROM stock_levels s JOIN products p ON p.id = s.product_id WHERE p.code = 'P0001'"));
     }
 }

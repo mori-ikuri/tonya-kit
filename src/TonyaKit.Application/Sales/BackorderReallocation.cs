@@ -44,7 +44,8 @@ internal sealed class BackorderReallocation(IDocumentNumberSequence numbers)
     }
 
     /// <summary>
-    /// 引き当てた受注に、出荷待ちの出荷を用意する。出荷待ちの出荷がすでにあれば、それを使い、無ければ作る。
+    /// 引き当てた受注に、出荷待ちの出荷を用意する。出荷待ちの出荷がすでにあれば、その明細を今の引当にそろえ
+    /// (引き当てた分を、同じ出荷に足す)、無ければ作る。受注1件の出荷待ちは、1つだけにする。
     /// </summary>
     internal async Task<Shipment> PrepareShipmentAsync(
         IUnitOfWork unitOfWork, SalesOrder order, DateTimeOffset now, CancellationToken cancellationToken)
@@ -52,6 +53,13 @@ internal sealed class BackorderReallocation(IDocumentNumberSequence numbers)
         var pending = await unitOfWork.Shipments.ListPendingForOrderAsync(order.Id, cancellationToken);
         if (pending.Count > 0)
         {
+            var synced = pending[0].SyncWithAllocation(order);
+            if (synced.IsFailure)
+            {
+                // 引き当てた受注の、出荷待ちの出荷なので、かならずそろえられる
+                throw new InvalidOperationException($"出荷待ちの出荷を、引当にそろえられませんでした({synced.Error.Code})。");
+            }
+
             return pending[0];
         }
 

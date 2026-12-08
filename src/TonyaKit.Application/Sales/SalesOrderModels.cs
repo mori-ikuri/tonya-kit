@@ -79,16 +79,36 @@ public sealed record SalesOrderDraftLine(
 /// </summary>
 public sealed record SalesOrderSaved(Guid Id, RowVersion Version);
 
-/// <summary>出荷待ちの一覧の1件。期0では、受注の明細をそのまま出す。</summary>
+/// <summary>出荷待ちの一覧の1件。明細は、出荷の明細(引き当てた分のうち、この出荷で出すもの)。</summary>
 public sealed record PendingShipment(
     Guid Id,
     string Number,
     string SalesOrderNumber,
     DateOnly OrderDate,
     string CustomerName,
-    IReadOnlyList<ShipmentLine> Lines);
+    IReadOnlyList<ShipmentDetailLine> Lines);
 
-public sealed record ShipmentLine(string ProductCode, string ProductName, int Quantity);
+/// <summary>出荷の明細の1行。数量はバラの数。</summary>
+public sealed record ShipmentDetailLine(string ProductCode, string ProductName, int Quantity);
+
+/// <summary>
+/// 出荷1件の中身(倉庫の確かめの画面に出す)。
+/// Version は、読み出したときの版。出荷を確定するときに、そのまま渡す(見たときから変わっていたら「ぶつかった」)。
+/// 納品先は、期1-1までに確定した受注には無いことがある。
+/// </summary>
+public sealed record ShipmentDetail(
+    Guid Id,
+    string Number,
+    ShipmentStatus Status,
+    DateOnly? ShippedOn,
+    string SalesOrderNumber,
+    DateOnly OrderDate,
+    string CustomerName,
+    string? ShipToName,
+    string? ShipToAddress,
+    DateOnly? RequestedDeliveryDate,
+    RowVersion Version,
+    IReadOnlyList<ShipmentDetailLine> Lines);
 
 /// <summary>取引先の窓口に出す、自分の会社の注文の一覧。</summary>
 public sealed record PartnerOrderList(string CustomerName, IReadOnlyList<PartnerOrder> Orders);

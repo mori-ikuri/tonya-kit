@@ -45,6 +45,9 @@ public static class SalesErrors
     public static readonly Error OrderNotConfirmed =
         new("shipment.order_not_confirmed", "確定した受注だけ出荷できます。");
 
+    public static readonly Error NothingToShip =
+        new("shipment.nothing_to_ship", "出荷できる分(引き当てた分)がありません。");
+
     public static readonly Error OrderMismatch =
         new("shipment.order_mismatch", "出荷と受注の組み合わせが合っていません。");
 

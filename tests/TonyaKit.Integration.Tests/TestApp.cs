@@ -142,8 +142,15 @@ internal sealed class TestApp : IAsyncDisposable
     public async Task<Result<SalesOrderSaved>> ConfirmAsync(Guid id) =>
         await SalesOrders.ConfirmAsync(await OpenAsync(id), OfficeClerk);
 
-    /// <summary>倉庫の画面の「出荷を確定する」と同じことをする。</summary>
-    public Task<Result> ConfirmShipmentAsync(Guid shipmentId) => Shipments.ConfirmAsync(shipmentId, WarehouseWorker);
+    /// <summary>
+    /// 倉庫の画面の「出荷を確定する」と同じことをする:確かめの画面を開き(出荷を読み出し)、その版のまま「確定する」を押す。
+    /// ない出荷では、版を付けずに頼む(「見つからない」になる)。
+    /// </summary>
+    public async Task<Result> ConfirmShipmentAsync(Guid shipmentId)
+    {
+        var opened = await Shipments.FindAsync(shipmentId);
+        return await Shipments.ConfirmAsync(shipmentId, opened?.Version ?? default, WarehouseWorker);
+    }
 
     /// <summary>入力の明細を1行作る(商品は、見本のコードで選ぶ)。</summary>
     public async Task<SalesOrderDraftLine> LineAsync(string productCode, int quantity) =>
@@ -176,6 +183,31 @@ internal sealed class TestApp : IAsyncDisposable
 
         return values;
     }
+
+    /// <summary>
+    /// 在庫の引当の合計と、出荷を待っている受注(確定・一部出荷)の明細の引当の合計が合わない商品(あってはならない)。
+    /// </summary>
+    public Task<List<string>> AllocationMismatchesAsync() => QueryStringsAsync(
+        """
+        SELECT coalesce(s.product_id, o.product_id)::text
+        FROM (SELECT product_id, sum(allocated_quantity) AS allocated FROM stock_levels GROUP BY product_id) s
+        FULL JOIN (
+            SELECT l.product_id, sum(l.allocated_quantity) AS allocated
+            FROM sales_order_lines l JOIN sales_orders so ON so.id = l.sales_order_id
+            WHERE so.status IN ('Confirmed', 'PartiallyShipped')
+            GROUP BY l.product_id) o ON o.product_id = s.product_id
+        WHERE coalesce(s.allocated, 0) <> coalesce(o.allocated, 0)
+        """);
+
+    /// <summary>在庫の数が、受け払いの合計と合わない在庫(あってはならない)。</summary>
+    public Task<List<string>> StockMismatchesAsync() => QueryStringsAsync(
+        """
+        SELECT l.id::text
+        FROM stock_levels l
+        LEFT JOIN (SELECT stock_level_id, sum(quantity) AS total FROM stock_movements GROUP BY stock_level_id) m
+            ON m.stock_level_id = l.id
+        WHERE l.quantity <> coalesce(m.total, 0)
+        """);
 
     public async ValueTask DisposeAsync()
     {
