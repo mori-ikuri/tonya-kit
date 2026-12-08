@@ -1,8 +1,12 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using TonyaKit.Domain.Audit;
+using TonyaKit.Domain.Documents;
+using TonyaKit.Domain.Inventory;
 using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
+using TonyaKit.Domain.Tax;
 using TonyaKit.Infrastructure.Auth;
 using TonyaKit.Infrastructure.Persistence.Configurations;
 
@@ -18,11 +22,31 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
 
     public DbSet<Customer> Customers => Set<Customer>();
 
+    public DbSet<ShipTo> ShipTos => Set<ShipTo>();
+
     public DbSet<Product> Products => Set<Product>();
+
+    public DbSet<CustomerPrice> CustomerPrices => Set<CustomerPrice>();
+
+    public DbSet<Warehouse> Warehouses => Set<Warehouse>();
+
+    public DbSet<Location> Locations => Set<Location>();
+
+    public DbSet<StockLevel> StockLevels => Set<StockLevel>();
+
+    public DbSet<StockMovement> StockMovements => Set<StockMovement>();
 
     public DbSet<SalesOrder> SalesOrders => Set<SalesOrder>();
 
     public DbSet<Shipment> Shipments => Set<Shipment>();
+
+    public DbSet<TaxRate> TaxRates => Set<TaxRate>();
+
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+
+    public DbSet<StoredDocument> StoredDocuments => Set<StoredDocument>();
+
+    public DbSet<StoredDocumentVersion> StoredDocumentVersions => Set<StoredDocumentVersion>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

@@ -1,3 +1,7 @@
+using TonyaKit.Application.Audit;
+using TonyaKit.Application.Documents;
+using TonyaKit.Application.Inventory;
+using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
 
@@ -12,6 +16,17 @@ public interface IUnitOfWork : IAsyncDisposable
     ISalesOrderRepository SalesOrders { get; }
 
     IShipmentRepository Shipments { get; }
+
+    ICompanySettingsRepository CompanySettings { get; }
+
+    /// <summary>在庫(数を動かすと、同じ数の受け払いが足される)。</summary>
+    IStockRepository Stock { get; }
+
+    /// <summary>保存した書類(足すだけ。消す操作は無い)。</summary>
+    IStoredDocumentRepository StoredDocuments { get; }
+
+    /// <summary>監査の記録。業務の変更と同じ保存で書く。</summary>
+    IAuditLogRepository AuditLogs { get; }
 
     /// <summary>
     /// 変更をまとめて保存する。

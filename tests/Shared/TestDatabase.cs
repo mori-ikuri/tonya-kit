@@ -12,6 +12,10 @@ public sealed class TestDatabase : IAsyncDisposable
 {
     public const string EnvironmentVariable = "TONYAKIT_TEST_PG";
 
+    // DBを消すのを、やり直す回数と間
+    private const int MaxDropAttempts = 10;
+    private static readonly TimeSpan DropRetryDelay = TimeSpan.FromMilliseconds(500);
+
     private readonly string _adminConnectionString;
 
     public TestDatabase()
@@ -32,8 +36,29 @@ public sealed class TestDatabase : IAsyncDisposable
 
     public string ConnectionString { get; }
 
-    /// <summary>DBを消す。つないだままの接続が残っていても、切って消す。</summary>
+    /// <summary>
+    /// DBを消す。つないだままの接続が残っていても、切って消す。
+    /// PostgreSQL の自動の掃除(autovacuum)が、ちょうどそのDBで動いていると、管理者(superuser)でない利用者は、
+    /// その接続を切れずに失敗する(42501)。掃除はすぐに終わるので、少し待って、やり直す(合わせて5秒まで)。
+    /// </summary>
     public async ValueTask DisposeAsync()
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await DropAsync();
+                return;
+            }
+            catch (PostgresException exception)
+                when (exception.SqlState == PostgresErrorCodes.InsufficientPrivilege && attempt < MaxDropAttempts)
+            {
+                await Task.Delay(DropRetryDelay);
+            }
+        }
+    }
+
+    private async Task DropAsync()
     {
         await using var connection = new NpgsqlConnection(_adminConnectionString);
         await connection.OpenAsync();

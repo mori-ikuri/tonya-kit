@@ -17,6 +17,12 @@ public static class ApplicationErrors
     public static readonly Error ProductNotFound =
         new("product.not_found", "商品が見つかりません。");
 
+    public static readonly Error WarehouseNotFound =
+        new("warehouse.not_found", "倉庫がありません。先に倉庫を入れてください。");
+
+    public static readonly Error LocationNotFound =
+        new("location.not_found", "倉庫に棚がありません。先に棚を入れてください。");
+
     public static readonly Error Conflict =
         new("common.conflict", "ほかの人が先に更新しました。画面を読み込み直して、もう一度試してください。");
 
@@ -28,4 +34,16 @@ public static class ApplicationErrors
 
     public static readonly Error AppNotAllowed =
         new("auth.app_not_allowed", "この利用者は、このアプリを使えません。");
+
+    public static readonly Error AdminOnly =
+        new("auth.admin_only", "この操作は、管理者だけができます。");
+
+    public static readonly Error StoredDocumentNotFound =
+        new("stored_document.not_found", "保存した書類が見つかりません。");
+
+    public static readonly Error StoredFileMissing =
+        new("stored_document.file_missing", "書類のファイルが、置き場所に見つかりません。管理者に知らせてください。");
+
+    public static readonly Error StoredFileChanged =
+        new("stored_document.file_changed", "書類のファイルが、保存したときと変わっています(ハッシュ値が合いません)。管理者に知らせてください。");
 }

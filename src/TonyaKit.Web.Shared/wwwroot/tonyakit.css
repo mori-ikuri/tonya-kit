@@ -53,6 +53,10 @@ h1:focus {
     font-size: 0.875rem;
 }
 
+.tk-header__today {
+    font-size: 0.875rem;
+}
+
 .tk-header__user {
     margin-left: auto;
     font-size: 0.875rem;

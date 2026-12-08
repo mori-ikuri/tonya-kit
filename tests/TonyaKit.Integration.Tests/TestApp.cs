@@ -4,9 +4,12 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using TonyaKit.Application;
+using TonyaKit.Application.Documents;
+using TonyaKit.Application.Inventory;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
+using TonyaKit.Domain.Auth;
 using TonyaKit.Infrastructure;
 using TonyaKit.Infrastructure.Auth;
 using TonyaKit.Infrastructure.Persistence;
@@ -23,6 +26,12 @@ internal sealed class TestApp : IAsyncDisposable
     /// <summary>テストの時計の初めの時刻。UTC では 1/4、日本時間では 1/5(日付が変わった後)。</summary>
     public static readonly DateTimeOffset StartTime = new(2026, 1, 4, 16, 30, 0, TimeSpan.Zero);
 
+    /// <summary>受注を確定する人(事務)。監査の記録の「だれが」になる。</summary>
+    public static readonly Actor OfficeClerk = new(Guid.CreateVersion7(), "事務(見本)", [UserRole.Office]);
+
+    /// <summary>出荷を確定する人(倉庫)。</summary>
+    public static readonly Actor WarehouseWorker = new(Guid.CreateVersion7(), "倉庫(見本)", [UserRole.Warehouse]);
+
     private readonly TestDatabase _database = new();
     private readonly ServiceProvider _provider;
     private readonly AsyncServiceScope _scope;
@@ -35,6 +44,7 @@ internal sealed class TestApp : IAsyncDisposable
         services.AddSingleton<TimeProvider>(Clock);
         services.AddTonyaKitApplication();
         services.AddTonyaKitInfrastructure(_database.ConnectionString);
+        services.AddTonyaKitFileStore(FileStoreRoot);
 
         _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
         _scope = _provider.CreateAsyncScope();
@@ -44,6 +54,9 @@ internal sealed class TestApp : IAsyncDisposable
 
     public string ConnectionString => _database.ConnectionString;
 
+    /// <summary>書類のファイルの置き場所。テストごとに別のフォルダにし、終わったら消す。</summary>
+    public string FileStoreRoot { get; } = Path.Combine(Path.GetTempPath(), $"tonyakit-files-{Guid.NewGuid():N}");
+
     public SalesOrderService SalesOrders => Get<SalesOrderService>();
 
     public ShipmentService Shipments => Get<ShipmentService>();
@@ -51,6 +64,11 @@ internal sealed class TestApp : IAsyncDisposable
     public PartnerOrderService PartnerOrders => Get<PartnerOrderService>();
 
     public MasterDataService MasterData => Get<MasterDataService>();
+
+    public StoredDocumentService Documents => Get<StoredDocumentService>();
+
+    /// <summary>在庫を足す口(開発の道具の add-stock と同じもの)。</summary>
+    public StockService Stock => Get<StockService>();
 
     public UserManager<AppUser> Users => Get<UserManager<AppUser>>();
 
@@ -104,11 +122,24 @@ internal sealed class TestApp : IAsyncDisposable
 
     /// <summary>事務の画面の「確定する」と同じことをする:受注を開き、その中身と版のまま、確定を頼む。</summary>
     public async Task<Result<SalesOrderSaved>> ConfirmAsync(Guid id) =>
-        await SalesOrders.ConfirmAsync(await OpenAsync(id));
+        await SalesOrders.ConfirmAsync(await OpenAsync(id), OfficeClerk);
+
+    /// <summary>倉庫の画面の「出荷を確定する」と同じことをする。</summary>
+    public Task<Result> ConfirmShipmentAsync(Guid shipmentId) => Shipments.ConfirmAsync(shipmentId, WarehouseWorker);
 
     /// <summary>入力の明細を1行作る(商品は、見本のコードで選ぶ)。</summary>
     public async Task<SalesOrderDraftLine> LineAsync(string productCode, int quantity) =>
         new((await ProductAsync(productCode)).Id, quantity);
+
+    /// <summary>SQLをじかに打つ(DBに直接つないだときの動きや、前の期のDBの形を作るときに使う)。</summary>
+    public async Task ExecuteAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
 
     /// <summary>SQLをじかに打って、1列目を文字で返す(テーブルの形を確かめるときに使う)。</summary>
     public async Task<List<string>> QueryStringsAsync(string sql)
@@ -133,5 +164,10 @@ internal sealed class TestApp : IAsyncDisposable
         await _scope.DisposeAsync();
         await _provider.DisposeAsync();
         await _database.DisposeAsync();
+
+        if (Directory.Exists(FileStoreRoot))
+        {
+            Directory.Delete(FileStoreRoot, recursive: true);
+        }
     }
 }

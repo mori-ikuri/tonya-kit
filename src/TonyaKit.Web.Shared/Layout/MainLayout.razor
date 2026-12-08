@@ -1,11 +1,17 @@
 @inherits LayoutComponentBase
+@implements IDisposable
 @inject AppProfile Profile
 @inject MasterDataService MasterData
+@inject TimeProvider Clock
+@inject CompanyProfileNotifier CompanyProfile
 
 <div class="tk-page @Profile.CssClass">
     <header class="tk-header">
         <span class="tk-header__company" data-testid="company-name">@companyName</span>
         <span class="tk-header__app" data-testid="app-name">@Profile.AppName</span>
+        @* 今日の日付。時計(開発の環境では差し替えられる)から出す。3つのアプリが同じ日付かを、ここで見られる。
+           画面を移るたびと、開いたままの画面では1分ごとに、読み直す(下の @code) *@
+        <span class="tk-header__today" data-testid="today">@DisplayFormat.DateWithWeekday(today)</span>
         <AuthorizeView>
             <Authorized>
                 <span class="tk-header__user" data-testid="user-name">@context.User.DisplayName()</span>
@@ -29,12 +35,67 @@
 </div>
 
 @code {
+    /// <summary>開いたままの画面で、今日の日付を読み直す間隔。</summary>
+    private static readonly TimeSpan TodayRefreshInterval = TimeSpan.FromMinutes(1);
+
     private string? companyName;
+    private DateOnly today;
+    private ITimer? todayTimer;
+    private bool disposed;
 
     protected override async Task OnInitializedAsync()
     {
-        // 会社名は、コードに埋め込まず、会社の設定から読む
+        today = TodayOnClock();
+
+        // 「会社の設定」の画面で保存したら、会社名を読み直す
+        CompanyProfile.Changed += OnCompanyProfileChangedAsync;
+        await LoadCompanyNameAsync();
+    }
+
+    // 画面を移るたびに(新しい画面を受け取るたびに)、今日の日付を読み直す。
+    // 対話型の画面(事務・倉庫)では、画面を移っても上の帯は作り直されないので、ここで読み直す
+    protected override void OnParametersSet() => today = TodayOnClock();
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        // 開いたままの画面のために、1分ごとにも読み直す。ここは、対話型で動いているとき(事務・倉庫)だけ呼ばれる。
+        // 静的な描画(取引先の窓口・ログインの画面)は、画面を移るたびに、サーバーで上の帯から描き直す
+        if (firstRender)
+        {
+            todayTimer = Clock.CreateTimer(_ => RefreshToday(), null, TodayRefreshInterval, TodayRefreshInterval);
+        }
+    }
+
+    private DateOnly TodayOnClock() => JapanCalendar.DateOf(Clock.GetUtcNow());
+
+    // 時計は、画面とは別の流れで鳴るので、画面の流れに戻してから描き直す
+    private void RefreshToday() => _ = InvokeAsync(() =>
+    {
+        var current = TodayOnClock();
+        if (!disposed && current != today)
+        {
+            today = current;
+            StateHasChanged();
+        }
+    });
+
+    // 会社名は、コードに埋め込まず、会社の設定から読む
+    private async Task LoadCompanyNameAsync()
+    {
         var profile = await MasterData.FindCompanyProfileAsync();
         companyName = profile?.CompanyName ?? "(会社名が、まだ設定されていません)";
+    }
+
+    private async Task OnCompanyProfileChangedAsync()
+    {
+        await LoadCompanyNameAsync();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        todayTimer?.Dispose();
+        CompanyProfile.Changed -= OnCompanyProfileChangedAsync;
     }
 }

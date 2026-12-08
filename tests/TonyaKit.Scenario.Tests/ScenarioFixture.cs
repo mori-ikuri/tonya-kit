@@ -1,4 +1,8 @@
+using System.Globalization;
 using Microsoft.Playwright;
+using Npgsql;
+using TonyaKit.Infrastructure.Clock;
+using TonyaKit.Infrastructure.Files;
 using TonyaKit.Tests.Shared;
 
 namespace TonyaKit.Scenario.Tests;
@@ -11,11 +15,28 @@ public sealed class ScenarioFixture : IAsyncLifetime
 {
     private readonly TestDatabase _database = new();
     private readonly List<AppProcess> _apps = [];
+
+    // 時計のファイルなど、このテストのあいだだけ使うものの置き場所。終わったら消す
+    private readonly string _workDirectory =
+        Path.Combine(Path.GetTempPath(), $"tonyakit-scenario-{Guid.NewGuid():N}");
+
     private IPlaywright? _playwright;
     private IBrowser? _browser;
 
+    public ScenarioFixture()
+    {
+        Directory.CreateDirectory(_workDirectory);
+        Clock = new ScenarioClock(Path.Combine(_workDirectory, "clock.txt"));
+    }
+
     /// <summary>うまくいかなかったときに見るもの(画面の写しと、アプリの記録)の置き場所。</summary>
     public static string ArtifactsDirectory { get; } = Path.Combine(AppContext.BaseDirectory, "scenario-artifacts");
+
+    /// <summary>
+    /// 3つのアプリと開発の道具が使う時計。ふだんは本物の時計で、日付を決めた筋書きの間だけ、決めた日付になる。
+    /// 筋書きが終わるたびに、本物の時計に戻す(<see cref="RunAsync(string, Func{IPage, Task})"/>)。
+    /// </summary>
+    public ScenarioClock Clock { get; }
 
     public string OfficeUrl { get; private set; } = "";
 
@@ -28,15 +49,7 @@ public sealed class ScenarioFixture : IAsyncLifetime
         try
         {
             // DBの準備は、手順書と同じ命令(prepare-db)で行う
-            await AppProcess.RunToEndAsync(
-                "prepare-db",
-                RepositoryLayout.AssemblyPath("tools/TonyaKit.DevTools", "TonyaKit.DevTools"),
-                ["prepare-db"],
-                new Dictionary<string, string>
-                {
-                    ["DOTNET_ENVIRONMENT"] = "Development",
-                    ["ConnectionStrings__Default"] = _database.ConnectionString,
-                });
+            await RunDevToolAsync(["prepare-db"]);
 
             var office = StartAppAsync("office", "TonyaKit.Office");
             var warehouse = StartAppAsync("warehouse", "TonyaKit.Warehouse");
@@ -79,6 +92,11 @@ public sealed class ScenarioFixture : IAsyncLifetime
 
         _apps.Clear();
         await _database.DisposeAsync();
+
+        if (Directory.Exists(_workDirectory))
+        {
+            Directory.Delete(_workDirectory, recursive: true);
+        }
     }
 
     /// <summary>
@@ -98,6 +116,11 @@ public sealed class ScenarioFixture : IAsyncLifetime
         {
             await SaveScreenshotAsync(page, name);
             throw;
+        }
+        finally
+        {
+            // 日付を決めた筋書きのあとも、次の筋書きは本物の時計で始める
+            Clock.Reset();
         }
     }
 
@@ -122,7 +145,43 @@ public sealed class ScenarioFixture : IAsyncLifetime
             await SaveScreenshotAsync(second, $"{name}-2");
             throw;
         }
+        finally
+        {
+            Clock.Reset();
+        }
     }
+
+    /// <summary>
+    /// テストのDBに、SQLをじかに打つ。筋書きのあとの片付け(変えた見本データを戻す)だけに使う。
+    /// 筋書きの中身は、画面から操作する。
+    /// </summary>
+    public async Task ExecuteSqlAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(_database.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>
+    /// 開発の道具を、手順書と同じ命令で1回走らせ、道具が出した文を返す。
+    /// DB・時計・書類の置き場所は、3つのアプリと同じものを渡す。失敗したら、記録をつけて例外にする。
+    /// </summary>
+    public Task<string> RunDevToolAsync(IReadOnlyList<string> arguments, string environmentName = "Development")
+    {
+        var environment = SharedEnvironment("DOTNET_ENVIRONMENT");
+        environment["DOTNET_ENVIRONMENT"] = environmentName;
+        return AppProcess.RunToEndAsync(
+            arguments[0], RepositoryLayout.AssemblyPath("tools/TonyaKit.DevTools", "TonyaKit.DevTools"), arguments, environment);
+    }
+
+    /// <summary>
+    /// 開発の道具の add-stock で、在庫を、調整の受け払いとして足す。S07の入荷の代わりに使う(入荷は期2)。
+    /// 道具が出した文(足したあとの、その棚の在庫の数を含む)を返す。
+    /// </summary>
+    public Task<string> AddStockAsync(string productCode, int quantity) =>
+        RunDevToolAsync(["add-stock", productCode, quantity.ToString(CultureInfo.InvariantCulture)]);
 
     /// <summary>新しいブラウザ(クッキーが空。ほかのものとは、クッキーを分ける)を開く。</summary>
     private async Task<IBrowserContext> NewContextAsync()
@@ -149,10 +208,24 @@ public sealed class ScenarioFixture : IAsyncLifetime
         });
     }
 
+    /// <summary>
+    /// 3つのアプリと開発の道具に、同じものを渡す環境変数。開発の環境で動かし、DBは、このテストのためのものにつなぐ。
+    /// 時計は、同じファイルを渡しておく(ファイルが無い間は、本物の時計)。
+    /// </summary>
+    private Dictionary<string, string> SharedEnvironment(string environmentVariable) => new()
+    {
+        [environmentVariable] = "Development",
+        ["ConnectionStrings__Default"] = _database.ConnectionString,
+        [DevelopmentClock.EnvironmentVariable] = Clock.Path,
+
+        // 書類のファイルは、開発の既定の場所ではなく、このテストの間だけのフォルダに置く
+        [FileStoreSettings.EnvironmentVariable] = Path.Combine(_workDirectory, "files"),
+    };
+
     private async Task<AppProcess> StartAppAsync(string name, string project)
     {
         var app = await AppProcess.StartAsync(
-            name, RepositoryLayout.AssemblyPath($"src/{project}", project), _database.ConnectionString);
+            name, RepositoryLayout.AssemblyPath($"src/{project}", project), SharedEnvironment("ASPNETCORE_ENVIRONMENT"));
 
         lock (_apps)
         {

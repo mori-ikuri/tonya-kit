@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using TonyaKit.Application;
 using TonyaKit.Application.MasterData;
+using TonyaKit.Infrastructure.Persistence.Configurations;
 
 namespace TonyaKit.Infrastructure.Persistence;
 
@@ -67,5 +69,35 @@ internal sealed class MasterDataQueries(IDbContextFactory<TonyaKitDbContext> con
             .OrderBy(settings => settings.Id)
             .Select(settings => new CompanyProfile(settings.CompanyName))
             .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<CompanySettingsDetail?> FindCompanySettingsAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var settings = await db.CompanySettings.AsNoTracking()
+            .OrderBy(settings => settings.Id)
+            .Select(settings => new
+            {
+                settings.CompanyName,
+                settings.Address,
+                settings.Phone,
+                settings.RegistrationNumber,
+                settings.RoundingMode,
+
+                // 版(xmin)。画面は、これを持っておき、保存のときに返す
+                Version = EF.Property<uint>(settings, ConfigurationExtensions.VersionPropertyName),
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return settings is null
+            ? null
+            : new CompanySettingsDetail(
+                settings.CompanyName,
+                settings.Address,
+                settings.Phone,
+                settings.RegistrationNumber,
+                settings.RoundingMode,
+                new RowVersion(settings.Version));
     }
 }

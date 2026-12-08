@@ -10,13 +10,14 @@ public sealed class Product
         Name = null!;
     }
 
-    private Product(Guid id, string code, string name, TaxCategory taxCategory, decimal unitPrice)
+    private Product(Guid id, string code, string name, TaxCategory taxCategory, decimal unitPrice, int unitsPerCase)
     {
         Id = id;
         Code = code;
         Name = name;
         TaxCategory = taxCategory;
         UnitPrice = unitPrice;
+        UnitsPerCase = unitsPerCase;
     }
 
     public Guid Id { get; private set; }
@@ -30,7 +31,11 @@ public sealed class Product
     /// <summary>標準の単価。バラ1つの税抜の値段。小数2桁まで。</summary>
     public decimal UnitPrice { get; private set; }
 
-    public static Result<Product> Create(Guid id, string code, string name, TaxCategory taxCategory, decimal unitPrice)
+    /// <summary>入数。1ケースに入るバラの数(1以上)。ケースで入れた数量を、バラに換算するときに使う。</summary>
+    public int UnitsPerCase { get; private set; }
+
+    public static Result<Product> Create(
+        Guid id, string code, string name, TaxCategory taxCategory, decimal unitPrice, int unitsPerCase)
     {
         if (string.IsNullOrWhiteSpace(code))
         {
@@ -47,6 +52,11 @@ public sealed class Product
             return MasterDataErrors.InvalidUnitPrice;
         }
 
-        return new Product(id, code.Trim(), name.Trim(), taxCategory, unitPrice);
+        if (unitsPerCase < 1)
+        {
+            return MasterDataErrors.InvalidUnitsPerCase;
+        }
+
+        return new Product(id, code.Trim(), name.Trim(), taxCategory, unitPrice, unitsPerCase);
     }
 }

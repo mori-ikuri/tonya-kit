@@ -38,15 +38,19 @@ internal sealed class AppProcess : IAsyncDisposable
         }
     }
 
-    /// <summary>アプリを起こし、つなげるようになるまで待つ。</summary>
-    public static async Task<AppProcess> StartAsync(string name, string assemblyPath, string connectionString)
+    /// <summary>
+    /// アプリを起こし、つなげるようになるまで待つ。
+    /// 開発と同じく http で動かす。環境変数(DBの接続先・時計のファイルなど)は、呼ぶ側が渡す。
+    /// </summary>
+    public static async Task<AppProcess> StartAsync(
+        string name, string assemblyPath, IReadOnlyDictionary<string, string> environment)
     {
         var startInfo = DotNet(assemblyPath);
-
-        // 開発と同じく http で動かす。DBは、このテストのためのものにつなぐ
-        startInfo.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
         startInfo.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
-        startInfo.Environment["ConnectionStrings__Default"] = connectionString;
+        foreach (var (key, value) in environment)
+        {
+            startInfo.Environment[key] = value;
+        }
 
         var app = new AppProcess(name, new Process { StartInfo = startInfo, EnableRaisingEvents = true });
         app.Start();
@@ -64,9 +68,12 @@ internal sealed class AppProcess : IAsyncDisposable
         }
     }
 
-    /// <summary>道具(DBの準備など)を1回走らせ、終わるまで待つ。失敗したら、記録をつけて例外にする。</summary>
-    public static async Task RunToEndAsync(
-        string name, string assemblyPath, string[] arguments, IReadOnlyDictionary<string, string> environment)
+    /// <summary>
+    /// 道具(DBの準備など)を1回走らせ、終わるまで待つ。道具が出した文(記録)を返す。
+    /// 失敗したら(終了コードが0でない)、記録をつけて例外にする。
+    /// </summary>
+    public static async Task<string> RunToEndAsync(
+        string name, string assemblyPath, IEnumerable<string> arguments, IReadOnlyDictionary<string, string> environment)
     {
         var startInfo = DotNet(assemblyPath);
         foreach (var argument in arguments)
@@ -88,6 +95,8 @@ internal sealed class AppProcess : IAsyncDisposable
             throw new InvalidOperationException(
                 $"「{name}」が失敗しました(終了コード {tool._process.ExitCode})。記録:\n{tool.Log}");
         }
+
+        return tool.Log;
     }
 
     public async ValueTask DisposeAsync()
