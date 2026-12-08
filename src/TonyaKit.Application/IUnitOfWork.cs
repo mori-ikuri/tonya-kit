@@ -10,6 +10,7 @@ namespace TonyaKit.Application;
 /// <summary>
 /// 作業のまとまり(1つのユースケースの中の、読み出しから保存まで)。
 /// まとめて保存し、全部が通るか、何も変わらないかのどちらかになる。
+/// 読み出しは、はじめの読み出しの時点にそろう(いくつもの表を読む途中に、ほかの人の保存が混ざらない)。
 /// </summary>
 public interface IUnitOfWork : IAsyncDisposable
 {

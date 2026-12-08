@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using TonyaKit.Application;
@@ -47,6 +48,12 @@ internal sealed class TestApp : IAsyncDisposable
         services.AddTonyaKitInfrastructure(_database.ConnectionString);
         services.AddTonyaKitFileStore(FileStoreRoot);
 
+        // テストのしかけ:作業のまとまりの途中に、ほかの操作を割り込ませられるようにする(何も頼まなければ、そのまま動く)
+        services.AddSingleton(provider => new InterruptingUnitOfWorkFactory(
+            new EfUnitOfWorkFactory(provider.GetRequiredService<IDbContextFactory<TonyaKitDbContext>>())));
+        services.Replace(ServiceDescriptor.Singleton<IUnitOfWorkFactory>(
+            provider => provider.GetRequiredService<InterruptingUnitOfWorkFactory>()));
+
         _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
         _scope = _provider.CreateAsyncScope();
     }
@@ -75,6 +82,9 @@ internal sealed class TestApp : IAsyncDisposable
     public StockService Stock => Get<StockService>();
 
     public UserManager<AppUser> Users => Get<UserManager<AppUser>>();
+
+    /// <summary>作業のまとまりの途中に、ほかの操作を割り込ませるしかけ。</summary>
+    public InterruptingUnitOfWorkFactory Interruptions => Get<InterruptingUnitOfWorkFactory>();
 
     public T Get<T>()
         where T : notnull => _scope.ServiceProvider.GetRequiredService<T>();
@@ -201,6 +211,27 @@ internal sealed class TestApp : IAsyncDisposable
             GROUP BY l.product_id) o ON o.product_id = s.product_id
         WHERE coalesce(s.allocated, 0) <> coalesce(o.allocated, 0)
         """);
+
+    /// <summary>
+    /// 在庫・引当・受注・出荷・売上・監査の記録の、いまの行(表の名前・行の版(xmin)・行の中身)。
+    /// 操作の前とあとで比べて、何も変わっていないこと(同じ中身での書き直しも無いこと)を確かめるときに使う。
+    /// </summary>
+    public async Task<List<string>> RecordsAsync()
+    {
+        string[] tables =
+        [
+            "stock_levels", "stock_movements", "sales_orders", "sales_order_lines",
+            "shipments", "shipment_lines", "sales", "sale_lines", "audit_logs",
+        ];
+        var rows = new List<string>();
+        foreach (var table in tables)
+        {
+            rows.AddRange(await QueryStringsAsync(
+                $"SELECT '{table} ' || t.xmin::text || ' ' || t::text FROM {table} t ORDER BY t::text"));
+        }
+
+        return rows;
+    }
 
     /// <summary>在庫の数が、受け払いの合計と合わない在庫(あってはならない)。</summary>
     public Task<List<string>> StockMismatchesAsync() => QueryStringsAsync(
