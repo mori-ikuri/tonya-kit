@@ -10,6 +10,7 @@ using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Auth;
+using TonyaKit.Domain.Sales;
 using TonyaKit.Infrastructure;
 using TonyaKit.Infrastructure.Auth;
 using TonyaKit.Infrastructure.Persistence;
@@ -90,6 +91,18 @@ internal sealed class TestApp : IAsyncDisposable
         (await Users.FindByNameAsync(userName))?.Id
         ?? throw new InvalidOperationException($"利用者「{userName}」がいません。");
 
+    /// <summary>得意先のはじめの納品先(名前の順)。得意先が無いか、納品先が無ければ null。</summary>
+    public async Task<Guid?> ShipToIdAsync(Guid customerId) =>
+        (await MasterData.ListShipTosAsync(customerId)).FirstOrDefault()?.Id;
+
+    /// <summary>
+    /// 受注の入力を作る。納品先には、その得意先のはじめの納品先を入れる(事務の画面で、納品先が1つの得意先を選んだときと同じ)。
+    /// 希望の納期は入れない。
+    /// </summary>
+    public async Task<SalesOrderDraft> DraftAsync(
+        Guid? id, RowVersion? version, Guid customerId, IReadOnlyList<SalesOrderDraftLine> lines) =>
+        new(id, version, customerId, await ShipToIdAsync(customerId), null, lines);
+
     /// <summary>下書きを保存して、その Id を返す。失敗したら、テストを失敗させる。</summary>
     public async Task<Guid> SaveDraftAsync(string customerCode, params (string ProductCode, int Quantity)[] lines)
     {
@@ -100,13 +113,14 @@ internal sealed class TestApp : IAsyncDisposable
         }
 
         var saved = await SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(null, null, await CustomerIdAsync(customerCode), draftLines));
+            await DraftAsync(null, null, await CustomerIdAsync(customerCode), draftLines));
         Assert.True(saved.IsSuccess, saved.Error?.Message);
         return saved.Value.Id;
     }
 
     /// <summary>
-    /// 事務の画面を開いたときと同じように、受注を読み出して、その中身と版を持った入力にする。
+    /// 事務の画面を開いたときと同じように、受注を読み出して、その中身と版を持った入力にする
+    /// (数量はバラの数、単価は保存した単価のまま)。
     /// ここで返したものを持ったままにしておくと、「古い画面」になる。
     /// </summary>
     public async Task<SalesOrderDraft> OpenAsync(Guid id)
@@ -117,7 +131,11 @@ internal sealed class TestApp : IAsyncDisposable
             detail.Id,
             detail.Version,
             detail.CustomerId,
-            detail.Lines.Select(line => new SalesOrderDraftLine(line.ProductId, line.Quantity)).ToList());
+            detail.ShipToId,
+            detail.RequestedDeliveryDate,
+            detail.Lines
+                .Select(line => new SalesOrderDraftLine(line.ProductId, line.Quantity, QuantityUnit.Piece, line.UnitPrice))
+                .ToList());
     }
 
     /// <summary>事務の画面の「確定する」と同じことをする:受注を開き、その中身と版のまま、確定を頼む。</summary>

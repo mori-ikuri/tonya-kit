@@ -18,6 +18,12 @@ internal sealed class SalesOrderConfiguration : IEntityTypeConfiguration<SalesOr
             .WithMany()
             .HasForeignKey(order => order.CustomerId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        // 納品先は、確定には要るが、期1-1までに確定した受注には無いので、DBでは空を許す
+        builder.HasOne<ShipTo>()
+            .WithMany()
+            .HasForeignKey(order => order.ShipToId)
+            .OnDelete(DeleteBehavior.Restrict);
         builder.UseXminAsConcurrencyToken();
 
         // 明細は、受注といっしょに読み書きする(受注の一部として扱う)

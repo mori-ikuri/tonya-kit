@@ -6,15 +6,18 @@ namespace TonyaKit.Domain.Tests.Sales;
 internal static class SalesTestData
 {
     public static readonly Guid CustomerId = Guid.CreateVersion7();
+    public static readonly Guid ShipToId = Guid.CreateVersion7();
     public static readonly Guid ProductId = Guid.CreateVersion7();
     public static readonly DateOnly OrderDate = new(2027, 1, 4);
 
     public static SalesOrder Draft() =>
         SalesOrder.CreateDraft(Guid.CreateVersion7(), "SO-2701-0001", CustomerId, OrderDate).Value;
 
+    /// <summary>明細が1行(12個)と、納品先のある下書き(そのまま確定できる)。</summary>
     public static SalesOrder DraftWithLine()
     {
         var order = Draft();
+        Assert.True(order.ChangeShipTo(ShipToId).IsSuccess);
         Assert.True(order.ReplaceLines([new SalesOrderLineInput(ProductId, 12, 98m)]).IsSuccess);
         return order;
     }

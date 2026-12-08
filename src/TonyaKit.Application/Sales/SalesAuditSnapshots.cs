@@ -7,6 +7,8 @@ internal sealed record SalesOrderSnapshot(
     string Number,
     DateOnly OrderDate,
     Guid CustomerId,
+    Guid? ShipToId,
+    DateOnly? RequestedDeliveryDate,
     SalesOrderStatus Status,
     IReadOnlyList<SalesOrderLineSnapshot> Lines)
 {
@@ -14,6 +16,8 @@ internal sealed record SalesOrderSnapshot(
         order.Number,
         order.OrderDate,
         order.CustomerId,
+        order.ShipToId,
+        order.RequestedDeliveryDate,
         order.Status,
         order.Lines
             .Select(line => new SalesOrderLineSnapshot(line.LineNumber, line.ProductId, line.Quantity, line.UnitPrice))

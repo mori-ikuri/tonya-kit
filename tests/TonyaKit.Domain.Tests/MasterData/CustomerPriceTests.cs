@@ -39,4 +39,14 @@ public class CustomerPriceTests
         Assert.Throws<ArgumentException>(() => CustomerPrice.Create(Guid.CreateVersion7(), Guid.Empty, Guid.CreateVersion7(), 1m));
         Assert.Throws<ArgumentException>(() => CustomerPrice.Create(Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.Empty, 1m));
     }
+
+    [Fact(DisplayName = "受注に入れる単価は、得意先ごとの単価があればそれ、なければ商品の標準の単価")]
+    public void Order_unit_price_prefers_the_customer_price()
+    {
+        Assert.Equal(150m, UnitPriceRule.Choose(standardUnitPrice: 158m, customerUnitPrice: 150m));
+        Assert.Equal(158m, UnitPriceRule.Choose(standardUnitPrice: 158m, customerUnitPrice: null));
+
+        // 得意先ごとの単価が0円でも、それを使う(無いのとは違う)
+        Assert.Equal(0m, UnitPriceRule.Choose(standardUnitPrice: 158m, customerUnitPrice: 0m));
+    }
 }

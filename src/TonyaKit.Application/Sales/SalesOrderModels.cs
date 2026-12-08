@@ -22,29 +22,44 @@ public sealed record SalesOrderDetail(
     DateOnly OrderDate,
     Guid CustomerId,
     string CustomerName,
+    Guid? ShipToId,
+    string? ShipToName,
+    DateOnly? RequestedDeliveryDate,
     SalesOrderStatus Status,
     RowVersion Version,
     IReadOnlyList<SalesOrderDetailLine> Lines);
 
+/// <summary>受注の明細の1行。数量はバラの数。UnitsPerCase は、商品の入数。</summary>
 public sealed record SalesOrderDetailLine(
     Guid ProductId,
     string ProductCode,
     string ProductName,
     int Quantity,
-    decimal UnitPrice);
+    decimal UnitPrice,
+    int UnitsPerCase);
 
 /// <summary>
 /// 下書きの保存と確定のときの入力(画面の中身)。Id が空なら、新しい受注として作る。
 /// すでにある受注のときは、Version に、画面を開いたとき(読み出したとき)の版を入れる。新しい受注には要らない。
-/// 単価は入力に含めない。保存するときに、商品の標準の単価を入れる。
+/// 納品先は、下書きのうちは空(null)でもよいが、確定には要る。希望の納期は、無くてもよい。
 /// </summary>
 public sealed record SalesOrderDraft(
     Guid? Id,
     RowVersion? Version,
     Guid CustomerId,
+    Guid? ShipToId,
+    DateOnly? RequestedDeliveryDate,
     IReadOnlyList<SalesOrderDraftLine> Lines);
 
-public sealed record SalesOrderDraftLine(Guid ProductId, int Quantity);
+/// <summary>
+/// 明細の入力の1行。数量は、Unit で選んだ単位(バラかケース)の数。保存するときに、バラの数に直す。
+/// 単価が null なら、保存するときに、得意先ごとの単価か、なければ商品の標準の単価を入れる。
+/// </summary>
+public sealed record SalesOrderDraftLine(
+    Guid ProductId,
+    int Quantity,
+    QuantityUnit Unit = QuantityUnit.Piece,
+    decimal? UnitPrice = null);
 
 /// <summary>
 /// 保存や確定が通ったあとに返すもの。Version は、保存したあとの新しい版。

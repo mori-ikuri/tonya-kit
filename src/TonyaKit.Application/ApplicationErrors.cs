@@ -14,6 +14,9 @@ public static class ApplicationErrors
     public static readonly Error CustomerNotFound =
         new("customer.not_found", "得意先が見つかりません。");
 
+    public static readonly Error ShipToNotFound =
+        new("ship_to.not_found", "納品先が見つかりません。");
+
     public static readonly Error ProductNotFound =
         new("product.not_found", "商品が見つかりません。");
 

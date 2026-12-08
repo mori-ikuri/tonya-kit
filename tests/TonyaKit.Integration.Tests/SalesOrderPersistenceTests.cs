@@ -57,16 +57,19 @@ public sealed class SalesOrderPersistenceTests : IAsyncLifetime
         Assert.Equal("SO-2601-0001", order.Number);
     }
 
-    [Fact(DisplayName = "下書きは、得意先と明細を入れ替えて保存し直せる")]
+    [Fact(DisplayName = "下書きは、得意先(と納品先)と明細を入れ替えて保存し直せる")]
     public async Task Draft_can_be_saved_again_with_new_lines()
     {
         var id = await _app.SaveDraftAsync("C0001", ("P0001", 24), ("P0008", 6));
         var number = (await _app.SalesOrders.FindAsync(id))!.Number;
+        var customerC = await _app.CustomerIdAsync("C0003");
 
+        // 得意先を変えるときは、納品先も、その得意先のものに選び直す(画面も、得意先を変えると選び直す)
         var opened = await _app.OpenAsync(id);
         var saved = await _app.SalesOrders.SaveDraftAsync(opened with
         {
-            CustomerId = await _app.CustomerIdAsync("C0003"),
+            CustomerId = customerC,
+            ShipToId = await _app.ShipToIdAsync(customerC),
             Lines =
             [
                 await _app.LineAsync("P0007", 3),
@@ -81,6 +84,7 @@ public sealed class SalesOrderPersistenceTests : IAsyncLifetime
         Assert.NotNull(order);
         Assert.Equal(number, order.Number);
         Assert.Equal("みなも西口商店", order.CustomerName);
+        Assert.Equal("本店", order.ShipToName);
         Assert.Equal(["P0007", "P0001", "P0003"], order.Lines.Select(line => line.ProductCode));
         Assert.Equal([3, 12, 10], order.Lines.Select(line => line.Quantity));
     }
@@ -108,15 +112,15 @@ public sealed class SalesOrderPersistenceTests : IAsyncLifetime
         var productId = (await _app.ProductAsync("P0001")).Id;
 
         var noCustomer = await _app.SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(null, null, Guid.Empty, [new SalesOrderDraftLine(productId, 1)]));
+            await _app.DraftAsync(null, null, Guid.Empty, [new SalesOrderDraftLine(productId, 1)]));
         var unknownCustomer = await _app.SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(null, null, Guid.CreateVersion7(), [new SalesOrderDraftLine(productId, 1)]));
+            await _app.DraftAsync(null, null, Guid.CreateVersion7(), [new SalesOrderDraftLine(productId, 1)]));
         var noProduct = await _app.SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(null, null, customerId, [new SalesOrderDraftLine(Guid.Empty, 1)]));
+            await _app.DraftAsync(null, null, customerId, [new SalesOrderDraftLine(Guid.Empty, 1)]));
         var unknownProduct = await _app.SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(null, null, customerId, [new SalesOrderDraftLine(Guid.CreateVersion7(), 1)]));
+            await _app.DraftAsync(null, null, customerId, [new SalesOrderDraftLine(Guid.CreateVersion7(), 1)]));
         var zeroQuantity = await _app.SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(null, null, customerId, [new SalesOrderDraftLine(productId, 0)]));
+            await _app.DraftAsync(null, null, customerId, [new SalesOrderDraftLine(productId, 0)]));
 
         Assert.Equal(SalesErrors.CustomerRequired, noCustomer.Error);
         Assert.Equal(ApplicationErrors.CustomerNotFound, unknownCustomer.Error);
@@ -138,7 +142,7 @@ public sealed class SalesOrderPersistenceTests : IAsyncLifetime
         Assert.Null(await _app.SalesOrders.FindAsync(missing));
 
         // 版は、ない受注では比べる相手がないので、何を付けても「見つからない」になる
-        var draft = new SalesOrderDraft(
+        var draft = await _app.DraftAsync(
             missing, default(RowVersion), await _app.CustomerIdAsync("C0001"), [await _app.LineAsync("P0001", 1)]);
 
         var saved = await _app.SalesOrders.SaveDraftAsync(draft);
@@ -155,13 +159,13 @@ public sealed class SalesOrderPersistenceTests : IAsyncLifetime
 
         // 明細がないので、確定できない。受注も出荷もできず、番号も使わない
         var empty = await _app.SalesOrders.ConfirmAsync(
-            new SalesOrderDraft(null, null, customerId, []), TestApp.OfficeClerk);
+            await _app.DraftAsync(null, null, customerId, []), TestApp.OfficeClerk);
         Assert.Equal(SalesErrors.NoLines, empty.Error);
         Assert.Empty(await _app.SalesOrders.ListAsync());
         Assert.Empty(await _app.Shipments.ListPendingAsync());
 
         var confirmed = await _app.SalesOrders.ConfirmAsync(
-            new SalesOrderDraft(null, null, customerId, [await _app.LineAsync("P0001", 24)]), TestApp.OfficeClerk);
+            await _app.DraftAsync(null, null, customerId, [await _app.LineAsync("P0001", 24)]), TestApp.OfficeClerk);
 
         Assert.True(confirmed.IsSuccess, confirmed.Error?.Message);
         var order = await _app.SalesOrders.FindAsync(confirmed.Value.Id);

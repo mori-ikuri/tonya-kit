@@ -755,6 +755,14 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasColumnType("date")
                         .HasColumnName("order_date");
 
+                    b.Property<DateOnly?>("RequestedDeliveryDate")
+                        .HasColumnType("date")
+                        .HasColumnName("requested_delivery_date");
+
+                    b.Property<Guid?>("ShipToId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("ship_to_id");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -776,6 +784,9 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                     b.HasIndex("Number")
                         .IsUnique()
                         .HasDatabaseName("ix_sales_orders_number");
+
+                    b.HasIndex("ShipToId")
+                        .HasDatabaseName("ix_sales_orders_ship_to_id");
 
                     b.ToTable("sales_orders", (string)null);
                 });
@@ -1098,6 +1109,12 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_sales_orders_customers_customer_id");
+
+                    b.HasOne("TonyaKit.Domain.MasterData.ShipTo", null)
+                        .WithMany()
+                        .HasForeignKey("ShipToId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_sales_orders_ship_tos_ship_to_id");
 
                     b.OwnsMany("TonyaKit.Domain.Sales.SalesOrderLine", "Lines", b1 =>
                         {

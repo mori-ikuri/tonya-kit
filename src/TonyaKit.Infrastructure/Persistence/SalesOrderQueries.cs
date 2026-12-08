@@ -37,6 +37,8 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
         var header = await (
             from order in db.SalesOrders.AsNoTracking()
             join customer in db.Customers.AsNoTracking() on order.CustomerId equals customer.Id
+            join shipTo in db.ShipTos.AsNoTracking() on order.ShipToId equals shipTo.Id into shipTos
+            from shipTo in shipTos.DefaultIfEmpty()
             where order.Id == id
             select new
             {
@@ -45,6 +47,9 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
                 order.OrderDate,
                 order.CustomerId,
                 CustomerName = customer.Name,
+                order.ShipToId,
+                ShipToName = shipTo == null ? null : shipTo.Name,
+                order.RequestedDeliveryDate,
                 order.Status,
 
                 // 版(xmin)。画面は、これを持っておき、保存や確定のときに返す
@@ -63,7 +68,8 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
             from line in order.Lines
             join product in db.Products.AsNoTracking() on line.ProductId equals product.Id
             orderby line.LineNumber
-            select new SalesOrderDetailLine(line.ProductId, product.Code, product.Name, line.Quantity, line.UnitPrice))
+            select new SalesOrderDetailLine(
+                line.ProductId, product.Code, product.Name, line.Quantity, line.UnitPrice, product.UnitsPerCase))
             .ToListAsync(cancellationToken);
 
         return new SalesOrderDetail(
@@ -72,6 +78,9 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
             header.OrderDate,
             header.CustomerId,
             header.CustomerName,
+            header.ShipToId,
+            header.ShipToName,
+            header.RequestedDeliveryDate,
             header.Status,
             new RowVersion(header.Version),
             lines);

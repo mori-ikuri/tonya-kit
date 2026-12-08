@@ -35,7 +35,6 @@ public sealed class SalesOrderService(
     /// 確定する:画面の中身を保存し、続けて 下書き → 確定 にして、出荷待ちの出荷を作る。
     /// 保存と確定と監査の記録は、1つの作業のまとまり。全部通るか、何も変わらないかの、どちらかになる
     /// (保存だけ通って、確定は通らなかった、という半端な形を残さない)。
-    /// 期0では、受注1件を1回で全部出荷する。
     /// </summary>
     public Task<Result<SalesOrderSaved>> ConfirmAsync(
         SalesOrderDraft draft, Actor actor, CancellationToken cancellationToken = default)
@@ -75,6 +74,12 @@ public sealed class SalesOrderService(
             {
                 return ApplicationErrors.Conflict;
             }
+
+            // 確定した受注は、書き換えない。入力を確かめるより先に断る(入力のまちがいより、こちらが本当の理由)
+            if (existing.Status != SalesOrderStatus.Draft)
+            {
+                return SalesErrors.NotEditable;
+            }
         }
 
         // 監査の記録の「前」。中身を入れ替える前に写しておく(新しい受注には、前はない)
@@ -90,39 +95,53 @@ public sealed class SalesOrderService(
             return ApplicationErrors.CustomerNotFound;
         }
 
-        // 単価は、商品の標準の単価を使う(得意先ごとの単価は、期1で入れる)
-        var productIds = draft.Lines.Select(line => line.ProductId).Where(id => id != Guid.Empty).Distinct().ToList();
-        var unitPrices = await masterData.GetUnitPricesAsync(productIds, cancellationToken);
-        var lines = new List<SalesOrderLineInput>(draft.Lines.Count);
-        foreach (var line in draft.Lines)
+        // 納品先は、その得意先のものだけ。確定には要る
+        var shipToId = draft.ShipToId == Guid.Empty ? null : draft.ShipToId;
+        if (shipToId is { } chosenShipToId)
         {
-            if (line.ProductId == Guid.Empty)
+            var owner = await masterData.FindShipToCustomerIdAsync(chosenShipToId, cancellationToken);
+            if (owner is null)
             {
-                return SalesErrors.ProductRequired;
+                return ApplicationErrors.ShipToNotFound;
             }
 
-            if (!unitPrices.TryGetValue(line.ProductId, out var unitPrice))
+            if (owner != draft.CustomerId)
             {
-                return ApplicationErrors.ProductNotFound;
+                return SalesErrors.ShipToNotOfCustomer;
             }
-
-            lines.Add(new SalesOrderLineInput(line.ProductId, line.Quantity, unitPrice));
+        }
+        else if (confirm)
+        {
+            return SalesErrors.ShipToRequired;
         }
 
-        // 番号を採る前に、明細を確かめる(入力のまちがいで、番号を無駄に進めないため)
-        var validated = SalesOrder.ValidateLines(lines);
+        var lines = await ToLineInputsAsync(draft, cancellationToken);
+        if (lines.IsFailure)
+        {
+            return lines.Error;
+        }
+
+        var now = clock.GetUtcNow();
+        var today = JapanCalendar.DateOf(now);
+
+        // 番号を採る前に、明細と希望の納期を確かめる(入力のまちがいで、番号を無駄に進めないため)
+        var validated = SalesOrder.ValidateLines(lines.Value);
         if (validated.IsFailure)
         {
             return validated.Error;
         }
 
-        if (confirm && lines.Count == 0)
+        if (confirm && lines.Value.Count == 0)
         {
             return SalesErrors.NoLines;
         }
 
-        var now = clock.GetUtcNow();
-        var today = JapanCalendar.DateOf(now);
+        var datesChecked = SalesOrder.ValidateRequestedDeliveryDate(
+            existing?.OrderDate ?? today, draft.RequestedDeliveryDate);
+        if (datesChecked.IsFailure)
+        {
+            return datesChecked.Error;
+        }
 
         SalesOrder order;
         if (existing is null)
@@ -149,7 +168,19 @@ public sealed class SalesOrderService(
             }
         }
 
-        var replaced = order.ReplaceLines(lines);
+        var shipToChanged = order.ChangeShipTo(shipToId);
+        if (shipToChanged.IsFailure)
+        {
+            return shipToChanged.Error;
+        }
+
+        var dateChanged = order.ChangeRequestedDeliveryDate(draft.RequestedDeliveryDate);
+        if (dateChanged.IsFailure)
+        {
+            return dateChanged.Error;
+        }
+
+        var replaced = order.ReplaceLines(lines.Value);
         if (replaced.IsFailure)
         {
             return replaced.Error;
@@ -191,5 +222,99 @@ public sealed class SalesOrderService(
         }
 
         return new SalesOrderSaved(order.Id, unitOfWork.SalesOrders.VersionOf(order));
+    }
+
+    /// <summary>
+    /// 取り消す:確定 → 取消。確定のあと・出荷の前(確定のまま)だけできる。出荷待ちの出荷も、取消にする。
+    /// 画面を開いたときの版(version)から変わっていたら、何も変えずに「ぶつかった」を返す。
+    /// 取り消しと監査の記録は、1回で保存する。
+    /// </summary>
+    public async Task<Result<SalesOrderSaved>> CancelAsync(
+        Guid id, RowVersion version, Actor actor, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+
+        await using var unitOfWork = unitOfWorkFactory.Begin();
+
+        var order = await unitOfWork.SalesOrders.FindAsync(id, cancellationToken);
+        if (order is null)
+        {
+            return ApplicationErrors.SalesOrderNotFound;
+        }
+
+        if (unitOfWork.SalesOrders.VersionOf(order) != version)
+        {
+            return ApplicationErrors.Conflict;
+        }
+
+        var before = SalesOrderSnapshot.Of(order);
+        var cancelled = order.Cancel();
+        if (cancelled.IsFailure)
+        {
+            return cancelled.Error;
+        }
+
+        // まだ倉庫から出していない出荷は、出さない(取消にして、出荷待ちから外す)
+        foreach (var shipment in await unitOfWork.Shipments.ListPendingForOrderAsync(order.Id, cancellationToken))
+        {
+            var shipmentCancelled = shipment.Cancel();
+            if (shipmentCancelled.IsFailure)
+            {
+                return shipmentCancelled.Error;
+            }
+        }
+
+        unitOfWork.AuditLogs.Record(
+            actor,
+            clock.GetUtcNow(),
+            new AuditTarget(AuditTargetType.SalesOrder, order.Id, order.Number),
+            AuditAction.Cancel,
+            before,
+            SalesOrderSnapshot.Of(order));
+
+        var saved = await unitOfWork.SaveChangesAsync(cancellationToken);
+        if (saved.IsFailure)
+        {
+            return saved.Error;
+        }
+
+        return new SalesOrderSaved(order.Id, unitOfWork.SalesOrders.VersionOf(order));
+    }
+
+    /// <summary>
+    /// 画面の明細を、受注の明細の中身にする。数量はバラの数に直し(ケースは入数を掛ける)、
+    /// 単価が入っていなければ、得意先ごとの単価か、なければ商品の標準の単価を入れる。
+    /// </summary>
+    private async Task<Result<IReadOnlyList<SalesOrderLineInput>>> ToLineInputsAsync(
+        SalesOrderDraft draft, CancellationToken cancellationToken)
+    {
+        var productIds = draft.Lines.Select(line => line.ProductId).Where(id => id != Guid.Empty).Distinct().ToList();
+        var terms = productIds.Count == 0
+            ? new Dictionary<Guid, ProductTerms>()
+            : await masterData.GetProductTermsAsync(draft.CustomerId, productIds, cancellationToken);
+
+        var lines = new List<SalesOrderLineInput>(draft.Lines.Count);
+        foreach (var line in draft.Lines)
+        {
+            if (line.ProductId == Guid.Empty)
+            {
+                return SalesErrors.ProductRequired;
+            }
+
+            if (!terms.TryGetValue(line.ProductId, out var product))
+            {
+                return ApplicationErrors.ProductNotFound;
+            }
+
+            var pieces = QuantityConversion.ToPieces(line.Quantity, line.Unit, product.UnitsPerCase);
+            if (pieces.IsFailure)
+            {
+                return pieces.Error;
+            }
+
+            lines.Add(new SalesOrderLineInput(line.ProductId, pieces.Value, line.UnitPrice ?? product.DefaultUnitPrice));
+        }
+
+        return lines;
     }
 }

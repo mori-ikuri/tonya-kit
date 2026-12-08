@@ -103,4 +103,32 @@ public class ShipmentTests
         Assert.Equal(ShipmentStatus.Pending, second.Status);
         Assert.Null(second.ShippedOn);
     }
+
+    [Fact(DisplayName = "出荷待ちの出荷は、取り消せる(出荷待ち → 取消)。取り消した出荷は、確定できない")]
+    public void Pending_shipment_can_be_cancelled_and_then_not_confirmed()
+    {
+        var order = SalesTestData.Confirmed();
+        var shipment = SalesTestData.PendingShipmentFor(order);
+
+        Assert.True(shipment.Cancel().IsSuccess);
+        Assert.Equal(ShipmentStatus.Cancelled, shipment.Status);
+
+        var confirmed = shipment.Confirm(order, ShippedOn);
+        Assert.Equal(SalesErrors.ShipmentCancelled, confirmed.Error);
+        Assert.Equal(ShipmentStatus.Cancelled, shipment.Status);
+        Assert.Null(shipment.ShippedOn);
+        Assert.Equal(SalesOrderStatus.Confirmed, order.Status);
+        Assert.Equal(SalesErrors.ShipmentCancelled, shipment.Cancel().Error);
+    }
+
+    [Fact(DisplayName = "出荷済みの出荷は、取り消せない")]
+    public void Shipped_shipment_cannot_be_cancelled()
+    {
+        var order = SalesTestData.Confirmed();
+        var shipment = SalesTestData.PendingShipmentFor(order);
+        Assert.True(shipment.Confirm(order, ShippedOn).IsSuccess);
+
+        Assert.Equal(SalesErrors.AlreadyShipped, shipment.Cancel().Error);
+        Assert.Equal(ShipmentStatus.Shipped, shipment.Status);
+    }
 }

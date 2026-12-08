@@ -1,9 +1,9 @@
 namespace TonyaKit.Domain.Sales;
 
 /// <summary>
-/// 出荷。倉庫から出すこと。状態は「出荷待ち → 出荷済み」。
+/// 出荷。倉庫から出すこと。状態は「出荷待ち → 出荷済み」。受注を取り消したときは「出荷待ち → 取消」。
 /// 期0では、受注1件を1回で全部出荷する。だから出荷は明細を持たず、受注の明細をそのまま出す。
-/// 分けて出荷する期1で、出荷の明細を足す。
+/// 分けて出荷する期1-2で、出荷の明細を足す。
 /// </summary>
 public sealed class Shipment
 {
@@ -60,9 +60,10 @@ public sealed class Shipment
             return SalesErrors.OrderMismatch;
         }
 
-        if (Status != ShipmentStatus.Pending)
+        var pending = EnsurePending();
+        if (pending.IsFailure)
         {
-            return SalesErrors.AlreadyShipped;
+            return pending;
         }
 
         var marked = order.MarkShipped();
@@ -75,4 +76,27 @@ public sealed class Shipment
         ShippedOn = shippedOn;
         return Result.Success();
     }
+
+    /// <summary>
+    /// 出荷待ちの出荷を取り消す:出荷待ち → 取消。受注を取り消したときに使う。
+    /// 取り消した出荷は、消さずに残す(出荷の番号が抜けた理由が分かるように)。
+    /// </summary>
+    public Result Cancel()
+    {
+        var pending = EnsurePending();
+        if (pending.IsFailure)
+        {
+            return pending;
+        }
+
+        Status = ShipmentStatus.Cancelled;
+        return Result.Success();
+    }
+
+    private Result EnsurePending() => Status switch
+    {
+        ShipmentStatus.Pending => Result.Success(),
+        ShipmentStatus.Cancelled => SalesErrors.ShipmentCancelled,
+        _ => SalesErrors.AlreadyShipped,
+    };
 }

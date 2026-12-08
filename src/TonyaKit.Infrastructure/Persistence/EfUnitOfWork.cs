@@ -54,6 +54,13 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     Task<Shipment?> IShipmentRepository.FindAsync(Guid id, CancellationToken cancellationToken) =>
         db.Shipments.SingleOrDefaultAsync(shipment => shipment.Id == id, cancellationToken);
 
+    async Task<IReadOnlyList<Shipment>> IShipmentRepository.ListPendingForOrderAsync(
+        Guid salesOrderId, CancellationToken cancellationToken) =>
+        await db.Shipments
+            .Where(shipment => shipment.SalesOrderId == salesOrderId && shipment.Status == ShipmentStatus.Pending)
+            .OrderBy(shipment => shipment.Id)
+            .ToListAsync(cancellationToken);
+
     void IShipmentRepository.Add(Shipment shipment) => db.Shipments.Add(shipment);
 
     // 会社の設定は1件だけ持つ(MasterDataQueries と同じ選び方にする)

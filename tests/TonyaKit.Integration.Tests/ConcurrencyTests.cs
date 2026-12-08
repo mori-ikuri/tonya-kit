@@ -104,26 +104,26 @@ public sealed class ConcurrencyTests : IAsyncLifetime
 
         // 新しい受注を保存する(版は要らない)。返ってきた版は、DBの今の版と同じ
         var created = await _app.SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(null, null, customerId, [await _app.LineAsync("P0001", 24)]));
+            await _app.DraftAsync(null, null, customerId, [await _app.LineAsync("P0001", 24)]));
         Assert.True(created.IsSuccess, created.Error?.Message);
         var id = created.Value.Id;
         Assert.Equal((await _app.SalesOrders.FindAsync(id))!.Version, created.Value.Version);
 
         // 読み直さずに、返ってきた版で、続けて保存する
         var savedAgain = await _app.SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(id, created.Value.Version, customerId, [await _app.LineAsync("P0001", 30)]));
+            await _app.DraftAsync(id, created.Value.Version, customerId, [await _app.LineAsync("P0001", 30)]));
         Assert.True(savedAgain.IsSuccess, savedAgain.Error?.Message);
         Assert.NotEqual(created.Value.Version, savedAgain.Value.Version);
         Assert.Equal((await _app.SalesOrders.FindAsync(id))!.Version, savedAgain.Value.Version);
 
         // 中身を変えずに保存しても、通る
         var savedSame = await _app.SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(id, savedAgain.Value.Version, customerId, [await _app.LineAsync("P0001", 30)]));
+            await _app.DraftAsync(id, savedAgain.Value.Version, customerId, [await _app.LineAsync("P0001", 30)]));
         Assert.True(savedSame.IsSuccess, savedSame.Error?.Message);
 
         // 続けて、確定する(中身を直しながら)
         var confirmed = await _app.SalesOrders.ConfirmAsync(
-            new SalesOrderDraft(
+            await _app.DraftAsync(
                 id, savedSame.Value.Version, customerId, [await _app.LineAsync("P0001", 36), await _app.LineAsync("P0008", 6)]),
             TestApp.OfficeClerk);
         Assert.True(confirmed.IsSuccess, confirmed.Error?.Message);
@@ -141,7 +141,7 @@ public sealed class ConcurrencyTests : IAsyncLifetime
 
         // 自分の古い版(1つ前の保存のときの版)を使うと、自分の保存ともぶつかる
         var stale = await _app.SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(id, savedAgain.Value.Version, customerId, [await _app.LineAsync("P0001", 1)]));
+            await _app.DraftAsync(id, savedAgain.Value.Version, customerId, [await _app.LineAsync("P0001", 1)]));
         Assert.Equal(ApplicationErrors.Conflict, stale.Error);
     }
 

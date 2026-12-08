@@ -29,11 +29,14 @@ public static class DisplayFormat
         _ => mode.ToString(),
     };
 
+    /// <summary>受注の状態(事務と倉庫の言葉。取引先の窓口の言葉は、窓口の画面で決める)。</summary>
     public static string Status(SalesOrderStatus status) => status switch
     {
         SalesOrderStatus.Draft => "下書き",
         SalesOrderStatus.Confirmed => "確定",
+        SalesOrderStatus.PartiallyShipped => "一部出荷",
         SalesOrderStatus.Shipped => "出荷済み",
+        SalesOrderStatus.Cancelled => "取消",
         _ => status.ToString(),
     };
 }
