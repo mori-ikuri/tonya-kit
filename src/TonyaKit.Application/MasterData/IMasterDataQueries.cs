@@ -13,9 +13,18 @@ public interface IMasterDataQueries
 
     Task<string?> FindCustomerNameAsync(Guid customerId, CancellationToken cancellationToken = default);
 
-    /// <summary>商品の標準の単価を返す。見つからなかった商品は、結果に入らない。</summary>
-    Task<IReadOnlyDictionary<Guid, decimal>> GetUnitPricesAsync(
-        IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default);
+    /// <summary>得意先の納品先を、名前の順に返す。</summary>
+    Task<IReadOnlyList<ShipToOption>> ListShipTosAsync(Guid customerId, CancellationToken cancellationToken = default);
+
+    /// <summary>納品先が、どの得意先のものかを返す。納品先が無ければ null。</summary>
+    Task<Guid?> FindShipToCustomerIdAsync(Guid shipToId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// その得意先から見た、商品の条件(標準の単価・得意先ごとの単価・入数)を返す。
+    /// productIds が null なら、全部の商品。見つからなかった商品は、結果に入らない。
+    /// </summary>
+    Task<IReadOnlyDictionary<Guid, ProductTerms>> GetProductTermsAsync(
+        Guid customerId, IReadOnlyCollection<Guid>? productIds, CancellationToken cancellationToken = default);
 
     /// <summary>画面の上に出す、会社の設定(会社名)を返す。まだ入っていなければ null。</summary>
     Task<CompanyProfile?> FindCompanyProfileAsync(CancellationToken cancellationToken = default);

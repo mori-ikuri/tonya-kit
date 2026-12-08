@@ -46,51 +46,116 @@ else
         <dl class="row">
             <dt class="col-sm-2">得意先</dt>
             <dd class="col-sm-10">@detail.CustomerName</dd>
+            <dt class="col-sm-2">納品先</dt>
+            <dd class="col-sm-10" data-testid="order-ship-to">@(detail.ShipToName ?? "—")</dd>
+            <dt class="col-sm-2">希望の納期</dt>
+            <dd class="col-sm-10" data-testid="order-requested-delivery-date">@DeliveryDateText(detail.RequestedDeliveryDate)</dd>
         </dl>
 
+        @* 確定のあとは、明細ごとに、引当(出荷待ち)・出荷済み・受注残を出す(取り消した受注は、どれも0なので出さない) *@
+        var showProgress = detail.Status is not SalesOrderStatus.Cancelled;
         <table class="table align-middle">
             <thead>
                 <tr>
                     <th>商品コード</th>
                     <th>商品</th>
-                    <th class="text-end">数量</th>
+                    <th class="text-end">数量(バラ)</th>
                     <th class="text-end">単価(税抜)</th>
+                    @if (showProgress)
+                    {
+                        <th class="text-end">引当</th>
+                        <th class="text-end">出荷済み</th>
+                        <th class="text-end">受注残</th>
+                    }
                 </tr>
             </thead>
             <tbody>
                 @foreach (var line in detail.Lines)
                 {
-                    <tr>
+                    <tr data-testid="order-line">
                         <td>@line.ProductCode</td>
                         <td>@line.ProductName</td>
                         <td class="text-end">@line.Quantity</td>
                         <td class="text-end">@DisplayFormat.UnitPrice(line.UnitPrice)</td>
+                        @if (showProgress)
+                        {
+                            <td class="text-end" data-testid="line-allocated">@line.AllocatedQuantity</td>
+                            <td class="text-end" data-testid="line-shipped">@line.ShippedQuantity</td>
+                            <td class="text-end" data-testid="line-backorder">@line.BackorderQuantity</td>
+                        }
                     </tr>
                 }
             </tbody>
         </table>
+
+        @if (detail.Status == SalesOrderStatus.Confirmed)
+        {
+            @* 取り消せるのは、確定のあと・出荷の前だけ。取り消すと元に戻せないので、確かめてから取り消す *@
+            @if (!confirmingCancel)
+            {
+                <p>
+                    <button type="button" class="btn btn-outline-danger" disabled="@busy" @onclick="() => confirmingCancel = true">
+                        この受注を取り消す
+                    </button>
+                </p>
+            }
+            else
+            {
+                <div class="alert alert-warning" data-testid="cancel-confirmation">
+                    <p>この受注を取り消します。引き当てた在庫を戻し、倉庫の出荷待ちからも外します。取り消した受注は、元に戻せません。</p>
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-danger" disabled="@busy" @onclick="CancelAsync">取り消す</button>
+                        <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="() => confirmingCancel = false">
+                            やめる
+                        </button>
+                    </div>
+                </div>
+            }
+        }
     }
     else
     {
-        <div class="mb-3">
-            <label for="order-customer" class="form-label">得意先</label>
-            <select id="order-customer" class="form-select" @bind="customerId">
-                <option value="">(選んでください)</option>
-                @foreach (var customer in customers)
-                {
-                    <option value="@customer.Id">@customer.Code @customer.Name</option>
-                }
-            </select>
+        <div class="row g-3 mb-3">
+            <div class="col-md-4">
+                <label for="order-customer" class="form-label">得意先</label>
+                <select id="order-customer" class="form-select" @bind="customerId" @bind:after="OnCustomerChangedAsync">
+                    <option value="">(選んでください)</option>
+                    @foreach (var customer in customers)
+                    {
+                        <option value="@customer.Id">@customer.Code @customer.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-5">
+                <label for="order-ship-to" class="form-label">納品先</label>
+                <select id="order-ship-to" class="form-select" @bind="shipToId" disabled="@(customerId is null)">
+                    <option value="">(選んでください)</option>
+                    @foreach (var shipTo in shipTos)
+                    {
+                        <option value="@shipTo.Id">@($"{shipTo.Name}({shipTo.Address})")</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label for="order-requested-delivery-date" class="form-label">希望の納期(無くてもよい)</label>
+                <input id="order-requested-delivery-date" type="date" class="form-control"
+                       @bind="requestedDeliveryDate" @bind:format="yyyy-MM-dd" />
+            </div>
         </div>
 
         <h2 class="h5">明細</h2>
+        <p class="text-secondary small">
+            単価は、得意先ごとの単価があればそれ、なければ商品の標準の単価が入ります(直せます)。
+            数量は、バラかケースで入れられます(ケースは、入数を掛けたバラの数で持ちます)。
+        </p>
 
         <table class="table align-middle">
             <thead>
                 <tr>
                     <th>商品</th>
-                    <th class="text-end">単価(税抜)</th>
+                    <th>単位</th>
                     <th class="text-end">数量</th>
+                    <th class="text-end">単価(税抜・円)</th>
                     <th></th>
                 </tr>
             </thead>
@@ -99,7 +164,7 @@ else
                 {
                     <tr @key="line" data-testid="order-line">
                         <td>
-                            <select class="form-select" aria-label="商品" @bind="line.ProductId">
+                            <select class="form-select" aria-label="商品" @bind="line.ProductId" @bind:after="() => OnProductChanged(line)">
                                 <option value="">(選んでください)</option>
                                 @foreach (var product in products)
                                 {
@@ -107,10 +172,23 @@ else
                                 }
                             </select>
                         </td>
-                        <td class="text-end">@UnitPriceOf(line)</td>
+                        <td>
+                            <select class="form-select" aria-label="単位" @bind="line.Unit">
+                                <option value="@QuantityUnit.Piece">バラ</option>
+                                <option value="@QuantityUnit.Case">ケース</option>
+                            </select>
+                            @if (UnitsPerCaseOf(line) is { } unitsPerCase)
+                            {
+                                <div class="form-text" data-testid="units-per-case">入数 @unitsPerCase</div>
+                            }
+                        </td>
                         <td>
                             <input type="number" class="form-control text-end" aria-label="数量" min="1" step="1"
                                    @bind="line.Quantity" />
+                        </td>
+                        <td>
+                            <input type="number" class="form-control text-end" aria-label="単価" min="0" step="0.01"
+                                   @bind="line.UnitPrice" />
                         </td>
                         <td class="text-end">
                             <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => lines.Remove(line)">
@@ -140,14 +218,19 @@ else
 @code {
     private IReadOnlyList<CustomerOption> customers = [];
     private IReadOnlyList<ProductOption> products = [];
+    private IReadOnlyList<ShipToOption> shipTos = [];
+    private IReadOnlyDictionary<Guid, decimal> defaultUnitPrices = new Dictionary<Guid, decimal>();
     private SalesOrderDetail? detail;
     private Guid? customerId;
+    private Guid? shipToId;
+    private DateOnly? requestedDeliveryDate;
     private List<LineInput> lines = [];
     private bool optionsLoaded;
     private bool loaded;
     private Guid? loadedId;
     private bool keepMessages;
     private bool busy;
+    private bool confirmingCancel;
     private string? notice;
     private string? error;
 
@@ -175,6 +258,7 @@ else
         }
 
         keepMessages = false;
+        confirmingCancel = false;
 
         // 別の受注に移ったので、読み終わるまでは「読み込み中…」を出す(前の受注の中身を、一瞬でも見せない)
         loaded = false;
@@ -192,20 +276,67 @@ else
 
         detail = Id is null ? null : await Orders.FindAsync(Id.Value);
         customerId = detail?.CustomerId;
+        shipToId = detail?.ShipToId;
+        requestedDeliveryDate = detail?.RequestedDeliveryDate;
+
+        // 保存した明細は、バラの数と、保存した単価のまま出す
         lines = detail is null
             ? [new LineInput()]
-            : detail.Lines.Select(line => new LineInput { ProductId = line.ProductId, Quantity = line.Quantity }).ToList();
+            : detail.Lines.Select(line => new LineInput
+            {
+                ProductId = line.ProductId,
+                Quantity = line.Quantity,
+                UnitPrice = line.UnitPrice,
+            }).ToList();
+
+        await LoadCustomerOptionsAsync();
 
         loadedId = Id;
         loaded = true;
     }
 
-    private void AddLine() => lines.Add(new LineInput());
+    /// <summary>得意先の納品先と、その得意先の単価を読む。</summary>
+    private async Task LoadCustomerOptionsAsync()
+    {
+        if (customerId is { } id)
+        {
+            shipTos = await MasterData.ListShipTosAsync(id);
+            defaultUnitPrices = await MasterData.GetDefaultUnitPricesAsync(id);
+        }
+        else
+        {
+            shipTos = [];
+            defaultUnitPrices = new Dictionary<Guid, decimal>();
+        }
+    }
 
-    private string UnitPriceOf(LineInput line) =>
-        products.FirstOrDefault(product => product.Id == line.ProductId) is { } product
-            ? DisplayFormat.UnitPrice(product.UnitPrice)
-            : "";
+    /// <summary>
+    /// 得意先を変えたとき:納品先を選び直す(1つだけなら、それを選ぶ)。
+    /// 単価は、得意先ごとに違うことがあるので、新しい得意先の単価に入れ直す。
+    /// </summary>
+    private async Task OnCustomerChangedAsync()
+    {
+        await LoadCustomerOptionsAsync();
+        shipToId = shipTos.Count == 1 ? shipTos[0].Id : null;
+
+        foreach (var line in lines)
+        {
+            line.UnitPrice = DefaultUnitPriceOf(line.ProductId);
+        }
+    }
+
+    /// <summary>商品を変えたとき:その得意先の単価を入れる(直せる)。</summary>
+    private void OnProductChanged(LineInput line) => line.UnitPrice = DefaultUnitPriceOf(line.ProductId);
+
+    private decimal? DefaultUnitPriceOf(Guid? productId) =>
+        productId is { } id && defaultUnitPrices.TryGetValue(id, out var unitPrice) ? unitPrice : null;
+
+    private int? UnitsPerCaseOf(LineInput line) =>
+        products.FirstOrDefault(product => product.Id == line.ProductId)?.UnitsPerCase;
+
+    private static string DeliveryDateText(DateOnly? date) => date is { } value ? DisplayFormat.Date(value) : "—";
+
+    private void AddLine() => lines.Add(new LineInput());
 
     private Task SaveDraftAsync() => SendAsync(confirm: false);
 
@@ -232,7 +363,10 @@ else
                 Id,
                 detail?.Version,
                 customerId ?? Guid.Empty,
-                lines.Select(line => new SalesOrderDraftLine(line.ProductId ?? Guid.Empty, line.Quantity)).ToList());
+                shipToId,
+                requestedDeliveryDate,
+                lines.Select(line => new SalesOrderDraftLine(
+                    line.ProductId ?? Guid.Empty, line.Quantity, line.Unit, line.UnitPrice)).ToList());
 
             // 確定は、だれが確定したかを、監査の記録に残す
             var saved = confirm
@@ -248,6 +382,41 @@ else
 
             notice = confirm ? "確定しました。倉庫のアプリの「出荷待ち」に出ます。" : "下書きで保存しました。";
             await ShowAsync(saved.Value.Id);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    /// <summary>
+    /// 受注を取り消す(確定 → 取消)。引当が戻り、倉庫の出荷待ちからも外れる。
+    /// 画面を開いたときの版を付けて送る。その後にほかの人が変えていたら(出荷した・取り消した)、「ぶつかった」が返る。
+    /// </summary>
+    private async Task CancelAsync()
+    {
+        if (busy || detail is null)
+        {
+            return;
+        }
+
+        busy = true;
+        notice = null;
+        error = null;
+        try
+        {
+            // だれが取り消したかを、監査の記録に残す
+            var cancelled = await Orders.CancelAsync(detail.Id, detail.Version, (await AuthenticationState).User.ToActor());
+            if (cancelled.IsFailure)
+            {
+                // 失敗したとき(ほかの人とぶつかったときも)は、理由を出すだけにする(自動では読み直さない)
+                error = cancelled.Error.Message;
+                return;
+            }
+
+            confirmingCancel = false;
+            notice = "取り消しました。引き当てた在庫を戻し、出荷待ちから外しました。";
+            await LoadAsync();
         }
         finally
         {
@@ -276,6 +445,11 @@ else
     {
         public Guid? ProductId { get; set; }
 
+        public QuantityUnit Unit { get; set; } = QuantityUnit.Piece;
+
         public int Quantity { get; set; } = 1;
+
+        /// <summary>単価。商品を選ぶと、その得意先の単価が入る。空なら、保存するときに入れる。</summary>
+        public decimal? UnitPrice { get; set; }
     }
 }

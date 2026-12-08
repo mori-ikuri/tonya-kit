@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using TonyaKit.Application;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain.Sales;
+using TonyaKit.Infrastructure.Persistence.Configurations;
 
 namespace TonyaKit.Infrastructure.Persistence;
 
@@ -21,7 +23,6 @@ internal sealed class ShipmentQueries(IDbContextFactory<TonyaKitDbContext> conte
             {
                 shipment.Id,
                 shipment.Number,
-                OrderId = order.Id,
                 OrderNumber = order.Number,
                 order.OrderDate,
                 CustomerName = customer.Name,
@@ -33,18 +34,8 @@ internal sealed class ShipmentQueries(IDbContextFactory<TonyaKitDbContext> conte
             return [];
         }
 
-        // 期0では、出荷は明細を持たない。受注の明細を、そのまま出荷するものとして出す
-        var orderIds = shipments.Select(shipment => shipment.OrderId).ToList();
-        var lines = await (
-            from order in db.SalesOrders.AsNoTracking()
-            where orderIds.Contains(order.Id)
-            from line in order.Lines
-            join product in db.Products.AsNoTracking() on line.ProductId equals product.Id
-            orderby line.LineNumber
-            select new { OrderId = order.Id, product.Code, product.Name, line.Quantity })
-            .ToListAsync(cancellationToken);
-
-        var linesByOrder = lines.ToLookup(line => line.OrderId);
+        var linesByShipment = await LinesAsync(
+            db, db.Shipments.Where(shipment => shipment.Status == ShipmentStatus.Pending), cancellationToken);
 
         return shipments
             .Select(shipment => new PendingShipment(
@@ -53,9 +44,76 @@ internal sealed class ShipmentQueries(IDbContextFactory<TonyaKitDbContext> conte
                 shipment.OrderNumber,
                 shipment.OrderDate,
                 shipment.CustomerName,
-                linesByOrder[shipment.OrderId]
-                    .Select(line => new ShipmentLine(line.Code, line.Name, line.Quantity))
-                    .ToList()))
+                linesByShipment[shipment.Id].ToList()))
             .ToList();
+    }
+
+    public async Task<ShipmentDetail?> FindAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // 出荷の行(版)を、明細より先に読む。明細を読むまでの間に、ほかの人が更新しても、
+        // 手元の版は古いほうになるので、この中身で確定しようとすると「ぶつかった」になる(安全な側)
+        var header = await (
+            from shipment in db.Shipments.AsNoTracking()
+            join order in db.SalesOrders.AsNoTracking() on shipment.SalesOrderId equals order.Id
+            join customer in db.Customers.AsNoTracking() on order.CustomerId equals customer.Id
+            join shipTo in db.ShipTos.AsNoTracking() on order.ShipToId equals shipTo.Id into shipTos
+            from shipTo in shipTos.DefaultIfEmpty()
+            where shipment.Id == id
+            select new
+            {
+                shipment.Id,
+                shipment.Number,
+                shipment.Status,
+                shipment.ShippedOn,
+                OrderNumber = order.Number,
+                order.OrderDate,
+                CustomerName = customer.Name,
+                ShipToName = shipTo == null ? null : shipTo.Name,
+                ShipToAddress = shipTo == null ? null : shipTo.Address,
+                order.RequestedDeliveryDate,
+                Version = EF.Property<uint>(shipment, ConfigurationExtensions.VersionPropertyName),
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (header is null)
+        {
+            return null;
+        }
+
+        var lines = await LinesAsync(db, db.Shipments.Where(shipment => shipment.Id == id), cancellationToken);
+
+        return new ShipmentDetail(
+            header.Id,
+            header.Number,
+            header.Status,
+            header.ShippedOn,
+            header.OrderNumber,
+            header.OrderDate,
+            header.CustomerName,
+            header.ShipToName,
+            header.ShipToAddress,
+            header.RequestedDeliveryDate,
+            new RowVersion(header.Version),
+            lines[header.Id].ToList());
+    }
+
+    /// <summary>出荷の明細を、商品つきで、出荷ごと・行の番号の順に読み出す。</summary>
+    private static async Task<ILookup<Guid, ShipmentDetailLine>> LinesAsync(
+        TonyaKitDbContext db, IQueryable<Shipment> shipments, CancellationToken cancellationToken)
+    {
+        var lines = await (
+            from shipment in shipments.AsNoTracking()
+            from line in shipment.Lines
+            join orderLine in db.SalesOrderLines.AsNoTracking() on line.SalesOrderLineId equals orderLine.Id
+            join product in db.Products.AsNoTracking() on orderLine.ProductId equals product.Id
+            orderby line.LineNumber
+            select new { ShipmentId = shipment.Id, product.Code, product.Name, line.Quantity })
+            .ToListAsync(cancellationToken);
+
+        return lines.ToLookup(
+            line => line.ShipmentId,
+            line => new ShipmentDetailLine(line.Code, line.Name, line.Quantity));
     }
 }

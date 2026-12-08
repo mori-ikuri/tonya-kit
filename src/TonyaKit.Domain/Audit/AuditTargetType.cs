@@ -14,4 +14,7 @@ public enum AuditTargetType
 
     /// <summary>保存した書類。</summary>
     StoredDocument = 4,
+
+    /// <summary>売上。</summary>
+    Sale = 5,
 }

@@ -1,0 +1,151 @@
+@page "/shipments/{Id:guid}"
+@inject ShipmentService Shipments
+
+<PageTitle>出荷の確定 - 倉庫</PageTitle>
+
+<h1>出荷の確定</h1>
+
+@if (notice is not null)
+{
+    <div class="alert alert-success" role="status" data-testid="notice">@notice</div>
+}
+
+@if (error is not null)
+{
+    <div class="alert alert-danger" role="alert" data-testid="error">@error</div>
+}
+
+@if (!loaded)
+{
+    <p>読み込み中…</p>
+}
+else if (detail is null)
+{
+    <p>この出荷は、見つかりませんでした。</p>
+}
+else
+{
+    <dl class="row">
+        <dt class="col-4">出荷番号</dt>
+        <dd class="col-8" data-testid="shipment-number">@detail.Number</dd>
+        <dt class="col-4">状態</dt>
+        <dd class="col-8" data-testid="shipment-status">@DisplayFormat.Status(detail.Status)</dd>
+        @if (detail.ShippedOn is { } shippedOn)
+        {
+            <dt class="col-4">出荷日</dt>
+            <dd class="col-8" data-testid="shipped-on">@DisplayFormat.Date(shippedOn)</dd>
+        }
+        <dt class="col-4">得意先</dt>
+        <dd class="col-8">@detail.CustomerName</dd>
+        <dt class="col-4">納品先</dt>
+        <dd class="col-8" data-testid="shipment-ship-to">@ShipToText(detail)</dd>
+        <dt class="col-4">受注</dt>
+        <dd class="col-8">@(detail.SalesOrderNumber)(@DisplayFormat.Date(detail.OrderDate))</dd>
+        <dt class="col-4">希望の納期</dt>
+        <dd class="col-8">@(detail.RequestedDeliveryDate is { } date ? DisplayFormat.Date(date) : "—")</dd>
+    </dl>
+
+    <h2 class="h5">出荷する商品と数量</h2>
+    <table class="table align-middle">
+        <thead>
+            <tr>
+                <th>商品</th>
+                <th class="text-end">数量(バラ)</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var line in detail.Lines)
+            {
+                <tr data-testid="shipment-line">
+                    <td>@line.ProductCode @line.ProductName</td>
+                    <td class="text-end">@line.Quantity</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    @if (detail.Status == ShipmentStatus.Pending)
+    {
+        <p>この商品と数量で、出荷を確定します。確定すると、在庫が減り、売上が立ちます。</p>
+        <p>
+            <button type="button" class="btn btn-primary w-100" disabled="@busy" @onclick="ConfirmAsync">確定する</button>
+        </p>
+    }
+    else if (detail.Status == ShipmentStatus.Shipped)
+    {
+        @* 出荷を確定すると、納品書が出る(出荷につける書類) *@
+        <p>
+            <a class="btn btn-primary w-100" href="@($"shipments/{detail.Id}/delivery-note")">納品書を見る</a>
+        </p>
+    }
+
+    <p class="d-flex gap-2">
+        <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="ReloadAsync">最新にする</button>
+        <a class="btn btn-outline-secondary" href="shipments">出荷待ちに戻る</a>
+    </p>
+}
+
+@code {
+    private ShipmentDetail? detail;
+    private bool loaded;
+    private bool busy;
+    private string? notice;
+    private string? error;
+
+    [Parameter]
+    public Guid Id { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        detail = await Shipments.FindAsync(Id);
+        loaded = true;
+    }
+
+    private async Task ReloadAsync()
+    {
+        notice = null;
+        error = null;
+        detail = await Shipments.FindAsync(Id);
+    }
+
+    private async Task ConfirmAsync()
+    {
+        if (busy || detail is null)
+        {
+            return;
+        }
+
+        busy = true;
+        notice = null;
+        error = null;
+        try
+        {
+            // 画面を開いたときの版を渡す。見ている間に、ほかの人が変えていたら「ぶつかった」になる。
+            // だれが確定したかを、監査の記録に残す
+            var confirmed = await Shipments.ConfirmAsync(detail.Id, detail.Version, (await AuthenticationState).User.ToActor());
+            if (confirmed.IsFailure)
+            {
+                // ぶつかったときは、理由を出すだけにする(自動では読み直さない)
+                error = confirmed.Error.Message;
+                return;
+            }
+
+            notice = $"{detail.Number} を、出荷済みにしました。";
+            detail = await Shipments.FindAsync(Id);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private static string ShipToText(ShipmentDetail shipment) => shipment.ShipToName switch
+    {
+        null => "—",
+        var name when shipment.ShipToAddress is { } address => $"{name}({address})",
+        var name => name,
+    };
+}

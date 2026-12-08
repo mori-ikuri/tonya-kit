@@ -3,8 +3,9 @@ using TonyaKit.Domain.MasterData;
 namespace TonyaKit.Domain.Sales;
 
 /// <summary>
-/// 受注。得意先からの注文。
-/// 状態は「下書き → 確定 → 出荷済み」。下書きは自由に直せるが、確定したら書き換えられない。
+/// 受注。得意先からの注文。得意先・納品先・希望の納期・明細(商品・数量・単価)を持つ。
+/// 状態は「下書き → 確定 → 一部出荷 → 出荷済み」。下書きは自由に直せるが、確定したら書き換えられない。
+/// 分けて出荷すると、残りがある間は一部出荷になる。確定のあと・出荷の前(確定のまま)なら、取り消せる(確定 → 取消)。
 /// </summary>
 public sealed class SalesOrder
 {
@@ -32,12 +33,27 @@ public sealed class SalesOrder
 
     public Guid CustomerId { get; private set; }
 
+    /// <summary>
+    /// 納品先(届ける場所)。得意先の納品先から選ぶ。下書きのうちは空でもよいが、確定には要る。
+    /// 期1-1までに確定した受注には、無いことがある。
+    /// </summary>
+    public Guid? ShipToId { get; private set; }
+
     /// <summary>受注日。日本時間の日付。</summary>
     public DateOnly OrderDate { get; private set; }
+
+    /// <summary>希望の納期。日本時間の日付。無くてもよい。受注日より前にはできない。</summary>
+    public DateOnly? RequestedDeliveryDate { get; private set; }
 
     public SalesOrderStatus Status { get; private set; }
 
     public IReadOnlyList<SalesOrderLine> Lines => _lines;
+
+    /// <summary>出荷を待っている受注か(確定か一部出荷)。引当と、受注残の引き当て直しの相手になる。</summary>
+    public bool IsOpen => Status is SalesOrderStatus.Confirmed or SalesOrderStatus.PartiallyShipped;
+
+    /// <summary>受注残(在庫が足りず、まだ引き当てていない分)があるか。出荷を待っている受注だけが持つ。</summary>
+    public bool HasBackorder => IsOpen && _lines.Any(line => line.BackorderQuantity > 0);
 
     /// <summary>下書きの受注を作る。明細は、あとから入れる。</summary>
     public static Result<SalesOrder> CreateDraft(Guid id, string number, Guid customerId, DateOnly orderDate)
@@ -68,6 +84,46 @@ public sealed class SalesOrder
         CustomerId = customerId;
         return Result.Success();
     }
+
+    /// <summary>
+    /// 納品先を変える。下書きのときだけできる。null は「まだ選んでいない」。
+    /// その得意先の納品先かどうかは、マスタを読む側(Application)が確かめる。
+    /// </summary>
+    public Result ChangeShipTo(Guid? shipToId)
+    {
+        if (Status != SalesOrderStatus.Draft)
+        {
+            return SalesErrors.NotEditable;
+        }
+
+        ShipToId = shipToId == Guid.Empty ? null : shipToId;
+        return Result.Success();
+    }
+
+    /// <summary>希望の納期を変える。下書きのときだけできる。null は「希望なし」。</summary>
+    public Result ChangeRequestedDeliveryDate(DateOnly? requestedDeliveryDate)
+    {
+        if (Status != SalesOrderStatus.Draft)
+        {
+            return SalesErrors.NotEditable;
+        }
+
+        var validated = ValidateRequestedDeliveryDate(OrderDate, requestedDeliveryDate);
+        if (validated.IsFailure)
+        {
+            return validated;
+        }
+
+        RequestedDeliveryDate = requestedDeliveryDate;
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// 希望の納期が、受注日より前でないかを確かめる。
+    /// 伝票の番号を採る前に確かめられるように、受注を作らなくても呼べる。
+    /// </summary>
+    public static Result ValidateRequestedDeliveryDate(DateOnly orderDate, DateOnly? requestedDeliveryDate) =>
+        requestedDeliveryDate < orderDate ? SalesErrors.RequestedDeliveryDateBeforeOrderDate : Result.Success();
 
     /// <summary>
     /// 明細を、渡された中身に入れ替える。下書きのときだけできる。
@@ -132,7 +188,7 @@ public sealed class SalesOrder
         return Result.Success();
     }
 
-    /// <summary>確定する:下書き → 確定。明細が1行以上要る。</summary>
+    /// <summary>確定する:下書き → 確定。明細が1行以上と、納品先が要る。</summary>
     public Result Confirm()
     {
         if (Status != SalesOrderStatus.Draft)
@@ -145,22 +201,55 @@ public sealed class SalesOrder
             return SalesErrors.NoLines;
         }
 
+        if (ShipToId is null)
+        {
+            return SalesErrors.ShipToRequired;
+        }
+
         Status = SalesOrderStatus.Confirmed;
         return Result.Success();
     }
 
     /// <summary>
-    /// 出荷済みにする:確定 → 出荷済み。
-    /// 出荷の確定(<see cref="Shipment.Confirm"/>)からだけ呼ぶ。受注だけを先に出荷済みにはできない。
+    /// 取り消せるか:確定のあと・出荷の前(確定のまま)だけ。
+    /// 下書きは取り消さない(下書きのまま置いておける)。1つでも出荷した受注は、取り消さない(返品で扱う)。
     /// </summary>
-    internal Result MarkShipped()
+    public Result CanCancel() =>
+        Status == SalesOrderStatus.Confirmed ? Result.Success() : SalesErrors.NotCancellable;
+
+    /// <summary>
+    /// 取り消す:確定 → 取消。引当は、全部戻す(戻した数を、明細ごとに返す)。
+    /// 在庫の引当も同じだけ戻すので、<see cref="StockAllocation.Cancel"/> からだけ呼ぶ。
+    /// </summary>
+    internal Result<IReadOnlyList<(Guid ProductId, int Quantity)>> Cancel()
     {
-        if (Status != SalesOrderStatus.Confirmed)
+        var cancellable = CanCancel();
+        if (cancellable.IsFailure)
         {
-            return SalesErrors.OrderNotConfirmed;
+            return cancellable.Error;
         }
 
-        Status = SalesOrderStatus.Shipped;
-        return Result.Success();
+        var released = _lines
+            .Select(line => (line.ProductId, Quantity: line.ReleaseAllocation()))
+            .Where(release => release.Quantity > 0)
+            .ToList();
+        Status = SalesOrderStatus.Cancelled;
+        return released;
+    }
+
+    /// <summary>
+    /// 出荷したあとの状態にする:全部の明細を出し終えたら出荷済み、まだ残り(引当か受注残)があれば一部出荷。
+    /// 出荷の確定(<see cref="Shipment.Confirm"/>)からだけ呼ぶ。受注だけを先に出荷済みにはできない。
+    /// </summary>
+    internal void UpdateStatusAfterShipment()
+    {
+        if (!IsOpen)
+        {
+            throw new InvalidOperationException("出荷できるのは、確定か一部出荷の受注だけです。");
+        }
+
+        Status = _lines.All(line => line.ShippedQuantity == line.Quantity)
+            ? SalesOrderStatus.Shipped
+            : SalesOrderStatus.PartiallyShipped;
     }
 }

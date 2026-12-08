@@ -83,6 +83,17 @@ h1:focus {
     padding: 1.25rem 1rem 3rem;
 }
 
+/* 印刷するときは、書類(納品書など)だけを紙に出す。上の帯とボタン(d-print-none)は出さず、幅もしぼらない */
+@media print {
+    .tk-header {
+        display: none;
+    }
+
+    .tk-app-warehouse .tk-main {
+        max-width: none;
+    }
+}
+
 .valid.modified:not([type=checkbox]) {
     outline: 1px solid #26b050;
 }

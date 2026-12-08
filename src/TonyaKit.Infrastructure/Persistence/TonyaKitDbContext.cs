@@ -38,7 +38,12 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
 
     public DbSet<SalesOrder> SalesOrders => Set<SalesOrder>();
 
+    /// <summary>受注の明細(ふだんは、受注といっしょに読み書きする。出荷の明細の読み出しで使う)。</summary>
+    public DbSet<SalesOrderLine> SalesOrderLines => Set<SalesOrderLine>();
+
     public DbSet<Shipment> Shipments => Set<Shipment>();
+
+    public DbSet<Sale> Sales => Set<Sale>();
 
     public DbSet<TaxRate> TaxRates => Set<TaxRate>();
 
@@ -55,6 +60,7 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
         // 伝票の連番。種類ごとに1つのシーケンスで採番する
         builder.HasSequence<long>(Sequences.SalesOrderNumber);
         builder.HasSequence<long>(Sequences.ShipmentNumber);
+        builder.HasSequence<long>(Sequences.SaleNumber);
 
         builder.ConfigureIdentityTables();
         builder.ApplyConfigurationsFromAssembly(typeof(TonyaKitDbContext).Assembly);

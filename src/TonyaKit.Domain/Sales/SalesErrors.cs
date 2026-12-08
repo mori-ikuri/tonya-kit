@@ -6,11 +6,26 @@ public static class SalesErrors
     public static readonly Error CustomerRequired =
         new("sales_order.customer_required", "得意先を選んでください。");
 
+    public static readonly Error ShipToRequired =
+        new("sales_order.ship_to_required", "納品先を選んでください。");
+
+    public static readonly Error ShipToNotOfCustomer =
+        new("sales_order.ship_to_not_of_customer", "納品先は、選んだ得意先のものを選んでください。");
+
+    public static readonly Error RequestedDeliveryDateBeforeOrderDate =
+        new("sales_order.requested_delivery_date_before_order_date", "希望の納期は、受注日より前にはできません。");
+
     public static readonly Error ProductRequired =
         new("sales_order.product_required", "商品を選んでください。");
 
     public static readonly Error InvalidQuantity =
         new("sales_order.invalid_quantity", "数量は1以上の整数で入れてください。");
+
+    public static readonly Error InvalidQuantityUnit =
+        new("sales_order.invalid_quantity_unit", "数量の単位は、バラかケースを選んでください。");
+
+    public static readonly Error QuantityTooLarge =
+        new("sales_order.quantity_too_large", "数量が、扱える大きさを超えます。");
 
     public static readonly Error InvalidUnitPrice =
         new("sales_order.invalid_unit_price", "単価は0以上で、小数は2桁までです。");
@@ -24,12 +39,24 @@ public static class SalesErrors
     public static readonly Error NoLines =
         new("sales_order.no_lines", "明細が1行もない受注は確定できません。");
 
+    public static readonly Error NotCancellable =
+        new("sales_order.not_cancellable", "取り消せるのは、確定して、まだ1つも出荷していない受注だけです。");
+
     public static readonly Error OrderNotConfirmed =
         new("shipment.order_not_confirmed", "確定した受注だけ出荷できます。");
+
+    public static readonly Error NothingToShip =
+        new("shipment.nothing_to_ship", "出荷できる分(引き当てた分)がありません。");
 
     public static readonly Error OrderMismatch =
         new("shipment.order_mismatch", "出荷と受注の組み合わせが合っていません。");
 
     public static readonly Error AlreadyShipped =
         new("shipment.already_shipped", "この出荷は、すでに確定しています。");
+
+    public static readonly Error ShipmentCancelled =
+        new("shipment.cancelled", "この出荷は、受注の取り消しで、取り消されています。");
+
+    public static readonly Error ShipmentNotShipped =
+        new("sale.shipment_not_shipped", "売上は、確定した出荷からだけ作れます。");
 }

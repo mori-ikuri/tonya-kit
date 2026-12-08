@@ -20,6 +20,10 @@ public static class DisplayFormat
     public static string UnitPrice(decimal unitPrice) =>
         unitPrice.ToString("#,0.##", CultureInfo.InvariantCulture) + "円";
 
+    /// <summary>金額(円の整数。例:2,148円)。</summary>
+    public static string Yen(decimal amount) =>
+        amount.ToString("#,0", CultureInfo.InvariantCulture) + "円";
+
     /// <summary>端数処理の名前。</summary>
     public static string Rounding(RoundingMode mode) => mode switch
     {
@@ -29,11 +33,23 @@ public static class DisplayFormat
         _ => mode.ToString(),
     };
 
+    /// <summary>受注の状態(事務と倉庫の言葉。取引先の窓口の言葉は、窓口の画面で決める)。</summary>
     public static string Status(SalesOrderStatus status) => status switch
     {
         SalesOrderStatus.Draft => "下書き",
         SalesOrderStatus.Confirmed => "確定",
+        SalesOrderStatus.PartiallyShipped => "一部出荷",
         SalesOrderStatus.Shipped => "出荷済み",
+        SalesOrderStatus.Cancelled => "取消",
+        _ => status.ToString(),
+    };
+
+    /// <summary>出荷の状態。</summary>
+    public static string Status(ShipmentStatus status) => status switch
+    {
+        ShipmentStatus.Pending => "出荷待ち",
+        ShipmentStatus.Shipped => "出荷済み",
+        ShipmentStatus.Cancelled => "取消",
         _ => status.ToString(),
     };
 }

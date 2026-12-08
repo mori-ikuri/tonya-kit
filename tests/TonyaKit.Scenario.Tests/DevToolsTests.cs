@@ -6,6 +6,7 @@ namespace TonyaKit.Scenario.Tests;
 /// <summary>
 /// 開発の道具の add-stock(docs/phase-1.md 1-1 の手順8)。手順書と同じ命令で、テストからも在庫を足せる。
 /// S07の入荷の代わりに使う口なので、筋書きのテストの舞台(<see cref="ScenarioFixture.AddStockAsync"/>)で確かめる。
+/// 筋書きのテストは同じDBを使い回すので、在庫を足すのは、S07の P0012(初めの在庫が4本)ではない商品にする。
 /// </summary>
 [Collection(ScenarioCollection.Name)]
 public sealed partial class DevToolsTests(ScenarioFixture fixture)
@@ -14,10 +15,10 @@ public sealed partial class DevToolsTests(ScenarioFixture fixture)
     public async Task Add_stock_adds_to_the_sample_warehouse()
     {
         // 筋書きのテストは、同じDBを使い回すので、前の数から、足した分だけふえたことを確かめる
-        var before = StockAfter(await fixture.AddStockAsync("P0012", 1));
-        var output = await fixture.AddStockAsync("P0012", 12);
+        var before = StockAfter(await fixture.AddStockAsync("P0030", 1));
+        var output = await fixture.AddStockAsync("P0030", 12);
 
-        Assert.Contains("在庫を足しました。商品 P0012 を 12 足し、倉庫 W01 の棚 A-01 の在庫は", output);
+        Assert.Contains("在庫を足しました。商品 P0030 を 12 足し、倉庫 W01 の棚 B-02 の在庫は", output);
         Assert.Equal(before + 12, StockAfter(output));
     }
 

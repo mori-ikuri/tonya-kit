@@ -6,8 +6,22 @@ namespace TonyaKit.Application.MasterData;
 /// <summary>得意先を選ぶときの1件。</summary>
 public sealed record CustomerOption(Guid Id, string Code, string Name);
 
-/// <summary>商品を選ぶときの1件。</summary>
-public sealed record ProductOption(Guid Id, string Code, string Name, TaxCategory TaxCategory, decimal UnitPrice);
+/// <summary>納品先を選ぶときの1件。</summary>
+public sealed record ShipToOption(Guid Id, string Name, string Address);
+
+/// <summary>商品を選ぶときの1件。UnitPrice は標準の単価、UnitsPerCase は入数(1ケースに入るバラの数)。</summary>
+public sealed record ProductOption(
+    Guid Id, string Code, string Name, TaxCategory TaxCategory, decimal UnitPrice, int UnitsPerCase);
+
+/// <summary>
+/// 受注に商品を入れるときに使う、その得意先から見た商品の条件。
+/// 標準の単価・得意先ごとの単価(無ければ null)・入数。
+/// </summary>
+public sealed record ProductTerms(decimal StandardUnitPrice, decimal? CustomerUnitPrice, int UnitsPerCase)
+{
+    /// <summary>受注に入れる単価(得意先ごとの単価があればそれ、なければ標準の単価)。</summary>
+    public decimal DefaultUnitPrice => UnitPriceRule.Choose(StandardUnitPrice, CustomerUnitPrice);
+}
 
 /// <summary>画面に出す、会社の設定。期0では会社名だけ。</summary>
 public sealed record CompanyProfile(string CompanyName);

@@ -17,4 +17,7 @@ public enum AuditAction
 
     /// <summary>差し替え(書類の新しい版を足した)。</summary>
     Replace = 5,
+
+    /// <summary>取消(確定した伝票を、取り消した)。</summary>
+    Cancel = 6,
 }

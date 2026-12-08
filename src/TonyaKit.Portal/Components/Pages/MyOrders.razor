@@ -56,13 +56,15 @@ else
     }
 
     /// <summary>
-    /// 取引先に見せる、状態の言葉(docs/04-scenario.md の S03)。確定は「受付」と出す。
+    /// 取引先に見せる、状態の言葉(docs/03-business.md の「取引先の窓口」)。確定は「受付」と出す。
     /// 事務と倉庫の言葉(DisplayFormat.Status)とは、別にしてある。
     /// </summary>
     private static string StatusText(SalesOrderStatus status) => status switch
     {
         SalesOrderStatus.Confirmed => "受付",
+        SalesOrderStatus.PartiallyShipped => "一部出荷",
         SalesOrderStatus.Shipped => "出荷済み",
+        SalesOrderStatus.Cancelled => "取消",
 
         // 下書きは、Application が窓口に返さない。ここに来たら作りのまちがいなので、中の言葉を出さずに止める
         _ => throw new System.Diagnostics.UnreachableException($"取引先には見せない状態です:{status}"),

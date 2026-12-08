@@ -24,7 +24,12 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
                 customer.Name,
                 order.Status,
                 order.Lines.Count,
-                order.Lines.Sum(line => line.Quantity)))
+                order.Lines.Sum(line => line.Quantity),
+
+                // 受注残は、出荷を待っている受注(確定・一部出荷)だけが持つ
+                order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.PartiallyShipped
+                    ? order.Lines.Sum(line => line.Quantity - line.AllocatedQuantity - line.ShippedQuantity)
+                    : 0))
             .ToListAsync(cancellationToken);
     }
 
@@ -37,6 +42,8 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
         var header = await (
             from order in db.SalesOrders.AsNoTracking()
             join customer in db.Customers.AsNoTracking() on order.CustomerId equals customer.Id
+            join shipTo in db.ShipTos.AsNoTracking() on order.ShipToId equals shipTo.Id into shipTos
+            from shipTo in shipTos.DefaultIfEmpty()
             where order.Id == id
             select new
             {
@@ -45,6 +52,9 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
                 order.OrderDate,
                 order.CustomerId,
                 CustomerName = customer.Name,
+                order.ShipToId,
+                ShipToName = shipTo == null ? null : shipTo.Name,
+                order.RequestedDeliveryDate,
                 order.Status,
 
                 // 版(xmin)。画面は、これを持っておき、保存や確定のときに返す
@@ -57,13 +67,24 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
             return null;
         }
 
+        // 受注残は、出荷を待っている受注(確定・一部出荷)だけが持つ(一覧と同じ決まり)
+        var open = header.Status is SalesOrderStatus.Confirmed or SalesOrderStatus.PartiallyShipped;
         var lines = await (
             from order in db.SalesOrders.AsNoTracking()
             where order.Id == id
             from line in order.Lines
             join product in db.Products.AsNoTracking() on line.ProductId equals product.Id
             orderby line.LineNumber
-            select new SalesOrderDetailLine(line.ProductId, product.Code, product.Name, line.Quantity, line.UnitPrice))
+            select new SalesOrderDetailLine(
+                line.ProductId,
+                product.Code,
+                product.Name,
+                line.Quantity,
+                line.UnitPrice,
+                product.UnitsPerCase,
+                line.AllocatedQuantity,
+                line.ShippedQuantity,
+                open ? line.Quantity - line.AllocatedQuantity - line.ShippedQuantity : 0))
             .ToListAsync(cancellationToken);
 
         return new SalesOrderDetail(
@@ -72,9 +93,62 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
             header.OrderDate,
             header.CustomerId,
             header.CustomerName,
+            header.ShipToId,
+            header.ShipToName,
+            header.RequestedDeliveryDate,
             header.Status,
             new RowVersion(header.Version),
             lines);
+    }
+
+    public async Task<IReadOnlyList<OpenSalesOrder>> ListOpenAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // 古い順(受注日・登録の順)。受注残を引き当て直す順と同じ
+        var orders = await (
+            from order in db.SalesOrders.AsNoTracking()
+            join customer in db.Customers.AsNoTracking() on order.CustomerId equals customer.Id
+            where order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.PartiallyShipped
+            orderby order.OrderDate, order.Id
+            select new { order.Id, order.Number, order.OrderDate, CustomerName = customer.Name, order.Status })
+            .ToListAsync(cancellationToken);
+
+        if (orders.Count == 0)
+        {
+            return [];
+        }
+
+        var lines = await (
+            from order in db.SalesOrders.AsNoTracking()
+            where order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.PartiallyShipped
+            from line in order.Lines
+            join product in db.Products.AsNoTracking() on line.ProductId equals product.Id
+            orderby line.LineNumber
+            select new
+            {
+                OrderId = order.Id,
+                Line = new OpenSalesOrderLine(
+                    product.Code,
+                    product.Name,
+                    line.Quantity,
+                    line.AllocatedQuantity,
+                    line.ShippedQuantity,
+                    line.Quantity - line.AllocatedQuantity - line.ShippedQuantity),
+            })
+            .ToListAsync(cancellationToken);
+
+        var linesByOrder = lines.ToLookup(line => line.OrderId, line => line.Line);
+
+        return orders
+            .Select(order => new OpenSalesOrder(
+                order.Id,
+                order.Number,
+                order.OrderDate,
+                order.CustomerName,
+                order.Status,
+                linesByOrder[order.Id].ToList()))
+            .ToList();
     }
 
     public async Task<IReadOnlyList<PartnerOrder>> ListForCustomerAsync(

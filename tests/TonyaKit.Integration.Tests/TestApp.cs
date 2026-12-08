@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using TonyaKit.Application;
@@ -10,6 +11,7 @@ using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Auth;
+using TonyaKit.Domain.Sales;
 using TonyaKit.Infrastructure;
 using TonyaKit.Infrastructure.Auth;
 using TonyaKit.Infrastructure.Persistence;
@@ -46,6 +48,12 @@ internal sealed class TestApp : IAsyncDisposable
         services.AddTonyaKitInfrastructure(_database.ConnectionString);
         services.AddTonyaKitFileStore(FileStoreRoot);
 
+        // テストのしかけ:作業のまとまりの途中に、ほかの操作を割り込ませられるようにする(何も頼まなければ、そのまま動く)
+        services.AddSingleton(provider => new InterruptingUnitOfWorkFactory(
+            new EfUnitOfWorkFactory(provider.GetRequiredService<IDbContextFactory<TonyaKitDbContext>>())));
+        services.Replace(ServiceDescriptor.Singleton<IUnitOfWorkFactory>(
+            provider => provider.GetRequiredService<InterruptingUnitOfWorkFactory>()));
+
         _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
         _scope = _provider.CreateAsyncScope();
     }
@@ -61,6 +69,9 @@ internal sealed class TestApp : IAsyncDisposable
 
     public ShipmentService Shipments => Get<ShipmentService>();
 
+    /// <summary>売上と納品書(見るだけ)。</summary>
+    public SaleService Sales => Get<SaleService>();
+
     public PartnerOrderService PartnerOrders => Get<PartnerOrderService>();
 
     public MasterDataService MasterData => Get<MasterDataService>();
@@ -71,6 +82,9 @@ internal sealed class TestApp : IAsyncDisposable
     public StockService Stock => Get<StockService>();
 
     public UserManager<AppUser> Users => Get<UserManager<AppUser>>();
+
+    /// <summary>作業のまとまりの途中に、ほかの操作を割り込ませるしかけ。</summary>
+    public InterruptingUnitOfWorkFactory Interruptions => Get<InterruptingUnitOfWorkFactory>();
 
     public T Get<T>()
         where T : notnull => _scope.ServiceProvider.GetRequiredService<T>();
@@ -90,6 +104,18 @@ internal sealed class TestApp : IAsyncDisposable
         (await Users.FindByNameAsync(userName))?.Id
         ?? throw new InvalidOperationException($"利用者「{userName}」がいません。");
 
+    /// <summary>得意先のはじめの納品先(名前の順)。得意先が無いか、納品先が無ければ null。</summary>
+    public async Task<Guid?> ShipToIdAsync(Guid customerId) =>
+        (await MasterData.ListShipTosAsync(customerId)).FirstOrDefault()?.Id;
+
+    /// <summary>
+    /// 受注の入力を作る。納品先には、その得意先のはじめの納品先を入れる(事務の画面で、納品先が1つの得意先を選んだときと同じ)。
+    /// 希望の納期は入れない。
+    /// </summary>
+    public async Task<SalesOrderDraft> DraftAsync(
+        Guid? id, RowVersion? version, Guid customerId, IReadOnlyList<SalesOrderDraftLine> lines) =>
+        new(id, version, customerId, await ShipToIdAsync(customerId), null, lines);
+
     /// <summary>下書きを保存して、その Id を返す。失敗したら、テストを失敗させる。</summary>
     public async Task<Guid> SaveDraftAsync(string customerCode, params (string ProductCode, int Quantity)[] lines)
     {
@@ -100,13 +126,14 @@ internal sealed class TestApp : IAsyncDisposable
         }
 
         var saved = await SalesOrders.SaveDraftAsync(
-            new SalesOrderDraft(null, null, await CustomerIdAsync(customerCode), draftLines));
+            await DraftAsync(null, null, await CustomerIdAsync(customerCode), draftLines));
         Assert.True(saved.IsSuccess, saved.Error?.Message);
         return saved.Value.Id;
     }
 
     /// <summary>
-    /// 事務の画面を開いたときと同じように、受注を読み出して、その中身と版を持った入力にする。
+    /// 事務の画面を開いたときと同じように、受注を読み出して、その中身と版を持った入力にする
+    /// (数量はバラの数、単価は保存した単価のまま)。
     /// ここで返したものを持ったままにしておくと、「古い画面」になる。
     /// </summary>
     public async Task<SalesOrderDraft> OpenAsync(Guid id)
@@ -117,15 +144,26 @@ internal sealed class TestApp : IAsyncDisposable
             detail.Id,
             detail.Version,
             detail.CustomerId,
-            detail.Lines.Select(line => new SalesOrderDraftLine(line.ProductId, line.Quantity)).ToList());
+            detail.ShipToId,
+            detail.RequestedDeliveryDate,
+            detail.Lines
+                .Select(line => new SalesOrderDraftLine(line.ProductId, line.Quantity, QuantityUnit.Piece, line.UnitPrice))
+                .ToList());
     }
 
     /// <summary>事務の画面の「確定する」と同じことをする:受注を開き、その中身と版のまま、確定を頼む。</summary>
     public async Task<Result<SalesOrderSaved>> ConfirmAsync(Guid id) =>
         await SalesOrders.ConfirmAsync(await OpenAsync(id), OfficeClerk);
 
-    /// <summary>倉庫の画面の「出荷を確定する」と同じことをする。</summary>
-    public Task<Result> ConfirmShipmentAsync(Guid shipmentId) => Shipments.ConfirmAsync(shipmentId, WarehouseWorker);
+    /// <summary>
+    /// 倉庫の画面の「出荷を確定する」と同じことをする:確かめの画面を開き(出荷を読み出し)、その版のまま「確定する」を押す。
+    /// ない出荷では、版を付けずに頼む(「見つからない」になる)。
+    /// </summary>
+    public async Task<Result> ConfirmShipmentAsync(Guid shipmentId)
+    {
+        var opened = await Shipments.FindAsync(shipmentId);
+        return await Shipments.ConfirmAsync(shipmentId, opened?.Version ?? default, WarehouseWorker);
+    }
 
     /// <summary>入力の明細を1行作る(商品は、見本のコードで選ぶ)。</summary>
     public async Task<SalesOrderDraftLine> LineAsync(string productCode, int quantity) =>
@@ -158,6 +196,52 @@ internal sealed class TestApp : IAsyncDisposable
 
         return values;
     }
+
+    /// <summary>
+    /// 在庫の引当の合計と、出荷を待っている受注(確定・一部出荷)の明細の引当の合計が合わない商品(あってはならない)。
+    /// </summary>
+    public Task<List<string>> AllocationMismatchesAsync() => QueryStringsAsync(
+        """
+        SELECT coalesce(s.product_id, o.product_id)::text
+        FROM (SELECT product_id, sum(allocated_quantity) AS allocated FROM stock_levels GROUP BY product_id) s
+        FULL JOIN (
+            SELECT l.product_id, sum(l.allocated_quantity) AS allocated
+            FROM sales_order_lines l JOIN sales_orders so ON so.id = l.sales_order_id
+            WHERE so.status IN ('Confirmed', 'PartiallyShipped')
+            GROUP BY l.product_id) o ON o.product_id = s.product_id
+        WHERE coalesce(s.allocated, 0) <> coalesce(o.allocated, 0)
+        """);
+
+    /// <summary>
+    /// 在庫・引当・受注・出荷・売上・監査の記録の、いまの行(表の名前・行の版(xmin)・行の中身)。
+    /// 操作の前とあとで比べて、何も変わっていないこと(同じ中身での書き直しも無いこと)を確かめるときに使う。
+    /// </summary>
+    public async Task<List<string>> RecordsAsync()
+    {
+        string[] tables =
+        [
+            "stock_levels", "stock_movements", "sales_orders", "sales_order_lines",
+            "shipments", "shipment_lines", "sales", "sale_lines", "audit_logs",
+        ];
+        var rows = new List<string>();
+        foreach (var table in tables)
+        {
+            rows.AddRange(await QueryStringsAsync(
+                $"SELECT '{table} ' || t.xmin::text || ' ' || t::text FROM {table} t ORDER BY t::text"));
+        }
+
+        return rows;
+    }
+
+    /// <summary>在庫の数が、受け払いの合計と合わない在庫(あってはならない)。</summary>
+    public Task<List<string>> StockMismatchesAsync() => QueryStringsAsync(
+        """
+        SELECT l.id::text
+        FROM stock_levels l
+        LEFT JOIN (SELECT stock_level_id, sum(quantity) AS total FROM stock_movements GROUP BY stock_level_id) m
+            ON m.stock_level_id = l.id
+        WHERE l.quantity <> coalesce(m.total, 0)
+        """);
 
     public async ValueTask DisposeAsync()
     {

@@ -12,6 +12,7 @@ namespace TonyaKit.DevTools;
 /// 在庫を、調整の受け払いとして足す(add-stock 商品コード 数量)。開発の環境だけで動く。
 /// アプリと同じ口(Application の StockService)を通すので、在庫の数と受け払いの合計は、ずれない。
 /// 筋書きのテストでは、入荷の代わりに使う(入荷は期2)。
+/// 足した商品に受注残があれば、古い受注から順に引き当て直す(期1-2)。
 /// </summary>
 internal static class AddStockCommand
 {
@@ -58,6 +59,14 @@ internal static class AddStockCommand
             Console.WriteLine(
                 $"在庫を足しました。商品 {result.ProductCode} を {quantity} 足し、" +
                 $"倉庫 {result.WarehouseCode} の棚 {result.LocationCode} の在庫は {result.Quantity}(使える在庫 {result.AvailableQuantity})です。");
+
+            // 受注残があった受注には、古い順に引き当て直した(出荷待ちの出荷に載る)
+            foreach (var order in result.Reallocated)
+            {
+                Console.WriteLine(
+                    $"受注 {order.SalesOrderNumber} の受注残に {order.Quantity} 引き当てました。出荷待ちの出荷は {order.ShipmentNumber} です。");
+            }
+
             return 0;
         }
         catch (Exception exception)

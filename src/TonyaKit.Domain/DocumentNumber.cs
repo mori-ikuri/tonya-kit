@@ -14,6 +14,9 @@ public static class DocumentNumber
     /// <summary>出荷(Shipment)の頭。</summary>
     public const string ShipmentPrefix = "SH";
 
+    /// <summary>売上(Sale)の頭。</summary>
+    public const string SalePrefix = "SA";
+
     public static string Format(string prefix, DateOnly date, long serial)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prefix);

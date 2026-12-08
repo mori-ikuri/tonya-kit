@@ -6,16 +6,6 @@
 
 <h1>出荷待ち</h1>
 
-@if (notice is not null)
-{
-    <div class="alert alert-success" role="status" data-testid="notice">@notice</div>
-}
-
-@if (error is not null)
-{
-    <div class="alert alert-danger" role="alert" data-testid="error">@error</div>
-}
-
 @if (shipments is null)
 {
     <p>読み込み中…</p>
@@ -23,7 +13,7 @@
 else
 {
     <p>
-        <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="ReloadAsync">最新にする</button>
+        <button type="button" class="btn btn-outline-secondary" @onclick="ReloadAsync">最新にする</button>
     </p>
 
     @if (shipments.Count == 0)
@@ -46,9 +36,8 @@ else
                         <li>@line.ProductName × @line.Quantity</li>
                     }
                 </ul>
-                <button type="button" class="btn btn-primary w-100" disabled="@busy" @onclick="() => ConfirmAsync(shipment)">
-                    出荷を確定する
-                </button>
+                @* 1回押すだけで在庫が動かないように、確かめの画面を1枚はさむ *@
+                <a class="btn btn-primary w-100" href="@($"shipments/{shipment.Id}")">出荷を確定する</a>
             </div>
         </section>
     }
@@ -56,51 +45,10 @@ else
 
 @code {
     private IReadOnlyList<PendingShipment>? shipments;
-    private bool busy;
-    private string? notice;
-    private string? error;
-
-    [CascadingParameter]
-    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
     protected override async Task OnInitializedAsync() =>
         shipments = await Shipments.ListPendingAsync();
 
-    private async Task ReloadAsync()
-    {
-        notice = null;
-        error = null;
+    private async Task ReloadAsync() =>
         shipments = await Shipments.ListPendingAsync();
-    }
-
-    private async Task ConfirmAsync(PendingShipment shipment)
-    {
-        if (busy)
-        {
-            return;
-        }
-
-        busy = true;
-        notice = null;
-        error = null;
-        try
-        {
-            // だれが確定したかを、監査の記録に残す
-            var confirmed = await Shipments.ConfirmAsync(shipment.Id, (await AuthenticationState).User.ToActor());
-            if (confirmed.IsFailure)
-            {
-                error = confirmed.Error.Message;
-            }
-            else
-            {
-                notice = $"{shipment.Number} を、出荷済みにしました。";
-            }
-
-            shipments = await Shipments.ListPendingAsync();
-        }
-        finally
-        {
-            busy = false;
-        }
-    }
 }

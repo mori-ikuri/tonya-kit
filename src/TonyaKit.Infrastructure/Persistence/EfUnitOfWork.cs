@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using TonyaKit.Application;
@@ -16,11 +17,17 @@ using TonyaKit.Infrastructure.Persistence.Configurations;
 
 namespace TonyaKit.Infrastructure.Persistence;
 
-/// <summary>EF Core を使った、作業のまとまり。1つのユースケースにつき、1つの DbContext を使う。</summary>
+/// <summary>
+/// EF Core を使った、作業のまとまり。1つのユースケースにつき、1つの DbContext を使う。
+/// はじめてDBを読むときに、REPEATABLE READ のトランザクションを始め、保存でコミットする。
+/// だから、いくつもの表を読んでから決める操作も、どの表も同じ時点の中身で読む(読んでいる途中の、ほかの人の保存は混ざらない)。
+/// 読んだあとに、ほかの人が同じ行を変えて先に保存していたら、保存のときにDBが断るので、「ぶつかった」を返す。
+/// </summary>
 internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     : IUnitOfWork,
         ISalesOrderRepository,
         IShipmentRepository,
+        ISaleRepository,
         ICompanySettingsRepository,
         IStockRepository,
         IStoredDocumentRepository,
@@ -34,6 +41,8 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
 
     public IShipmentRepository Shipments => this;
 
+    public ISaleRepository Sales => this;
+
     public ICompanySettingsRepository CompanySettings => this;
 
     public IStockRepository Stock => this;
@@ -42,8 +51,26 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
 
     public IAuditLogRepository AuditLogs => this;
 
-    Task<SalesOrder?> ISalesOrderRepository.FindAsync(Guid id, CancellationToken cancellationToken) =>
-        db.SalesOrders.SingleOrDefaultAsync(order => order.Id == id, cancellationToken);
+    // 読み出す口は、どれも、はじめに BeginIfNotStartedAsync を呼ぶ(読み出しを、同じ時点にそろえるため)
+
+    async Task<SalesOrder?> ISalesOrderRepository.FindAsync(Guid id, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.SalesOrders.SingleOrDefaultAsync(order => order.Id == id, cancellationToken);
+    }
+
+    async Task<IReadOnlyList<SalesOrder>> ISalesOrderRepository.ListWithBackorderAsync(
+        IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.SalesOrders
+            .Where(order => (order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.PartiallyShipped)
+                && order.Lines.Any(line => productIds.Contains(line.ProductId)
+                    && line.Quantity - line.AllocatedQuantity - line.ShippedQuantity > 0))
+            .OrderBy(order => order.OrderDate)
+            .ThenBy(order => order.Id)
+            .ToListAsync(cancellationToken);
+    }
 
     void ISalesOrderRepository.Add(SalesOrder order) => db.SalesOrders.Add(order);
 
@@ -51,41 +78,122 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     RowVersion ISalesOrderRepository.VersionOf(SalesOrder order) =>
         new(db.Entry(order).Property<uint>(ConfigurationExtensions.VersionPropertyName).CurrentValue);
 
-    Task<Shipment?> IShipmentRepository.FindAsync(Guid id, CancellationToken cancellationToken) =>
-        db.Shipments.SingleOrDefaultAsync(shipment => shipment.Id == id, cancellationToken);
+    async Task<Shipment?> IShipmentRepository.FindAsync(Guid id, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Shipments.SingleOrDefaultAsync(shipment => shipment.Id == id, cancellationToken);
+    }
+
+    async Task<IReadOnlyList<Shipment>> IShipmentRepository.ListPendingForOrderAsync(
+        Guid salesOrderId, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        var shipments = await db.Shipments
+            .Where(shipment => shipment.SalesOrderId == salesOrderId && shipment.Status == ShipmentStatus.Pending)
+            .OrderBy(shipment => shipment.Id)
+            .ToListAsync(cancellationToken);
+
+        // この作業のまとまりで、すでに取消にした出荷(まだ保存していない)は、除く
+        return shipments.Where(shipment => shipment.Status == ShipmentStatus.Pending).ToList();
+    }
 
     void IShipmentRepository.Add(Shipment shipment) => db.Shipments.Add(shipment);
 
+    // 版の中身は、出荷の行の xmin。明細だけが変わったときも、保存の前に出荷の行を更新して、版を進める
+    RowVersion IShipmentRepository.VersionOf(Shipment shipment) =>
+        new(db.Entry(shipment).Property<uint>(ConfigurationExtensions.VersionPropertyName).CurrentValue);
+
+    async Task<IReadOnlyDictionary<Guid, TaxCategory>> ISaleRepository.GetTaxCategoriesAsync(
+        IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Products
+            .Where(product => productIds.Contains(product.Id))
+            .Select(product => new { product.Id, product.TaxCategory })
+            .ToDictionaryAsync(product => product.Id, product => product.TaxCategory, cancellationToken);
+    }
+
+    void ISaleRepository.Add(Sale sale) => db.Sales.Add(sale);
+
     // 会社の設定は1件だけ持つ(MasterDataQueries と同じ選び方にする)
-    Task<CompanySettings?> ICompanySettingsRepository.FindAsync(CancellationToken cancellationToken) =>
-        db.CompanySettings.OrderBy(settings => settings.Id).FirstOrDefaultAsync(cancellationToken);
+    async Task<CompanySettings?> ICompanySettingsRepository.FindAsync(CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.CompanySettings.OrderBy(settings => settings.Id).FirstOrDefaultAsync(cancellationToken);
+    }
 
     void ICompanySettingsRepository.Add(CompanySettings settings) => db.CompanySettings.Add(settings);
 
     RowVersion ICompanySettingsRepository.VersionOf(CompanySettings settings) =>
         new(db.Entry(settings).Property<uint>(ConfigurationExtensions.VersionPropertyName).CurrentValue);
 
-    async Task<Guid?> IStockRepository.FindProductIdAsync(string productCode, CancellationToken cancellationToken) =>
-        await db.Products
+    async Task<Guid?> IStockRepository.FindProductIdAsync(string productCode, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Products
             .Where(product => product.Code == productCode)
             .Select(product => (Guid?)product.Id)
             .SingleOrDefaultAsync(cancellationToken);
+    }
 
     // 棚も、いっしょに読み出す(AutoInclude)
-    Task<Warehouse?> IStockRepository.FindDefaultWarehouseAsync(CancellationToken cancellationToken) =>
-        db.Warehouses.OrderBy(warehouse => warehouse.Code).FirstOrDefaultAsync(cancellationToken);
+    async Task<Warehouse?> IStockRepository.FindDefaultWarehouseAsync(CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Warehouses.OrderBy(warehouse => warehouse.Code).FirstOrDefaultAsync(cancellationToken);
+    }
 
     async Task<IReadOnlyList<StockLevel>> IStockRepository.ListStockLevelsAsync(
-        Guid productId, Guid warehouseId, CancellationToken cancellationToken) =>
-        await db.StockLevels
+        Guid productId, Guid warehouseId, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.StockLevels
             .Where(level => level.ProductId == productId && level.WarehouseId == warehouseId)
             .ToListAsync(cancellationToken);
+    }
+
+    async Task<IReadOnlyList<StockLevel>> IStockRepository.ListAllocatableStockAsync(
+        IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        var levels = await db.StockLevels
+            .Where(level => productIds.Contains(level.ProductId))
+            .ToListAsync(cancellationToken);
+
+        // この作業のまとまりで足して、まだ保存していない在庫(初めて在庫を置いた棚)も、引当に使う
+        var added = db.ChangeTracker.Entries<StockLevel>()
+            .Where(entry => entry.State == EntityState.Added && productIds.Contains(entry.Entity.ProductId))
+            .Select(entry => entry.Entity);
+        levels = levels.Union(added).ToList();
+        if (levels.Count == 0)
+        {
+            return [];
+        }
+
+        // 倉庫のコードの順、棚のコードの順に並べる
+        var locationIds = levels.Select(level => level.LocationId).Distinct().ToList();
+        var order = await (
+            from location in db.Locations.AsNoTracking()
+            join warehouse in db.Warehouses.IgnoreAutoIncludes().AsNoTracking() on location.WarehouseId equals warehouse.Id
+            where locationIds.Contains(location.Id)
+            select new { location.Id, WarehouseCode = warehouse.Code, LocationCode = location.Code })
+            .ToDictionaryAsync(location => location.Id, cancellationToken);
+
+        return levels
+            .OrderBy(level => order[level.LocationId].WarehouseCode, StringComparer.Ordinal)
+            .ThenBy(level => order[level.LocationId].LocationCode, StringComparer.Ordinal)
+            .ThenBy(level => level.ProductId)
+            .ToList();
+    }
 
     void IStockRepository.Add(StockLevel stockLevel) => db.StockLevels.Add(stockLevel);
 
     // 版も、いっしょに読み出す(AutoInclude)
-    Task<StoredDocument?> IStoredDocumentRepository.FindAsync(Guid id, CancellationToken cancellationToken) =>
-        db.StoredDocuments.SingleOrDefaultAsync(document => document.Id == id, cancellationToken);
+    async Task<StoredDocument?> IStoredDocumentRepository.FindAsync(Guid id, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.StoredDocuments.SingleOrDefaultAsync(document => document.Id == id, cancellationToken);
+    }
 
     void IStoredDocumentRepository.Add(StoredDocument document) => db.StoredDocuments.Add(document);
 
@@ -94,11 +202,14 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     public async Task<Result> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         TouchOrdersWhoseLinesChanged();
+        TouchShipmentsWhoseLinesChanged();
         EnsureAppendOnlyRowsAreOnlyAdded();
 
         try
         {
+            await BeginIfNotStartedAsync(cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
+            await db.Database.CommitTransactionAsync(cancellationToken);
             return Result.Success();
         }
         catch (DbUpdateConcurrencyException)
@@ -118,9 +229,52 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
             // まだ会社の設定が無いときに、ほかの人が先に作っていた(会社の設定は、DBの側でも1行だけ)
             return ApplicationErrors.Conflict;
         }
+        catch (DbUpdateException exception)
+            when (IsUniqueViolationOf(exception, SaleConfiguration.ShipmentIndexName))
+        {
+            // 同じ出荷の売上を、ほかの人が先に立てていた(出荷1回につき、売上1件。DBの側でも守る)
+            return ApplicationErrors.Conflict;
+        }
+        catch (Exception exception) when (IsSerializationFailure(exception))
+        {
+            // 読み出したあとに、ほかの人が同じ行を変えて、先に保存していた。
+            // 読み出しを、はじめの読み出しの時点にそろえているので、その行を書き換えようとすると、DBが断る(SQLSTATE 40001)
+            return ApplicationErrors.Conflict;
+        }
     }
 
+    // コミットしていないトランザクション(保存しなかった・保存に失敗した)は、DbContext を閉じるときに取り消される
     public ValueTask DisposeAsync() => db.DisposeAsync();
+
+    /// <summary>
+    /// 作業のまとまりのトランザクションを、まだなら、REPEATABLE READ で始める。
+    /// REPEATABLE READ では、はじめに文を打った時点の中身が、コミットまで見え続ける(読み出しが、同じ時点にそろう)。
+    /// </summary>
+    private async Task BeginIfNotStartedAsync(CancellationToken cancellationToken)
+    {
+        if (db.Database.CurrentTransaction is null)
+        {
+            await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// 保存が、DBに「同時に変えられた」(SQLSTATE 40001。読み出したあとに、ほかの人が同じ行を変えていた)で断られたか。
+    /// Npgsql の既定の実行の仕方は、この失敗を「一時的な失敗」として InvalidOperationException で包むので、中までたどって見る。
+    /// DBの断りだけを選ぶ(Domain の守りの例外は、DBの断りを含まないので、ここでは選ばれない)。
+    /// </summary>
+    private static bool IsSerializationFailure(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is PostgresException { SqlState: PostgresErrorCodes.SerializationFailure })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>保存が、決めた名前の一意の索引に断られたか。</summary>
     private static bool IsUniqueViolationOf(DbUpdateException exception, string indexName) =>
@@ -154,7 +308,7 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
 
         var ordersWithChangedLines = db.ChangeTracker.Entries<SalesOrderLine>()
             .Where(line => line.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
-            .Select(line => (Guid)line.Property("SalesOrderId").CurrentValue!)
+            .Select(line => (Guid)line.Property(SalesOrderLineConfiguration.SalesOrderIdPropertyName).CurrentValue!)
             .ToHashSet();
 
         foreach (var order in db.ChangeTracker.Entries<SalesOrder>())
@@ -162,6 +316,26 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
             if (order.State == EntityState.Unchanged && ordersWithChangedLines.Contains(order.Entity.Id))
             {
                 order.State = EntityState.Modified;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 明細だけが変わった出荷も、出荷の行を更新する(受注と同じ理由)。
+    /// 引き当て直しで出荷待ちの明細が増えたら、版が進むので、前の明細を見て確定しようとした人は「ぶつかった」になる。
+    /// </summary>
+    private void TouchShipmentsWhoseLinesChanged()
+    {
+        var shipmentsWithChangedLines = db.ChangeTracker.Entries<ShipmentLine>()
+            .Where(line => line.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            .Select(line => (Guid)line.Property(ShipmentConfiguration.ShipmentIdPropertyName).CurrentValue!)
+            .ToHashSet();
+
+        foreach (var shipment in db.ChangeTracker.Entries<Shipment>())
+        {
+            if (shipment.State == EntityState.Unchanged && shipmentsWithChangedLines.Contains(shipment.Entity.Id))
+            {
+                shipment.State = EntityState.Modified;
             }
         }
     }

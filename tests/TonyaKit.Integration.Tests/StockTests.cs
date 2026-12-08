@@ -47,8 +47,8 @@ public sealed class StockTests : IAsyncLifetime
         var detergent = await sample.Stock.AddStockAsync("P0030", 12);
 
         // P0012 は A-01 に4本、P0030 は B-02 に36個あった(docs/02 の「見本データの一覧」)
-        Assert.Equal(new StockAdded("P0012", "W01", "A-01", 16, 16), water.Value);
-        Assert.Equal(new StockAdded("P0030", "W01", "B-02", 48, 48), detergent.Value);
+        Assert.Equivalent(new StockAdded("P0012", "W01", "A-01", 16, 16, []), water.Value, strict: true);
+        Assert.Equivalent(new StockAdded("P0030", "W01", "B-02", 48, 48, []), detergent.Value, strict: true);
     }
 
     [Fact(DisplayName = "在庫を足すと、調整の受け払いが1行でき、在庫の数がその分ふえる(引当は0)")]
@@ -59,7 +59,7 @@ public sealed class StockTests : IAsyncLifetime
         var added = await Stock.AddStockAsync(" P0001 ", 24, "見本の入荷の代わり");
 
         Assert.True(added.IsSuccess, added.Error?.Message);
-        Assert.Equal(new StockAdded("P0001", "W01", "A-01", 24, 24), added.Value);
+        Assert.Equivalent(new StockAdded("P0001", "W01", "A-01", 24, 24, []), added.Value, strict: true);
 
         await using var db = _app.CreateDbContext();
         var level = await db.StockLevels.SingleAsync();
@@ -87,7 +87,7 @@ public sealed class StockTests : IAsyncLifetime
 
         var added = await Stock.AddStockAsync("P0001", 6);
 
-        Assert.Equal(new StockAdded("P0001", "W01", "A-01", 30, 30), added.Value);
+        Assert.Equivalent(new StockAdded("P0001", "W01", "A-01", 30, 30, []), added.Value, strict: true);
         await using var db = _app.CreateDbContext();
         Assert.Single(await db.StockLevels.ToListAsync());
         Assert.Equal(
@@ -107,8 +107,8 @@ public sealed class StockTests : IAsyncLifetime
         var second = await Stock.AddStockAsync("P0002", 5);
         var first = await Stock.AddStockAsync("P0001", 5);
 
-        Assert.Equal(new StockAdded("P0002", "W01", "B-01", 15, 15), second.Value);
-        Assert.Equal(new StockAdded("P0001", "W01", "A-01", 5, 5), first.Value);
+        Assert.Equivalent(new StockAdded("P0002", "W01", "B-01", 15, 15, []), second.Value, strict: true);
+        Assert.Equivalent(new StockAdded("P0001", "W01", "A-01", 5, 5, []), first.Value, strict: true);
         Assert.Equal(["P0001:A-01:5", "P0002:B-01:15"], await QuantitiesAsync());
     }
 
@@ -194,12 +194,12 @@ public sealed class StockTests : IAsyncLifetime
         await CreateWarehouseAsync("W01", "A-01");
         await AddAsync("P0001", 24);
 
-        // 引き当てる動きは、1-2 で作る。ここでは、DBの引当の数を、じかに入れる
+        // ここでは、DBの引当の数を、じかに入れる(受注で引き当てる動きは、AllocationTests で確かめる)
         await _app.ExecuteAsync("UPDATE stock_levels SET allocated_quantity = 10");
 
         var added = await Stock.AddStockAsync("P0001", 6);
 
-        Assert.Equal(new StockAdded("P0001", "W01", "A-01", 30, 20), added.Value);
+        Assert.Equivalent(new StockAdded("P0001", "W01", "A-01", 30, 20, []), added.Value, strict: true);
         await using var db = _app.CreateDbContext();
         var level = await db.StockLevels.SingleAsync();
         Assert.Equal((30, 10, 20), (level.Quantity, level.AllocatedQuantity, level.AvailableQuantity));

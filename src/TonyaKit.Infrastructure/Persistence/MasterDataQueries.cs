@@ -24,7 +24,7 @@ internal sealed class MasterDataQueries(IDbContextFactory<TonyaKitDbContext> con
         return await db.Products.AsNoTracking()
             .OrderBy(product => product.Code)
             .Select(product => new ProductOption(
-                product.Id, product.Code, product.Name, product.TaxCategory, product.UnitPrice))
+                product.Id, product.Code, product.Name, product.TaxCategory, product.UnitPrice, product.UnitsPerCase))
             .ToListAsync(cancellationToken);
     }
 
@@ -45,19 +45,58 @@ internal sealed class MasterDataQueries(IDbContextFactory<TonyaKitDbContext> con
             .SingleOrDefaultAsync(cancellationToken);
     }
 
-    public async Task<IReadOnlyDictionary<Guid, decimal>> GetUnitPricesAsync(
-        IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<ShipToOption>> ListShipTosAsync(
+        Guid customerId, CancellationToken cancellationToken = default)
     {
-        if (productIds.Count == 0)
-        {
-            return new Dictionary<Guid, decimal>();
-        }
-
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
 
-        return await db.Products.AsNoTracking()
-            .Where(product => productIds.Contains(product.Id))
-            .ToDictionaryAsync(product => product.Id, product => product.UnitPrice, cancellationToken);
+        // 名前が同じでも並びがゆれないように、Id でも並べる
+        return await db.ShipTos.AsNoTracking()
+            .Where(shipTo => shipTo.CustomerId == customerId)
+            .OrderBy(shipTo => shipTo.Name)
+            .ThenBy(shipTo => shipTo.Id)
+            .Select(shipTo => new ShipToOption(shipTo.Id, shipTo.Name, shipTo.Address))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<Guid?> FindShipToCustomerIdAsync(Guid shipToId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+
+        return await db.ShipTos.AsNoTracking()
+            .Where(shipTo => shipTo.Id == shipToId)
+            .Select(shipTo => (Guid?)shipTo.CustomerId)
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, ProductTerms>> GetProductTermsAsync(
+        Guid customerId, IReadOnlyCollection<Guid>? productIds, CancellationToken cancellationToken = default)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var products = db.Products.AsNoTracking();
+        if (productIds is not null)
+        {
+            products = products.Where(product => productIds.Contains(product.Id));
+        }
+
+        // 得意先ごとの単価は、得意先と商品の組み合わせごとに1つだけ(一意の索引)なので、多くても1つ
+        return await (
+            from product in products
+            join price in db.CustomerPrices.AsNoTracking().Where(price => price.CustomerId == customerId)
+                on product.Id equals price.ProductId into prices
+            from price in prices.DefaultIfEmpty()
+            select new
+            {
+                product.Id,
+                product.UnitPrice,
+                CustomerUnitPrice = price == null ? (decimal?)null : price.UnitPrice,
+                product.UnitsPerCase,
+            })
+            .ToDictionaryAsync(
+                product => product.Id,
+                product => new ProductTerms(product.UnitPrice, product.CustomerUnitPrice, product.UnitsPerCase),
+                cancellationToken);
     }
 
     public async Task<CompanyProfile?> FindCompanyProfileAsync(CancellationToken cancellationToken = default)
