@@ -194,6 +194,20 @@ internal sealed class TestApp : IAsyncDisposable
         return await Sales.ReturnAsync(new SaleReturnRequest(sale.Id, sale.SalesOrderVersion, requestLines), OfficeClerk);
     }
 
+    /// <summary>
+    /// 事務の画面の「赤黒で直す」と同じことをする:売上を開き、その版のまま、商品ごとに直した単価を入れて頼む。
+    /// </summary>
+    public async Task<Result<SaleReversed>> ReverseAsync(Guid saleId, params (string ProductCode, decimal UnitPrice)[] lines)
+    {
+        var sale = await Sales.FindAsync(saleId);
+        Assert.NotNull(sale);
+        var requestLines = lines
+            .Select(line => new SaleCorrectionRequestLine(
+                sale.Lines.Single(saleLine => saleLine.ProductCode == line.ProductCode).Id, line.UnitPrice))
+            .ToList();
+        return await Sales.ReverseAsync(new SaleReversalRequest(sale.Id, sale.SalesOrderVersion, requestLines), OfficeClerk);
+    }
+
     /// <summary>入力の明細を1行作る(商品は、見本のコードで選ぶ)。</summary>
     public async Task<SalesOrderDraftLine> LineAsync(string productCode, int quantity) =>
         new((await ProductAsync(productCode)).Id, quantity);

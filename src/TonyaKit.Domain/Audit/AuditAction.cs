@@ -23,4 +23,7 @@ public enum AuditAction
 
     /// <summary>返品(元の売上を指して、マイナスの売上を立てた)。</summary>
     Return = 7,
+
+    /// <summary>赤黒(元の売上を、取り消しの伝票と正しい伝票で直した)。</summary>
+    Reverse = 8,
 }

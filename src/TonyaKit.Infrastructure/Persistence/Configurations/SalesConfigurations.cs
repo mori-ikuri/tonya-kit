@@ -111,6 +111,9 @@ internal sealed class SaleConfiguration : IEntityTypeConfiguration<Sale>
     /// <summary>出荷1回につき、売上1件(DBの側の守り)。この一意の索引の名前。</summary>
     public const string ShipmentIndexName = "ix_sales_shipment_id";
 
+    /// <summary>1つの売上は、1回だけ赤黒で直せる(元の売上ごとに、赤は1つ。DBの側の守り)。この一意の索引の名前。</summary>
+    public const string ReversalIndexName = "ix_sales_reversal_of_original";
+
     public void Configure(EntityTypeBuilder<Sale> builder)
     {
         builder.HasKey(sale => sale.Id);
@@ -134,6 +137,11 @@ internal sealed class SaleConfiguration : IEntityTypeConfiguration<Sale>
             .WithMany()
             .HasForeignKey(sale => sale.OriginalSaleId)
             .OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(sale => sale.OriginalSaleId);
+        builder.HasIndex(sale => sale.OriginalSaleId, ReversalIndexName)
+            .IsUnique()
+            .HasFilter("kind = 'Reversal'")
+            .HasDatabaseName(ReversalIndexName);
         builder.HasOne<SalesOrder>()
             .WithMany()
             .HasForeignKey(sale => sale.SalesOrderId)

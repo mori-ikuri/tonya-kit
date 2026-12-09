@@ -279,6 +279,12 @@ internal sealed class EfUnitOfWork
             // 同じ出荷の売上を、ほかの人が先に立てていた(出荷1回につき、売上1件。DBの側でも守る)
             return ApplicationErrors.Conflict;
         }
+        catch (DbUpdateException exception)
+            when (IsUniqueViolationOf(exception, SaleConfiguration.ReversalIndexName))
+        {
+            // 同じ売上を、ほかの人が先に赤黒で直していた(1つの売上は、1回だけ赤黒で直せる。DBの側でも守る)
+            return ApplicationErrors.Conflict;
+        }
         catch (Exception exception) when (IsConcurrencyFailure(exception))
         {
             // 読み出したあとに、ほかの人が同じ行を変えて、先に保存していた。

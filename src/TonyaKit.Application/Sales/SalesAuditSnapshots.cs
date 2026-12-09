@@ -86,3 +86,10 @@ internal sealed record SaleLineSnapshot(
     decimal Amount,
     TaxCategory TaxCategory,
     Guid? OriginalLineId);
+
+/// <summary>監査の記録に残す、赤黒で足した2つの売上(赤と黒)。</summary>
+internal sealed record SaleReversalSnapshot(SaleSnapshot Reversal, SaleSnapshot Correction)
+{
+    public static SaleReversalSnapshot Of(SaleReversal reversal) =>
+        new(SaleSnapshot.Of(reversal.Reversal), SaleSnapshot.Of(reversal.Correction));
+}

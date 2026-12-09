@@ -10,7 +10,7 @@ namespace TonyaKit.Application.Sales;
 
 /// <summary>
 /// 売上のユースケース。売上は、出荷の確定で立つ(<see cref="ShipmentService"/>)。
-/// ここでは、売上と納品書を見ることと、売上を直すこと(返品)をする。
+/// ここでは、売上と納品書を見ることと、売上を直すこと(返品・赤黒)をする。
 /// 売上は足すだけで、直すときは、元の売上を指す新しい売上を足す。
 /// </summary>
 public sealed class SaleService(
@@ -129,6 +129,86 @@ public sealed class SaleService(
         }
 
         return new SaleReturned(sale.Id, sale.Number, reallocated);
+    }
+
+    /// <summary>
+    /// 赤黒で直す。元の売上を、赤(全部をマイナスにした取り消しの伝票)と黒(単価を直した正しい伝票)の2つの売上で直す。
+    /// 赤と黒の日付は、どちらも元の売上の日。伝票の番号は、どちらも今日(日本時間)の年月で採る。
+    /// 画面を開いたときの版(元の受注の版)から変わっていたら、何も変えずに「ぶつかった」を返す。
+    /// 赤・黒・監査の記録は、1回で保存する。
+    /// </summary>
+    public async Task<Result<SaleReversed>> ReverseAsync(
+        SaleReversalRequest request, Actor actor, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(actor);
+
+        await using var unitOfWork = unitOfWorkFactory.Begin();
+
+        var opened = await OpenOriginalAsync(unitOfWork, request.OriginalSaleId, request.Version, cancellationToken);
+        if (opened.IsFailure)
+        {
+            return opened.Error;
+        }
+
+        var (original, order, related) = opened.Value;
+        if (request.Lines.Select(line => line.OriginalLineId).Distinct().Count() != request.Lines.Count)
+        {
+            return SalesErrors.LineNotInOriginalSale;
+        }
+
+        var unitPrices = request.Lines
+            .Select(line => new SaleCorrectionLineInput(line.OriginalLineId, line.UnitPrice))
+            .ToList();
+
+        // 伝票の番号を採る前に、直せるかを確かめる(通らない赤黒で、番号を進めない)
+        var valid = Sale.ValidateReversal(original, related, unitPrices);
+        if (valid.IsFailure)
+        {
+            return valid.Error;
+        }
+
+        var now = clock.GetUtcNow();
+        var today = JapanCalendar.DateOf(now);
+        var settings = await unitOfWork.CompanySettings.FindAsync(cancellationToken);
+        var reversalNumber = DocumentNumber.Format(
+            DocumentNumber.SalePrefix, today, await numbers.NextAsync(DocumentKind.Sale, cancellationToken));
+        var correctionNumber = DocumentNumber.Format(
+            DocumentNumber.SalePrefix, today, await numbers.NextAsync(DocumentKind.Sale, cancellationToken));
+        var reversed = Sale.Reverse(
+            original,
+            related,
+            unitPrices,
+            (Guid.CreateVersion7(now), reversalNumber),
+            (Guid.CreateVersion7(now), correctionNumber),
+            settings?.RoundingMode ?? RoundingMode.Floor);
+        if (reversed.IsFailure)
+        {
+            return reversed.Error;
+        }
+
+        var (reversal, correction) = reversed.Value;
+        unitOfWork.Sales.Add(reversal);
+        unitOfWork.Sales.Add(correction);
+
+        // 同じ売上への返品と赤黒が、同時に通らないようにする
+        unitOfWork.SalesOrders.Touch(order);
+
+        unitOfWork.AuditLogs.Record(
+            actor,
+            now,
+            new AuditTarget(AuditTargetType.Sale, original.Id, original.Number),
+            AuditAction.Reverse,
+            SaleSnapshot.Of(original),
+            SaleReversalSnapshot.Of(reversed.Value));
+
+        var saved = await unitOfWork.SaveChangesAsync(cancellationToken);
+        if (saved.IsFailure)
+        {
+            return saved.Error;
+        }
+
+        return new SaleReversed(reversal.Id, reversal.Number, correction.Id, correction.Number);
     }
 
     /// <summary>

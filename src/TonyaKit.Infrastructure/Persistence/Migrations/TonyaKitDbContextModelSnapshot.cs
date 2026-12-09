@@ -804,6 +804,11 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_sales_shipment_id");
 
+                    b.HasIndex(new[] { "OriginalSaleId" }, "ix_sales_reversal_of_original")
+                        .IsUnique()
+                        .HasDatabaseName("ix_sales_reversal_of_original")
+                        .HasFilter("kind = 'Reversal'");
+
                     b.ToTable("sales", null, t =>
                         {
                             t.HasCheckConstraint("ck_sales_kind_links", "(kind = 'Shipment' AND shipment_id IS NOT NULL AND original_sale_id IS NULL) OR (kind <> 'Shipment' AND shipment_id IS NULL AND original_sale_id IS NOT NULL)");

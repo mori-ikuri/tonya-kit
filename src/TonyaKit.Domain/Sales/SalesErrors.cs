@@ -77,4 +77,16 @@ public static class SalesErrors
 
     public static readonly Error ReturnQuantityTooLarge =
         new("sale.return_quantity_too_large", "返す数が、売った数から返品済みの数を引いた数を超えています。");
+
+    public static readonly Error NotCorrectable =
+        new("sale.not_correctable", "赤黒で直せるのは、出荷の売上と、前に直した正しい伝票(黒)だけです。");
+
+    public static readonly Error AlreadyReversed =
+        new("sale.already_reversed", "この売上は、すでに赤黒で直してあります。直すときは、正しい伝票(黒)を直してください。");
+
+    public static readonly Error CorrectionAfterReturn =
+        new("sale.correction_after_return", "返品のある売上は、赤黒で直せません。");
+
+    public static readonly Error NothingToCorrect =
+        new("sale.nothing_to_correct", "単価が1つも変わっていません。");
 }

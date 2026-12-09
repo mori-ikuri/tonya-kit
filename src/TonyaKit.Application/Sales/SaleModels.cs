@@ -109,3 +109,13 @@ public sealed record SaleReturnRequestLine(Guid OriginalLineId, int Quantity, Qu
 
 /// <summary>返品を立てた結果。戻った在庫で、受注残を引き当て直した受注も返す。</summary>
 public sealed record SaleReturned(Guid SaleId, string Number, IReadOnlyList<ReallocatedOrder> Reallocated);
+
+/// <summary>赤黒の頼み。元の売上と、画面を開いたときの元の受注の版と、明細ごとの直した単価。</summary>
+public sealed record SaleReversalRequest(
+    Guid OriginalSaleId, RowVersion Version, IReadOnlyList<SaleCorrectionRequestLine> Lines);
+
+/// <summary>直す明細の1行。元の売上の明細と、直した単価(税抜)。渡さなかった明細は、元の単価のまま。</summary>
+public sealed record SaleCorrectionRequestLine(Guid OriginalLineId, decimal UnitPrice);
+
+/// <summary>赤黒で直した結果。赤(取り消しの伝票)と黒(正しい伝票)の Id と番号。</summary>
+public sealed record SaleReversed(Guid ReversalId, string ReversalNumber, Guid CorrectionId, string CorrectionNumber);

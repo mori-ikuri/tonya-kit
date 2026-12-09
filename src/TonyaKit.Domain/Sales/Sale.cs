@@ -241,6 +241,131 @@ public sealed class Sale
         return created.IsSuccess ? Result.Success() : created.Error;
     }
 
+    /// <summary>
+    /// 赤黒で直す。元の売上(出荷の売上か、前に直した黒)を、赤(取り消しの伝票)と黒(正しい伝票)の2つの売上で直す。
+    /// ・赤:元の明細を、全部マイナスにしたもの。金額は、元の明細の金額をそのままマイナスにする(元の売上と、ちょうど打ち消し合う)。
+    /// ・黒:数量は元のまま、単価を直したもの。金額は、数量 × 直した単価を、端数処理(<paramref name="roundingMode"/>)で丸める。
+    /// 赤と黒の日付は、どちらも元の売上の日(取引の年月日は変わらない)。得意先・受注・商品・税率の区分は、元の売上から写す。
+    /// 1つの売上は、1回だけ赤黒で直せる(もう一度直すときは、黒を直す)。返品のある売上は、赤黒で直せない。
+    /// </summary>
+    /// <param name="original">直す元の売上。</param>
+    /// <param name="relatedSales">元の売上を指している売上(これまでの返品・赤・黒)。</param>
+    /// <param name="unitPrices">直した単価(元の明細ごと)。渡さなかった明細は、元の単価のまま。</param>
+    /// <param name="reversal">赤の Id と番号。</param>
+    /// <param name="correction">黒の Id と番号。</param>
+    /// <param name="roundingMode">端数処理(会社の設定)。</param>
+    public static Result<SaleReversal> Reverse(
+        Sale original,
+        IReadOnlyCollection<Sale> relatedSales,
+        IReadOnlyList<SaleCorrectionLineInput> unitPrices,
+        (Guid Id, string Number) reversal,
+        (Guid Id, string Number) correction,
+        RoundingMode roundingMode)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+        ArgumentNullException.ThrowIfNull(relatedSales);
+        ArgumentNullException.ThrowIfNull(unitPrices);
+        ArgumentException.ThrowIfNullOrWhiteSpace(reversal.Number);
+        ArgumentException.ThrowIfNullOrWhiteSpace(correction.Number);
+        EnsureRelatedTo(original, relatedSales);
+
+        if (original.Kind is not (SaleKind.Shipment or SaleKind.Correction))
+        {
+            return SalesErrors.NotCorrectable;
+        }
+
+        if (relatedSales.Any(sale => sale.Kind == SaleKind.Reversal))
+        {
+            return SalesErrors.AlreadyReversed;
+        }
+
+        if (relatedSales.Any(sale => sale.Kind == SaleKind.Return))
+        {
+            return SalesErrors.CorrectionAfterReturn;
+        }
+
+        if (unitPrices.Select(line => line.OriginalLineId).Distinct().Count() != unitPrices.Count)
+        {
+            throw new ArgumentException("同じ明細を、2回渡しています。", nameof(unitPrices));
+        }
+
+        if (unitPrices.Any(input => original.Lines.All(line => line.Id != input.OriginalLineId)))
+        {
+            return SalesErrors.LineNotInOriginalSale;
+        }
+
+        if (unitPrices.Any(input => !UnitPriceRule.IsValid(input.UnitPrice)))
+        {
+            return SalesErrors.InvalidUnitPrice;
+        }
+
+        var newPrices = unitPrices.ToDictionary(line => line.OriginalLineId, line => line.UnitPrice);
+        if (original.Lines.All(line => newPrices.GetValueOrDefault(line.Id, line.UnitPrice) == line.UnitPrice))
+        {
+            return SalesErrors.NothingToCorrect;
+        }
+
+        var red = new Sale(
+            reversal.Id,
+            reversal.Number,
+            SaleKind.Reversal,
+            null,
+            original.Id,
+            original.SalesOrderId,
+            original.CustomerId,
+            original.SalesDate);
+        var black = new Sale(
+            correction.Id,
+            correction.Number,
+            SaleKind.Correction,
+            null,
+            original.Id,
+            original.SalesOrderId,
+            original.CustomerId,
+            original.SalesDate);
+        foreach (var line in original.Lines.OrderBy(line => line.LineNumber))
+        {
+            red._lines.Add(new SaleLine(
+                Guid.CreateVersion7(),
+                line.LineNumber,
+                line.ProductId,
+                -line.Quantity,
+                line.UnitPrice,
+                -line.Amount,
+                line.TaxCategory,
+                line.Id));
+
+            var unitPrice = newPrices.GetValueOrDefault(line.Id, line.UnitPrice);
+            black._lines.Add(new SaleLine(
+                Guid.CreateVersion7(),
+                line.LineNumber,
+                line.ProductId,
+                line.Quantity,
+                unitPrice,
+                YenRounding.Round(line.Quantity * unitPrice, roundingMode),
+                line.TaxCategory,
+                line.Id));
+        }
+
+        return new SaleReversal(red, black);
+    }
+
+    /// <summary>
+    /// 赤黒で直せるかを確かめる(<see cref="Reverse"/> と同じ決まり)。伝票の番号を採る前に確かめるために使う。
+    /// </summary>
+    public static Result ValidateReversal(
+        Sale original, IReadOnlyCollection<Sale> relatedSales, IReadOnlyList<SaleCorrectionLineInput> unitPrices)
+    {
+        var reversed = Reverse(
+            original,
+            relatedSales,
+            unitPrices,
+            (Guid.Empty, "(番号を採る前)"),
+            (Guid.Empty, "(番号を採る前)"),
+            RoundingMode.Floor);
+        return reversed.IsSuccess ? Result.Success() : reversed.Error;
+    }
+
     /// <summary>渡した「元の売上を指している売上」が、本当に元の売上を指しているかを確かめる(呼ぶ側のまちがいを止める)。</summary>
     private static void EnsureRelatedTo(Sale original, IReadOnlyCollection<Sale> relatedSales)
     {
@@ -253,3 +378,9 @@ public sealed class Sale
 
 /// <summary>返品の明細の入力。元の売上の明細と、返す数(バラ。1以上)。</summary>
 public readonly record struct SaleReturnLineInput(Guid OriginalLineId, int Quantity);
+
+/// <summary>赤黒の明細の入力。元の売上の明細と、直した単価(税抜。0以上で、小数は2桁まで)。</summary>
+public readonly record struct SaleCorrectionLineInput(Guid OriginalLineId, decimal UnitPrice);
+
+/// <summary>赤黒で直した結果。赤(取り消しの伝票)と黒(正しい伝票)。</summary>
+public sealed record SaleReversal(Sale Reversal, Sale Correction);
