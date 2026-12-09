@@ -39,6 +39,7 @@ internal sealed class CustomerConfiguration : IEntityTypeConfiguration<Customer>
         builder.Property(customer => customer.Id).ValueGeneratedNever();
         builder.Property(customer => customer.Code).HasMaxLength(20);
         builder.Property(customer => customer.Name).HasMaxLength(200);
+        builder.Property(customer => customer.BillingAddress).HasMaxLength(Customer.BillingAddressMaxLength);
         builder.Property(customer => customer.BillingMethod).HasConversion<string>().HasMaxLength(20);
         builder.Property(customer => customer.ClosingDay).HasConversion(DayOfMonthConverter);
 

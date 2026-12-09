@@ -560,6 +560,11 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<string>("BillingAddress")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("billing_address");
+
                     b.Property<string>("BillingMethod")
                         .IsRequired()
                         .HasMaxLength(20)

@@ -184,6 +184,34 @@ public sealed class SampleDataTests
                 """));
     }
 
+    [Fact(DisplayName = "期1-2までに作ったDB(請求先の住所の無い見本の得意先)に、見本の請求先の住所を入れる。入っている住所は書き換えない")]
+    public async Task Seeding_fills_billing_addresses_of_customers_from_before_phase_1_3()
+    {
+        await using var app = new TestApp();
+        await app.PrepareDatabaseAsync();
+
+        // 期1-2までに作ったDBの形にする:請求先の住所が無い。得意先Bだけは、人が別の住所を入れてある
+        await app.ExecuteAsync(
+            """
+            UPDATE customers SET billing_address = NULL WHERE code IN ('C0001', 'C0003');
+            UPDATE customers SET billing_address = '〒000-0000 架空県みなも市本町9-9' WHERE code = 'C0002';
+            """);
+
+        await app.PrepareDatabaseAsync();
+
+        Assert.Equal(
+            [
+                "C0001:〒000-0000 架空県みなも市東町1-1",
+                "C0002:〒000-0000 架空県みなも市本町9-9",
+                "C0003:〒000-0000 架空県みなも市西口3-8",
+            ],
+            await app.QueryStringsAsync(
+                """
+                SELECT code || ':' || coalesce(billing_address, '-')
+                FROM customers WHERE code IN ('C0001', 'C0002', 'C0003') ORDER BY code
+                """));
+    }
+
     [Theory(DisplayName = "見本の利用者は、役のとおりのアプリにだけ入れる")]
     [InlineData(SampleAccounts.Office, AppKind.Office)]
     [InlineData(SampleAccounts.Admin, AppKind.Office)]
