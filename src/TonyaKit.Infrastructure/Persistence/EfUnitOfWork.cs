@@ -3,16 +3,19 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using TonyaKit.Application;
 using TonyaKit.Application.Audit;
+using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
 using TonyaKit.Application.Inventory;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Audit;
+using TonyaKit.Domain.Billing;
 using TonyaKit.Domain.Documents;
 using TonyaKit.Domain.Inventory;
 using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
+using TonyaKit.Domain.Tax;
 using TonyaKit.Infrastructure.Persistence.Configurations;
 
 namespace TonyaKit.Infrastructure.Persistence;
@@ -29,6 +32,7 @@ internal sealed class EfUnitOfWork
         ISalesOrderRepository,
         IShipmentRepository,
         ISaleRepository,
+        IInvoiceRepository,
         ICompanySettingsRepository,
         IStockRepository,
         IStoredDocumentRepository,
@@ -43,7 +47,19 @@ internal sealed class EfUnitOfWork
         typeof(StockMovement),
         typeof(Sale),
         typeof(SaleLine),
+        typeof(InvoiceLine),
+        typeof(InvoiceTaxSummary),
     ];
+
+    /// <summary>
+    /// 取り消すときだけ書き換えられる行と、書き換えてよい項目(請求書は状態と取り消した時刻、入れた売上は取り消しの印)。
+    /// ほかの項目の書き換えと、行の削除はできない(DBのトリガーも断る)。
+    /// </summary>
+    private static readonly Dictionary<Type, HashSet<string>> CancelOnlyTypes = new()
+    {
+        [typeof(Invoice)] = [nameof(Invoice.Status), nameof(Invoice.CancelledAt)],
+        [typeof(InvoiceSale)] = [nameof(InvoiceSale.IsCancelled)],
+    };
 
     private readonly TonyaKitDbContext db;
 
@@ -58,6 +74,8 @@ internal sealed class EfUnitOfWork
     public IShipmentRepository Shipments => this;
 
     public ISaleRepository Sales => this;
+
+    public IInvoiceRepository Invoices => this;
 
     public ICompanySettingsRepository CompanySettings => this;
 
@@ -146,6 +164,16 @@ internal sealed class EfUnitOfWork
         return await db.Sales.SingleOrDefaultAsync(sale => sale.Id == id, cancellationToken);
     }
 
+    async Task<IReadOnlyList<Sale>> ISaleRepository.ListAsync(
+        IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Sales
+            .Where(sale => ids.Contains(sale.Id))
+            .OrderBy(sale => sale.Id)
+            .ToListAsync(cancellationToken);
+    }
+
     // 主キーは時刻順のUUID(版7)なので、主キーの順が、立てた順になる
     async Task<IReadOnlyList<Sale>> ISaleRepository.ListByOriginalAsync(
         Guid originalSaleId, CancellationToken cancellationToken)
@@ -158,6 +186,82 @@ internal sealed class EfUnitOfWork
     }
 
     void ISaleRepository.Add(Sale sale) => db.Sales.Add(sale);
+
+    async Task<InvoiceNumberCounter> IInvoiceRepository.GetNumberCounterAsync(CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.InvoiceNumberCounters
+                .SingleOrDefaultAsync(counter => counter.Id == InvoiceNumberCounter.SingletonId, cancellationToken)
+            ?? throw new InvalidOperationException("請求書の番号の行がありません。DBの準備(マイグレーション)を確かめてください。");
+    }
+
+    // 行・税率ごとの合計・入れた売上も、いっしょに読み出す(請求書の一部)
+    async Task<Invoice?> IInvoiceRepository.FindAsync(Guid id, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Invoices.SingleOrDefaultAsync(invoice => invoice.Id == id, cancellationToken);
+    }
+
+    async Task<bool> IInvoiceRepository.HasIssuedClosingInvoiceAsync(
+        Guid customerId, DateOnly closingDate, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Invoices.AnyAsync(
+            invoice => invoice.CustomerId == customerId
+                && invoice.ClosingDate == closingDate
+                && invoice.BillingMethod == BillingMethod.Closing
+                && invoice.Status == InvoiceStatus.Issued,
+            cancellationToken);
+    }
+
+    async Task<IReadOnlyList<Sale>> IInvoiceRepository.ListUninvoicedSalesAsync(
+        Guid customerId, DateOnly upTo, Guid? ignoringInvoiceId, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        var sales = await db.Sales
+            .Where(sale => sale.CustomerId == customerId
+                && sale.SalesDate <= upTo
+                && !db.Invoices.Any(invoice => invoice.Id != ignoringInvoiceId
+                    && invoice.Sales.Any(link => link.SaleId == sale.Id && !link.IsCancelled)))
+            .ToListAsync(cancellationToken);
+        return sales.OrderBy(sale => sale.SalesDate).ThenBy(sale => sale.Number, StringComparer.Ordinal).ToList();
+    }
+
+    async Task<bool> IInvoiceRepository.IsInvoicedAsync(Guid saleId, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Invoices.AnyAsync(
+            invoice => invoice.Sales.Any(link => link.SaleId == saleId && !link.IsCancelled), cancellationToken);
+    }
+
+    async Task<Customer?> IInvoiceRepository.FindCustomerAsync(Guid customerId, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Customers.SingleOrDefaultAsync(customer => customer.Id == customerId, cancellationToken);
+    }
+
+    async Task<IReadOnlyDictionary<Guid, InvoiceProduct>> IInvoiceRepository.GetProductsAsync(
+        IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Products
+            .Where(product => productIds.Contains(product.Id))
+            .Select(product => new { product.Id, product.Code, product.Name })
+            .ToDictionaryAsync(
+                product => product.Id, product => new InvoiceProduct(product.Code, product.Name), cancellationToken);
+    }
+
+    async Task<TaxRateTable> IInvoiceRepository.LoadTaxRatesAsync(CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return new TaxRateTable(await db.TaxRates.AsNoTracking().ToListAsync(cancellationToken));
+    }
+
+    void IInvoiceRepository.Add(Invoice invoice) => db.Invoices.Add(invoice);
+
+    // 版の中身は、請求書の行の xmin。取り消すと、請求書の行が書き換わるので、版が進む
+    RowVersion IInvoiceRepository.VersionOf(Invoice invoice) =>
+        new(db.Entry(invoice).Property<uint>(ConfigurationExtensions.VersionPropertyName).CurrentValue);
 
     // 会社の設定は1件だけ持つ(MasterDataQueries と同じ選び方にする)
     async Task<CompanySettings?> ICompanySettingsRepository.FindAsync(CancellationToken cancellationToken)
@@ -248,6 +352,7 @@ internal sealed class EfUnitOfWork
         TouchOrdersWhoseLinesChanged();
         TouchShipmentsWhoseLinesChanged();
         EnsureAppendOnlyRowsAreOnlyAdded();
+        EnsureCancelOnlyRowsAreOnlyCancelled();
 
         try
         {
@@ -283,6 +388,24 @@ internal sealed class EfUnitOfWork
             when (IsUniqueViolationOf(exception, SaleConfiguration.ReversalIndexName))
         {
             // 同じ売上を、ほかの人が先に赤黒で直していた(1つの売上は、1回だけ赤黒で直せる。DBの側でも守る)
+            return ApplicationErrors.Conflict;
+        }
+        catch (DbUpdateException exception)
+            when (IsUniqueViolationOf(exception, InvoiceConfiguration.ActiveSaleIndexName))
+        {
+            // 同じ売上を、ほかの人が先に、別の請求書に入れていた(同じ売上は、取り消していない2枚の請求書に入らない。DBの側でも守る)
+            return ApplicationErrors.Conflict;
+        }
+        catch (DbUpdateException exception)
+            when (IsUniqueViolationOf(exception, InvoiceConfiguration.IssuedClosingIndexName))
+        {
+            // 同じ得意先・同じ締めの日の請求書を、ほかの人が先に出していた(DBの側でも、取り消していないものは1枚だけ)
+            return ApplicationErrors.Conflict;
+        }
+        catch (DbUpdateException exception)
+            when (IsUniqueViolationOf(exception, InvoiceConfiguration.NumberIndexName))
+        {
+            // 請求書の番号は、番号の行を進めて採るので、ふつうは重ならない(重なったら、何も保存せずに「ぶつかった」にする)
             return ApplicationErrors.Conflict;
         }
         catch (Exception exception) when (IsConcurrencyFailure(exception))
@@ -339,7 +462,7 @@ internal sealed class EfUnitOfWork
         && postgres.ConstraintName == indexName;
 
     /// <summary>
-    /// 足すだけの表(監査の記録・保存した書類と版・受け払い・売上と明細)の行を、書き換えたり消したりしようとしていたら、
+    /// 足すだけの表(監査の記録・保存した書類と版・受け払い・売上と明細・請求書の行と税率ごとの合計)の行を、書き換えたり消したりしようとしていたら、
     /// 保存の前に止める。DBのトリガーも断るが、プログラムのまちがいは、ここで早めに見つける。
     /// </summary>
     private void EnsureAppendOnlyRowsAreOnlyAdded()
@@ -350,7 +473,36 @@ internal sealed class EfUnitOfWork
         if (changed)
         {
             throw new InvalidOperationException(
-                "監査の記録・保存した書類・受け払い・売上は、足すだけです。書き換えと削除はできません。");
+                "監査の記録・保存した書類・受け払い・売上・請求書の行と税率ごとの合計は、足すだけです。書き換えと削除はできません。");
+        }
+    }
+
+    /// <summary>
+    /// 発行した請求書と、入れた売上の行は、取り消すときだけ書き換える(決めた項目だけ)。消すことはできない。
+    /// ほかの書き換えや削除をしようとしていたら、保存の前に止める。DBのトリガーも断るが、プログラムのまちがいは、ここで早めに見つける。
+    /// </summary>
+    private void EnsureCancelOnlyRowsAreOnlyCancelled()
+    {
+        foreach (var entry in db.ChangeTracker.Entries())
+        {
+            if (!CancelOnlyTypes.TryGetValue(entry.Metadata.ClrType, out var cancellable))
+            {
+                continue;
+            }
+
+            var allowed = entry.State switch
+            {
+                EntityState.Deleted => false,
+                EntityState.Modified => entry.Properties
+                    .Where(property => property.IsModified)
+                    .All(property => cancellable.Contains(property.Metadata.Name)),
+                _ => true,
+            };
+            if (!allowed)
+            {
+                throw new InvalidOperationException(
+                    "発行した請求書は、取り消すほかは、書き換えと削除ができません。直すときは、取り消して出し直します。");
+            }
         }
     }
 

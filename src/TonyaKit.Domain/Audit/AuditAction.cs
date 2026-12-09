@@ -26,4 +26,7 @@ public enum AuditAction
 
     /// <summary>赤黒(元の売上を、取り消しの伝票と正しい伝票で直した)。</summary>
     Reverse = 8,
+
+    /// <summary>発行(請求書を出した)。</summary>
+    Issue = 9,
 }

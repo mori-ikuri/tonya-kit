@@ -1,0 +1,351 @@
+using TonyaKit.Application.Audit;
+using TonyaKit.Domain;
+using TonyaKit.Domain.Audit;
+using TonyaKit.Domain.Billing;
+using TonyaKit.Domain.MasterData;
+using TonyaKit.Domain.Sales;
+
+namespace TonyaKit.Application.Billing;
+
+/// <summary>
+/// 請求のユースケース。締めの請求書と都度請求の請求書を出す・取り消す・取り消して出し直す。
+/// 請求書の番号は、発行と同じ作業のまとまりで、番号の行を進めて採る(欠番を作らない。docs/05 §7)。
+/// 発行と取り消しは、監査の記録といっしょに行う。
+/// </summary>
+public sealed class InvoiceService(
+    IUnitOfWorkFactory unitOfWorkFactory,
+    IInvoiceQueries queries,
+    TimeProvider clock)
+{
+    /// <summary>締め請求の得意先ごとの、締めの見込み(今日までに来た、いちばん新しい締めの日)。</summary>
+    public Task<IReadOnlyList<ClosingTarget>> ListClosingTargetsAsync(CancellationToken cancellationToken = default) =>
+        queries.ListClosingTargetsAsync(JapanCalendar.DateOf(clock.GetUtcNow()), cancellationToken);
+
+    /// <summary>都度請求の得意先の、まだ請求していない売上。</summary>
+    public Task<IReadOnlyList<UninvoicedSale>> ListPerSaleTargetsAsync(CancellationToken cancellationToken = default) =>
+        queries.ListPerSaleTargetsAsync(cancellationToken);
+
+    /// <summary>請求書の一覧(新しい順)。</summary>
+    public Task<IReadOnlyList<InvoiceSummary>> ListAsync(CancellationToken cancellationToken = default) =>
+        queries.ListAsync(cancellationToken);
+
+    /// <summary>請求書の中身(行・税率ごとの合計・出し直しの履歴)。無ければ null。</summary>
+    public Task<InvoiceDetail?> FindAsync(Guid id, CancellationToken cancellationToken = default) =>
+        queries.FindAsync(id, cancellationToken);
+
+    /// <summary>
+    /// 締めの請求書を出す。締めの日までの、まだ請求していない売上(前の期間の残りも含む)を、まとめて1枚にする。
+    /// 画面で見ていた売上と、いまの売上が違えば、何も出さずに「ぶつかった」を返す。
+    /// </summary>
+    public async Task<Result<InvoiceIssued>> IssueClosingAsync(
+        ClosingInvoiceRequest request, Actor actor, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(actor);
+
+        await using var unitOfWork = unitOfWorkFactory.Begin();
+        var customer = await unitOfWork.Invoices.FindCustomerAsync(request.CustomerId, cancellationToken);
+        if (customer is null)
+        {
+            return ApplicationErrors.CustomerNotFound;
+        }
+
+        var period = ClosingPeriodOf(customer, request.ClosingDate);
+        if (period.IsFailure)
+        {
+            return period.Error;
+        }
+
+        if (await unitOfWork.Invoices.HasIssuedClosingInvoiceAsync(customer.Id, request.ClosingDate, cancellationToken))
+        {
+            return BillingErrors.ClosingAlreadyIssued;
+        }
+
+        var sales = await unitOfWork.Invoices.ListUninvoicedSalesAsync(customer.Id, request.ClosingDate, null, cancellationToken);
+        if (!sales.Select(sale => sale.Id).ToHashSet().SetEquals(request.ExpectedSaleIds))
+        {
+            return ApplicationErrors.Conflict;
+        }
+
+        var now = clock.GetUtcNow();
+        var issued = await IssueAsync(unitOfWork, customer, period.Value, sales, null, now, cancellationToken);
+        if (issued.IsFailure)
+        {
+            return issued.Error;
+        }
+
+        RecordIssue(unitOfWork, actor, now, issued.Value);
+        var saved = await unitOfWork.SaveChangesAsync(cancellationToken);
+        if (saved.IsFailure)
+        {
+            return saved.Error;
+        }
+
+        return new InvoiceIssued(issued.Value.Id, issued.Value.Number);
+    }
+
+    /// <summary>都度請求の請求書を出す(売上1件につき1枚。返品・赤・黒の売上も、それぞれ1枚)。</summary>
+    public async Task<Result<InvoiceIssued>> IssuePerSaleAsync(
+        PerSaleInvoiceRequest request, Actor actor, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(actor);
+
+        await using var unitOfWork = unitOfWorkFactory.Begin();
+        var sale = await unitOfWork.Sales.FindAsync(request.SaleId, cancellationToken);
+        if (sale is null)
+        {
+            return ApplicationErrors.SaleNotFound;
+        }
+
+        var customer = await unitOfWork.Invoices.FindCustomerAsync(sale.CustomerId, cancellationToken);
+        if (customer is null)
+        {
+            return ApplicationErrors.CustomerNotFound;
+        }
+
+        if (customer.BillingMethod != BillingMethod.PerSale)
+        {
+            return BillingErrors.NotPerSaleCustomer;
+        }
+
+        if (await unitOfWork.Invoices.IsInvoicedAsync(sale.Id, cancellationToken))
+        {
+            return BillingErrors.SaleAlreadyInvoiced;
+        }
+
+        var now = clock.GetUtcNow();
+        var issued = await IssueAsync(unitOfWork, customer, null, [sale], null, now, cancellationToken);
+        if (issued.IsFailure)
+        {
+            return issued.Error;
+        }
+
+        RecordIssue(unitOfWork, actor, now, issued.Value);
+        var saved = await unitOfWork.SaveChangesAsync(cancellationToken);
+        if (saved.IsFailure)
+        {
+            return saved.Error;
+        }
+
+        return new InvoiceIssued(issued.Value.Id, issued.Value.Number);
+    }
+
+    /// <summary>
+    /// 請求書を取り消す。中身と番号は残る。入れていた売上は、まだ請求していない売上に戻る(次に出す請求書に入る)。
+    /// 画面で読み出したあとに、ほかの人が取り消していたら、何も変えずに「ぶつかった」を返す。
+    /// </summary>
+    public async Task<Result<InvoiceCancelled>> CancelAsync(
+        InvoiceCancelRequest request, Actor actor, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(actor);
+
+        await using var unitOfWork = unitOfWorkFactory.Begin();
+        var opened = await OpenAsync(unitOfWork, request.InvoiceId, request.Version, cancellationToken);
+        if (opened.IsFailure)
+        {
+            return opened.Error;
+        }
+
+        var invoice = opened.Value;
+        var now = clock.GetUtcNow();
+        var cancelled = Cancel(unitOfWork, actor, now, invoice);
+        if (cancelled.IsFailure)
+        {
+            return cancelled.Error;
+        }
+
+        var saved = await unitOfWork.SaveChangesAsync(cancellationToken);
+        if (saved.IsFailure)
+        {
+            return saved.Error;
+        }
+
+        return new InvoiceCancelled(invoice.Id, invoice.Number);
+    }
+
+    /// <summary>
+    /// 請求書を取り消して、出し直す(1つの作業のまとまりで。どちらも残る)。
+    /// 出し直した請求書は、前の請求書を指し、締め請求なら同じ締めの日までの、都度請求なら同じ売上の、いまの中身で出す。
+    /// 画面で読み出したあとに、ほかの人が取り消していたら、何も変えずに「ぶつかった」を返す。
+    /// </summary>
+    public async Task<Result<InvoiceReissued>> ReissueAsync(
+        InvoiceReissueRequest request, Actor actor, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(actor);
+
+        await using var unitOfWork = unitOfWorkFactory.Begin();
+        var opened = await OpenAsync(unitOfWork, request.InvoiceId, request.Version, cancellationToken);
+        if (opened.IsFailure)
+        {
+            return opened.Error;
+        }
+
+        var previous = opened.Value;
+        if (previous.Status == InvoiceStatus.Cancelled)
+        {
+            return BillingErrors.AlreadyCancelled;
+        }
+
+        var customer = await unitOfWork.Invoices.FindCustomerAsync(previous.CustomerId, cancellationToken)
+            ?? throw new InvalidOperationException("請求書の得意先が見つかりません。");
+
+        // 出し直しは、前の請求書と同じ形で出す(得意先の請求の形が、その後に変わっていたら出せない)
+        ClosingPeriod? period = null;
+        IReadOnlyList<Sale> sales;
+        if (previous.BillingMethod == BillingMethod.Closing)
+        {
+            var closing = ClosingPeriodOf(customer, previous.ClosingDate!.Value);
+            if (closing.IsFailure)
+            {
+                return closing.Error;
+            }
+
+            period = closing.Value;
+            sales = await unitOfWork.Invoices.ListUninvoicedSalesAsync(
+                customer.Id, closing.Value.ClosingDate, previous.Id, cancellationToken);
+        }
+        else
+        {
+            if (customer.BillingMethod != BillingMethod.PerSale)
+            {
+                return BillingErrors.NotPerSaleCustomer;
+            }
+
+            sales = await unitOfWork.Sales.ListAsync(previous.Sales.Select(sale => sale.SaleId).ToList(), cancellationToken);
+        }
+
+        var now = clock.GetUtcNow();
+        var cancelled = Cancel(unitOfWork, actor, now, previous);
+        if (cancelled.IsFailure)
+        {
+            return cancelled.Error;
+        }
+
+        var issued = await IssueAsync(unitOfWork, customer, period, sales, previous.Id, now, cancellationToken);
+        if (issued.IsFailure)
+        {
+            return issued.Error;
+        }
+
+        RecordIssue(unitOfWork, actor, now, issued.Value);
+        var saved = await unitOfWork.SaveChangesAsync(cancellationToken);
+        if (saved.IsFailure)
+        {
+            return saved.Error;
+        }
+
+        return new InvoiceReissued(
+            new InvoiceCancelled(previous.Id, previous.Number),
+            new InvoiceIssued(issued.Value.Id, issued.Value.Number));
+    }
+
+    /// <summary>得意先の締日と締めの日から、締めの期間を出す。締め請求でなければ失敗。</summary>
+    private static Result<ClosingPeriod> ClosingPeriodOf(Customer customer, DateOnly closingDate)
+    {
+        if (customer.BillingMethod != BillingMethod.Closing || customer.ClosingDay is not { } closingDay)
+        {
+            return BillingErrors.NotClosingCustomer;
+        }
+
+        return ClosingPeriod.Of(closingDay, closingDate);
+    }
+
+    /// <summary>請求書を読み出し、画面で読み出したときの版と比べる。違えば「ぶつかった」。</summary>
+    private static async Task<Result<Invoice>> OpenAsync(
+        IUnitOfWork unitOfWork, Guid invoiceId, RowVersion version, CancellationToken cancellationToken)
+    {
+        var invoice = await unitOfWork.Invoices.FindAsync(invoiceId, cancellationToken);
+        if (invoice is null)
+        {
+            return ApplicationErrors.InvoiceNotFound;
+        }
+
+        if (unitOfWork.Invoices.VersionOf(invoice) != version)
+        {
+            return ApplicationErrors.Conflict;
+        }
+
+        return invoice;
+    }
+
+    /// <summary>
+    /// 請求書を発行して、作業のまとまりに足す(保存は呼ぶ側)。会社の設定・元の売上・商品・税率を読み、番号の行を進めて番号を採る。
+    /// 発行が通らなければ、保存しないので、番号も進まない。
+    /// </summary>
+    private static async Task<Result<Invoice>> IssueAsync(
+        IUnitOfWork unitOfWork,
+        Customer customer,
+        ClosingPeriod? period,
+        IReadOnlyList<Sale> sales,
+        Guid? replacesInvoiceId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        // 会社の設定が無ければ、登録番号も無いので、請求書は出せない
+        var settings = await unitOfWork.CompanySettings.FindAsync(cancellationToken);
+        if (settings is null)
+        {
+            return BillingErrors.RegistrationNumberRequired;
+        }
+
+        var originalIds = sales
+            .Where(sale => sale.OriginalSaleId is not null)
+            .Select(sale => sale.OriginalSaleId!.Value)
+            .Distinct()
+            .ToList();
+        var originals = originalIds.Count == 0
+            ? new Dictionary<Guid, Sale>()
+            : (await unitOfWork.Sales.ListAsync(originalIds, cancellationToken)).ToDictionary(sale => sale.Id);
+        var productIds = sales.SelectMany(sale => sale.Lines).Select(line => line.ProductId).Distinct().ToList();
+        var products = await unitOfWork.Invoices.GetProductsAsync(productIds, cancellationToken);
+        var taxRates = await unitOfWork.Invoices.LoadTaxRatesAsync(cancellationToken);
+        var counter = await unitOfWork.Invoices.GetNumberCounterAsync(cancellationToken);
+
+        // 回収の期日は、締め請求は締めの日から、都度請求は請求の日から数える
+        var today = JapanCalendar.DateOf(now);
+        var dueDate = customer.CollectionDue.DueDateFrom(period?.ClosingDate ?? today);
+        var number = DocumentNumber.Format(DocumentNumber.InvoicePrefix, today, counter.Next());
+        var issued = Invoice.Issue(
+            Guid.CreateVersion7(now),
+            number,
+            new InvoiceInput(
+                new InvoiceIssuer(settings.CompanyName, settings.Address, settings.Phone, settings.RegistrationNumber),
+                new InvoiceRecipient(customer.Id, customer.Name, customer.BillingAddress, customer.BillingMethod),
+                today,
+                period,
+                dueDate,
+                settings.RoundingMode,
+                now,
+                replacesInvoiceId),
+            new InvoiceSource(sales, originals, products, taxRates));
+        if (issued.IsFailure)
+        {
+            return issued.Error;
+        }
+
+        unitOfWork.Invoices.Add(issued.Value);
+        return issued.Value;
+    }
+
+    /// <summary>請求書を取り消し、監査の記録を足す(保存は呼ぶ側)。</summary>
+    private static Result Cancel(IUnitOfWork unitOfWork, Actor actor, DateTimeOffset now, Invoice invoice)
+    {
+        var before = InvoiceSnapshot.Of(invoice);
+        var cancelled = invoice.Cancel(now);
+        if (cancelled.IsFailure)
+        {
+            return cancelled.Error;
+        }
+
+        unitOfWork.AuditLogs.Record(actor, now, TargetOf(invoice), AuditAction.Cancel, before, InvoiceSnapshot.Of(invoice));
+        return Result.Success();
+    }
+
+    private static void RecordIssue(IUnitOfWork unitOfWork, Actor actor, DateTimeOffset now, Invoice invoice) =>
+        unitOfWork.AuditLogs.Record(actor, now, TargetOf(invoice), AuditAction.Issue, null, InvoiceSnapshot.Of(invoice));
+
+    private static AuditTarget TargetOf(Invoice invoice) => new(AuditTargetType.Invoice, invoice.Id, invoice.Number);
+}

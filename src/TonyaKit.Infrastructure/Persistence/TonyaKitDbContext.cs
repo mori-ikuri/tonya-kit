@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using TonyaKit.Domain.Audit;
+using TonyaKit.Domain.Billing;
 using TonyaKit.Domain.Documents;
 using TonyaKit.Domain.Inventory;
 using TonyaKit.Domain.MasterData;
@@ -52,6 +53,11 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
     public DbSet<Sale> Sales => Set<Sale>();
 
     public DbSet<TaxRate> TaxRates => Set<TaxRate>();
+
+    public DbSet<Invoice> Invoices => Set<Invoice>();
+
+    /// <summary>請求書の番号の行(1行だけ)。</summary>
+    public DbSet<InvoiceNumberCounter> InvoiceNumberCounters => Set<InvoiceNumberCounter>();
 
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 

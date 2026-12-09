@@ -251,6 +251,158 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                     b.ToTable("audit_logs", (string)null);
                 });
 
+            modelBuilder.Entity("TonyaKit.Domain.Billing.Invoice", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("BillingAddress")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("billing_address");
+
+                    b.Property<string>("BillingMethod")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("billing_method");
+
+                    b.Property<DateTimeOffset?>("CancelledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cancelled_at");
+
+                    b.Property<DateOnly?>("ClosingDate")
+                        .HasColumnType("date")
+                        .HasColumnName("closing_date");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<string>("CustomerName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("customer_name");
+
+                    b.Property<DateOnly>("DueDate")
+                        .HasColumnType("date")
+                        .HasColumnName("due_date");
+
+                    b.Property<DateOnly>("IssueDate")
+                        .HasColumnType("date")
+                        .HasColumnName("issue_date");
+
+                    b.Property<DateTimeOffset>("IssuedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("issued_at");
+
+                    b.Property<string>("IssuerAddress")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("issuer_address");
+
+                    b.Property<string>("IssuerName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("issuer_name");
+
+                    b.Property<string>("IssuerPhone")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("issuer_phone");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("number");
+
+                    b.Property<DateOnly?>("PeriodStart")
+                        .HasColumnType("date")
+                        .HasColumnName("period_start");
+
+                    b.Property<string>("RegistrationNumber")
+                        .IsRequired()
+                        .HasMaxLength(14)
+                        .HasColumnType("character varying(14)")
+                        .HasColumnName("registration_number");
+
+                    b.Property<Guid?>("ReplacesInvoiceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("replaces_invoice_id");
+
+                    b.Property<string>("RoundingMode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("rounding_mode");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("pk_invoices");
+
+                    b.HasIndex("CustomerId")
+                        .HasDatabaseName("ix_invoices_customer_id");
+
+                    b.HasIndex("Number")
+                        .IsUnique()
+                        .HasDatabaseName("ix_invoices_number");
+
+                    b.HasIndex("ReplacesInvoiceId")
+                        .HasDatabaseName("ix_invoices_replaces_invoice_id");
+
+                    b.HasIndex(new[] { "CustomerId", "ClosingDate" }, "ix_invoices_issued_closing")
+                        .IsUnique()
+                        .HasDatabaseName("ix_invoices_issued_closing")
+                        .HasFilter("status = 'Issued' AND billing_method = 'Closing'");
+
+                    b.ToTable("invoices", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_invoices_cancelled", "(status = 'Issued' AND cancelled_at IS NULL) OR (status = 'Cancelled' AND cancelled_at IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_invoices_period", "(billing_method = 'Closing' AND closing_date IS NOT NULL AND period_start IS NOT NULL) OR (billing_method = 'PerSale' AND closing_date IS NULL AND period_start IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.Billing.InvoiceNumberCounter", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<long>("LastSerial")
+                        .HasColumnType("bigint")
+                        .HasColumnName("last_serial");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("pk_invoice_number_counters");
+
+                    b.ToTable("invoice_number_counters", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_invoice_number_counters_single_row", "id = 1");
+                        });
+                });
+
             modelBuilder.Entity("TonyaKit.Domain.Documents.StoredDocument", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1154,6 +1306,216 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_user_tokens_users_user_id");
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.Billing.Invoice", b =>
+                {
+                    b.HasOne("TonyaKit.Domain.MasterData.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_invoices_customers_customer_id");
+
+                    b.HasOne("TonyaKit.Domain.Billing.Invoice", null)
+                        .WithMany()
+                        .HasForeignKey("ReplacesInvoiceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_invoices_invoices_replaces_invoice_id");
+
+                    b.OwnsMany("TonyaKit.Domain.Billing.InvoiceLine", "Lines", b1 =>
+                        {
+                            b1.Property<Guid>("Id")
+                                .HasColumnType("uuid")
+                                .HasColumnName("id");
+
+                            b1.Property<decimal>("Amount")
+                                .HasPrecision(20)
+                                .HasColumnType("numeric(20,0)")
+                                .HasColumnName("amount");
+
+                            b1.Property<Guid>("InvoiceId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("invoice_id");
+
+                            b1.Property<int>("LineNumber")
+                                .HasColumnType("integer")
+                                .HasColumnName("line_number");
+
+                            b1.Property<string>("OriginalSaleNumber")
+                                .HasMaxLength(20)
+                                .HasColumnType("character varying(20)")
+                                .HasColumnName("original_sale_number");
+
+                            b1.Property<DateOnly?>("OriginalSalesDate")
+                                .HasColumnType("date")
+                                .HasColumnName("original_sales_date");
+
+                            b1.Property<string>("ProductCode")
+                                .IsRequired()
+                                .HasMaxLength(20)
+                                .HasColumnType("character varying(20)")
+                                .HasColumnName("product_code");
+
+                            b1.Property<string>("ProductName")
+                                .IsRequired()
+                                .HasMaxLength(200)
+                                .HasColumnType("character varying(200)")
+                                .HasColumnName("product_name");
+
+                            b1.Property<int>("Quantity")
+                                .HasColumnType("integer")
+                                .HasColumnName("quantity");
+
+                            b1.Property<Guid>("SaleId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("sale_id");
+
+                            b1.Property<string>("SaleKind")
+                                .IsRequired()
+                                .HasMaxLength(20)
+                                .HasColumnType("character varying(20)")
+                                .HasColumnName("sale_kind");
+
+                            b1.Property<string>("SaleNumber")
+                                .IsRequired()
+                                .HasMaxLength(20)
+                                .HasColumnType("character varying(20)")
+                                .HasColumnName("sale_number");
+
+                            b1.Property<DateOnly>("SalesDate")
+                                .HasColumnType("date")
+                                .HasColumnName("sales_date");
+
+                            b1.Property<string>("TaxCategory")
+                                .IsRequired()
+                                .HasMaxLength(20)
+                                .HasColumnType("character varying(20)")
+                                .HasColumnName("tax_category");
+
+                            b1.Property<decimal>("TaxPercent")
+                                .HasPrecision(5, 2)
+                                .HasColumnType("numeric(5,2)")
+                                .HasColumnName("tax_percent");
+
+                            b1.Property<decimal>("UnitPrice")
+                                .HasPrecision(12, 2)
+                                .HasColumnType("numeric(12,2)")
+                                .HasColumnName("unit_price");
+
+                            b1.HasKey("Id")
+                                .HasName("pk_invoice_lines");
+
+                            b1.HasIndex("SaleId")
+                                .HasDatabaseName("ix_invoice_lines_sale_id");
+
+                            b1.HasIndex("InvoiceId", "LineNumber")
+                                .IsUnique()
+                                .HasDatabaseName("ix_invoice_lines_invoice_id_line_number");
+
+                            b1.ToTable("invoice_lines", (string)null);
+
+                            b1.WithOwner()
+                                .HasForeignKey("InvoiceId")
+                                .HasConstraintName("fk_invoice_lines_invoices_invoice_id");
+
+                            b1.HasOne("TonyaKit.Domain.Sales.Sale", null)
+                                .WithMany()
+                                .HasForeignKey("SaleId")
+                                .OnDelete(DeleteBehavior.Restrict)
+                                .IsRequired()
+                                .HasConstraintName("fk_invoice_lines_sales_sale_id");
+                        });
+
+                    b.OwnsMany("TonyaKit.Domain.Billing.InvoiceSale", "Sales", b1 =>
+                        {
+                            b1.Property<Guid>("InvoiceId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("invoice_id");
+
+                            b1.Property<Guid>("SaleId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("sale_id");
+
+                            b1.Property<bool>("IsCancelled")
+                                .HasColumnType("boolean")
+                                .HasColumnName("is_cancelled");
+
+                            b1.HasKey("InvoiceId", "SaleId")
+                                .HasName("pk_invoice_sales");
+
+                            b1.HasIndex("SaleId")
+                                .HasDatabaseName("ix_invoice_sales_sale_id");
+
+                            b1.HasIndex(new[] { "SaleId" }, "ix_invoice_sales_active_sale")
+                                .IsUnique()
+                                .HasDatabaseName("ix_invoice_sales_active_sale")
+                                .HasFilter("NOT is_cancelled");
+
+                            b1.ToTable("invoice_sales", (string)null);
+
+                            b1.WithOwner()
+                                .HasForeignKey("InvoiceId")
+                                .HasConstraintName("fk_invoice_sales_invoices_invoice_id");
+
+                            b1.HasOne("TonyaKit.Domain.Sales.Sale", null)
+                                .WithMany()
+                                .HasForeignKey("SaleId")
+                                .OnDelete(DeleteBehavior.Restrict)
+                                .IsRequired()
+                                .HasConstraintName("fk_invoice_sales_sales_sale_id");
+                        });
+
+                    b.OwnsMany("TonyaKit.Domain.Billing.InvoiceTaxSummary", "TaxSummaries", b1 =>
+                        {
+                            b1.Property<Guid>("Id")
+                                .HasColumnType("uuid")
+                                .HasColumnName("id");
+
+                            b1.Property<Guid>("InvoiceId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("invoice_id");
+
+                            b1.Property<decimal>("TaxAmount")
+                                .HasPrecision(20)
+                                .HasColumnType("numeric(20,0)")
+                                .HasColumnName("tax_amount");
+
+                            b1.Property<string>("TaxCategory")
+                                .IsRequired()
+                                .HasMaxLength(20)
+                                .HasColumnType("character varying(20)")
+                                .HasColumnName("tax_category");
+
+                            b1.Property<decimal>("TaxPercent")
+                                .HasPrecision(5, 2)
+                                .HasColumnType("numeric(5,2)")
+                                .HasColumnName("tax_percent");
+
+                            b1.Property<decimal>("TaxableAmount")
+                                .HasPrecision(20)
+                                .HasColumnType("numeric(20,0)")
+                                .HasColumnName("taxable_amount");
+
+                            b1.HasKey("Id")
+                                .HasName("pk_invoice_tax_summaries");
+
+                            b1.HasIndex("InvoiceId", "TaxCategory", "TaxPercent")
+                                .IsUnique()
+                                .HasDatabaseName("ix_invoice_tax_summaries_invoice_id_tax_category_tax_percent");
+
+                            b1.ToTable("invoice_tax_summaries", (string)null);
+
+                            b1.WithOwner()
+                                .HasForeignKey("InvoiceId")
+                                .HasConstraintName("fk_invoice_tax_summaries_invoices_invoice_id");
+                        });
+
+                    b.Navigation("Lines");
+
+                    b.Navigation("Sales");
+
+                    b.Navigation("TaxSummaries");
                 });
 
             modelBuilder.Entity("TonyaKit.Domain.Documents.StoredDocumentVersion", b =>

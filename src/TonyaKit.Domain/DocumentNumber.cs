@@ -17,6 +17,9 @@ public static class DocumentNumber
     /// <summary>売上(Sale)の頭。</summary>
     public const string SalePrefix = "SA";
 
+    /// <summary>請求書(Invoice)の頭。請求書の連番だけは、DBのシーケンスではなく、番号の行で採る(欠番を作らない)。</summary>
+    public const string InvoicePrefix = "IV";
+
     public static string Format(string prefix, DateOnly date, long serial)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prefix);

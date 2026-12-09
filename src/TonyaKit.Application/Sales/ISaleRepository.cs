@@ -12,6 +12,9 @@ public interface ISaleRepository
     /// <summary>売上を、明細つきで読み出す。なければ null。</summary>
     Task<Sale?> FindAsync(Guid id, CancellationToken cancellationToken = default);
 
+    /// <summary>売上を、明細つきで、まとめて読み出す(請求書で、返品・赤・黒の元の売上を読むときに使う)。無い売上は入らない。</summary>
+    Task<IReadOnlyList<Sale>> ListAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default);
+
     /// <summary>元の売上を指している売上(返品・赤・黒)を、明細つきで、立てた順に読み出す。</summary>
     Task<IReadOnlyList<Sale>> ListByOriginalAsync(Guid originalSaleId, CancellationToken cancellationToken = default);
 

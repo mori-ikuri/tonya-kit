@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using TonyaKit.Application;
 using TonyaKit.Application.Auth;
+using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
@@ -133,6 +134,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<IMasterDataQueries, MasterDataQueries>();
         services.AddSingleton<ITaxRateQueries, TaxRateQueries>();
         services.AddSingleton<IStoredDocumentQueries, StoredDocumentQueries>();
+        services.AddSingleton<IInvoiceQueries, InvoiceQueries>();
         services.AddSingleton<IDocumentNumberSequence, DocumentNumberSequence>();
         services.AddSingleton<IPartnerDirectory, PartnerDirectory>();
 

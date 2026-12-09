@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using TonyaKit.Application;
+using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
 using TonyaKit.Application.Inventory;
 using TonyaKit.Application.MasterData;
@@ -71,6 +72,9 @@ internal sealed class TestApp : IAsyncDisposable
 
     /// <summary>売上と納品書(見るだけ)。</summary>
     public SaleService Sales => Get<SaleService>();
+
+    /// <summary>請求書(締め・都度・取り消し・出し直し)。</summary>
+    public InvoiceService Invoices => Get<InvoiceService>();
 
     public PartnerOrderService PartnerOrders => Get<PartnerOrderService>();
 

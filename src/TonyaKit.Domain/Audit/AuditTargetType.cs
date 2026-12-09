@@ -17,4 +17,7 @@ public enum AuditTargetType
 
     /// <summary>売上。</summary>
     Sale = 5,
+
+    /// <summary>請求書。</summary>
+    Invoice = 6,
 }

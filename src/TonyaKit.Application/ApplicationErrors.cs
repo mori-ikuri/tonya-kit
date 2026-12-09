@@ -11,6 +11,9 @@ public static class ApplicationErrors
     public static readonly Error SaleNotFound =
         new("sale.not_found", "売上が見つかりません。");
 
+    public static readonly Error InvoiceNotFound =
+        new("invoice.not_found", "請求書が見つかりません。");
+
     public static readonly Error ShipmentNotFound =
         new("shipment.not_found", "出荷が見つかりません。");
 
