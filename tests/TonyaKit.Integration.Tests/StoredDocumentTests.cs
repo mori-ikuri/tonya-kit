@@ -352,9 +352,10 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         var saved = await StoreAsync(Upload());
 
         // 書類の口(IStoredDocumentRepository)には、足す操作しか無い。ここでは、中の DbContext をじかに使って、まちがいを作る
+        // (作業のまとまりを作る前に読む。作ったあとは、トランザクションの外の読み出しを、見張りが止める)
         var db = _app.CreateDbContext();
-        await using var unitOfWork = new EfUnitOfWork(db);
         var document = await db.StoredDocuments.SingleAsync();
+        await using var unitOfWork = new EfUnitOfWork(db);
         var version = Assert.Single(document.Versions);
         switch (change)
         {

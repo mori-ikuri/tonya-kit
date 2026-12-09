@@ -22,8 +22,9 @@ namespace TonyaKit.Infrastructure.Persistence;
 /// はじめてDBを読むときに、REPEATABLE READ のトランザクションを始め、保存でコミットする。
 /// だから、いくつもの表を読んでから決める操作も、どの表も同じ時点の中身で読む(読んでいる途中の、ほかの人の保存は混ざらない)。
 /// 読んだあとに、ほかの人が同じ行を変えて先に保存していたら、保存のときにDBが断るので、「ぶつかった」を返す。
+/// 文は、どれもトランザクションの中で走らせる(外で走ったら、<see cref="UnitOfWorkTransactionGuard"/> がその場で止める)。
 /// </summary>
-internal sealed class EfUnitOfWork(TonyaKitDbContext db)
+internal sealed class EfUnitOfWork
     : IUnitOfWork,
         ISalesOrderRepository,
         IShipmentRepository,
@@ -36,6 +37,14 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     /// <summary>足すだけの表の行。足すことはできるが、書き換えと削除はできない(DBのトリガーも断る)。</summary>
     private static readonly HashSet<Type> AppendOnlyTypes =
         [typeof(AuditLog), typeof(StoredDocument), typeof(StoredDocumentVersion), typeof(StockMovement)];
+
+    private readonly TonyaKitDbContext db;
+
+    public EfUnitOfWork(TonyaKitDbContext db)
+    {
+        this.db = db;
+        db.RequiresTransaction = true;
+    }
 
     public ISalesOrderRepository SalesOrders => this;
 
@@ -235,10 +244,11 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
             // 同じ出荷の売上を、ほかの人が先に立てていた(出荷1回につき、売上1件。DBの側でも守る)
             return ApplicationErrors.Conflict;
         }
-        catch (Exception exception) when (IsSerializationFailure(exception))
+        catch (Exception exception) when (IsConcurrencyFailure(exception))
         {
             // 読み出したあとに、ほかの人が同じ行を変えて、先に保存していた。
-            // 読み出しを、はじめの読み出しの時点にそろえているので、その行を書き換えようとすると、DBが断る(SQLSTATE 40001)
+            // 読み出しを、はじめの読み出しの時点にそろえているので、その行を書き換えようとすると、DBが断る(SQLSTATE 40001)。
+            // 2人が、互いの書いている行を待ち合ったときも、DBが片方を断る(デッドロック。SQLSTATE 40P01)
             return ApplicationErrors.Conflict;
         }
     }
@@ -259,15 +269,21 @@ internal sealed class EfUnitOfWork(TonyaKitDbContext db)
     }
 
     /// <summary>
-    /// 保存が、DBに「同時に変えられた」(SQLSTATE 40001。読み出したあとに、ほかの人が同じ行を変えていた)で断られたか。
+    /// 保存が、ほかの人の同時の保存のために、DBに断られたか。次の2つを選ぶ。
+    /// ・「同時に変えられた」(SQLSTATE 40001。読み出したあとに、ほかの人が同じ行を変えていた)
+    /// ・デッドロック(SQLSTATE 40P01。2人が、互いの書いている行を待ち合ったので、DBが片方を断った)
+    /// どちらも、少しあとにやり直せば通るかもしれない失敗なので、「ぶつかった」として返す。
     /// Npgsql の既定の実行の仕方は、この失敗を「一時的な失敗」として InvalidOperationException で包むので、中までたどって見る。
     /// DBの断りだけを選ぶ(Domain の守りの例外は、DBの断りを含まないので、ここでは選ばれない)。
     /// </summary>
-    private static bool IsSerializationFailure(Exception exception)
+    internal static bool IsConcurrencyFailure(Exception exception)
     {
         for (var current = exception; current is not null; current = current.InnerException)
         {
-            if (current is PostgresException { SqlState: PostgresErrorCodes.SerializationFailure })
+            if (current is PostgresException
+                {
+                    SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected,
+                })
             {
                 return true;
             }

@@ -299,9 +299,10 @@ public sealed class StockTests : IAsyncLifetime
         var before = await MovementsAsync();
 
         // 在庫の口(IStockRepository)には、受け払いを直す・消す操作は無い。ここでは、中の DbContext をじかに使って、まちがいを作る
+        // (作業のまとまりを作る前に読む。作ったあとは、トランザクションの外の読み出しを、見張りが止める)
         var db = _app.CreateDbContext();
-        await using var unitOfWork = new EfUnitOfWork(db);
         var movement = await db.StockMovements.SingleAsync();
+        await using var unitOfWork = new EfUnitOfWork(db);
         if (delete)
         {
             db.StockMovements.Remove(movement);

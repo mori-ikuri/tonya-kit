@@ -18,6 +18,12 @@ namespace TonyaKit.Infrastructure.Persistence;
 internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> options)
     : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>(options)
 {
+    /// <summary>
+    /// 作業のまとまりの DbContext か。そうなら、文は、どれもトランザクションの中で走らせる
+    /// (外で走ったら、<see cref="UnitOfWorkTransactionGuard"/> がその場で止める)。
+    /// </summary>
+    public bool RequiresTransaction { get; set; }
+
     public DbSet<CompanySettings> CompanySettings => Set<CompanySettings>();
 
     public DbSet<Customer> Customers => Set<Customer>();

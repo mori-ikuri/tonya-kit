@@ -186,9 +186,10 @@ public sealed class AuditLogTests : IAsyncLifetime
         await _app.ConfirmAsync(await _app.SaveDraftAsync("C0001", ("P0001", 24)));
 
         // 記録の口(IAuditLogRepository)には、足す操作しか無い。ここでは、中の DbContext をじかに使って、まちがいを作る
+        // (作業のまとまりを作る前に読む。作ったあとは、トランザクションの外の読み出しを、見張りが止める)
         var db = _app.CreateDbContext();
-        await using var unitOfWork = new EfUnitOfWork(db);
         var log = await db.AuditLogs.SingleAsync();
+        await using var unitOfWork = new EfUnitOfWork(db);
         if (delete)
         {
             db.AuditLogs.Remove(log);
