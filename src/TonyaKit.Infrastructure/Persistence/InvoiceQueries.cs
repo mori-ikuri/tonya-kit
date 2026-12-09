@@ -122,6 +122,7 @@ internal sealed class InvoiceQueries(IDbContextFactory<TonyaKitDbContext> contex
             invoice.BillingAddress,
             invoice.IssuedAt,
             invoice.CancelledAt,
+            invoice.CopyDocumentId,
             invoice.Lines
                 .Select(line => new InvoiceDetailLine(
                     line.LineNumber,

@@ -1,5 +1,6 @@
 using TonyaKit.Application;
 using TonyaKit.Infrastructure;
+using TonyaKit.Office;
 using TonyaKit.Office.Components;
 using TonyaKit.Web.Shared;
 
@@ -23,5 +24,6 @@ app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()
     .AddAdditionalAssemblies(typeof(AppProfile).Assembly);
 app.MapTonyaKitSignOut();
+app.MapInvoiceCopy();
 
 app.Run();

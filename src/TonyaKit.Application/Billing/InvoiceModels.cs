@@ -49,7 +49,10 @@ public sealed record InvoiceSummary(
     string CustomerName,
     decimal TotalAmount);
 
-/// <summary>請求書の中身。Version は、取り消しと出し直しのときに、そのまま渡す(ぶつかりを見つけるため)。</summary>
+/// <summary>
+/// 請求書の中身。Version は、取り消しと出し直しのときに、そのまま渡す(ぶつかりを見つけるため)。
+/// CopyDocumentId は、書類の保存に入れた写し(手順8のあいだに出した請求書だけ、無いことがある)。
+/// </summary>
 public sealed record InvoiceDetail(
     Guid Id,
     string Number,
@@ -65,6 +68,7 @@ public sealed record InvoiceDetail(
     string? BillingAddress,
     DateTimeOffset IssuedAt,
     DateTimeOffset? CancelledAt,
+    Guid? CopyDocumentId,
     IReadOnlyList<InvoiceDetailLine> Lines,
     IReadOnlyList<InvoiceDetailTax> TaxSummaries,
     IReadOnlyList<InvoiceHistoryEntry> History)

@@ -1,7 +1,9 @@
 using TonyaKit.Application.Audit;
+using TonyaKit.Application.Documents;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Audit;
 using TonyaKit.Domain.Billing;
+using TonyaKit.Domain.Documents;
 using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
 
@@ -11,10 +13,13 @@ namespace TonyaKit.Application.Billing;
 /// 請求のユースケース。締めの請求書と都度請求の請求書を出す・取り消す・取り消して出し直す。
 /// 請求書の番号は、発行と同じ作業のまとまりで、番号の行を進めて採る(欠番を作らない。docs/05 §7)。
 /// 発行と取り消しは、監査の記録といっしょに行う。
+/// 発行した請求書の写し(描き出したファイル)は、発行と同じ作業のまとまりで、書類の保存(種類は請求書)に入れる。
 /// </summary>
 public sealed class InvoiceService(
     IUnitOfWorkFactory unitOfWorkFactory,
     IInvoiceQueries queries,
+    IInvoiceRenderer renderer,
+    IFileStore fileStore,
     TimeProvider clock)
 {
     /// <summary>締め請求の得意先ごとの、締めの見込み(今日までに来た、いちばん新しい締めの日)。</summary>
@@ -68,7 +73,7 @@ public sealed class InvoiceService(
         }
 
         var now = clock.GetUtcNow();
-        var issued = await IssueAsync(unitOfWork, customer, period.Value, sales, null, now, cancellationToken);
+        var issued = await IssueAsync(unitOfWork, actor, customer, period.Value, sales, null, now, cancellationToken);
         if (issued.IsFailure)
         {
             return issued.Error;
@@ -115,7 +120,7 @@ public sealed class InvoiceService(
         }
 
         var now = clock.GetUtcNow();
-        var issued = await IssueAsync(unitOfWork, customer, null, [sale], null, now, cancellationToken);
+        var issued = await IssueAsync(unitOfWork, actor, customer, null, [sale], null, now, cancellationToken);
         if (issued.IsFailure)
         {
             return issued.Error;
@@ -224,7 +229,7 @@ public sealed class InvoiceService(
             return cancelled.Error;
         }
 
-        var issued = await IssueAsync(unitOfWork, customer, period, sales, previous.Id, now, cancellationToken);
+        var issued = await IssueAsync(unitOfWork, actor, customer, period, sales, previous.Id, now, cancellationToken);
         if (issued.IsFailure)
         {
             return issued.Error;
@@ -272,11 +277,13 @@ public sealed class InvoiceService(
     }
 
     /// <summary>
-    /// 請求書を発行して、作業のまとまりに足す(保存は呼ぶ側)。会社の設定・元の売上・商品・税率を読み、番号の行を進めて番号を採る。
-    /// 発行が通らなければ、保存しないので、番号も進まない。
+    /// 請求書を発行して、写しといっしょに、作業のまとまりに足す(保存は呼ぶ側)。
+    /// 会社の設定・元の売上・商品・税率を読み、番号の行を進めて番号を採る。
+    /// 発行が通らなければ、保存しないので、番号も進まない(写しのファイルだけが置かれることはある。どの版からも指されない)。
     /// </summary>
-    private static async Task<Result<Invoice>> IssueAsync(
+    private async Task<Result<Invoice>> IssueAsync(
         IUnitOfWork unitOfWork,
+        Actor actor,
         Customer customer,
         ClosingPeriod? period,
         IReadOnlyList<Sale> sales,
@@ -326,8 +333,31 @@ public sealed class InvoiceService(
             return issued.Error;
         }
 
-        unitOfWork.Invoices.Add(issued.Value);
-        return issued.Value;
+        // 写し:発行した中身を描き出し、書類の保存に入れる(取引の年月日は請求の日、金額は請求の金額、取引先は宛名)
+        var invoice = issued.Value;
+        var copy = renderer.Render(invoice);
+        var stored = await StoredDocumentWriter.AddAsync(
+            unitOfWork,
+            fileStore,
+            new StoredDocumentUpload(
+                StoredDocumentType.Invoice,
+                invoice.IssueDate,
+                invoice.TotalAmount,
+                invoice.CustomerName,
+                copy.FileName,
+                copy.ContentType,
+                copy.Content),
+            actor,
+            now,
+            cancellationToken);
+        if (stored.IsFailure)
+        {
+            return stored.Error;
+        }
+
+        invoice.AttachCopy(stored.Value.Id);
+        unitOfWork.Invoices.Add(invoice);
+        return invoice;
     }
 
     /// <summary>請求書を取り消し、監査の記録を足す(保存は呼ぶ側)。</summary>

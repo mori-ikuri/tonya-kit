@@ -381,6 +381,7 @@ public sealed class InvoiceTests : IAsyncLifetime
         Assert.Equal(BillingErrors.RegistrationNumberRequired, noRegistration.Error);
         Assert.Empty(await _app.Invoices.ListAsync());
         Assert.Equal(["0"], await _app.QueryStringsAsync("SELECT last_serial::text FROM invoice_number_counters"));
+        Assert.Empty(await _app.QueryStringsAsync("SELECT id::text FROM stored_documents"));
 
         var first = await IssueClosingAsync("C0001", January20);
         _app.Clock.Advance(TimeSpan.FromMinutes(1));
@@ -531,6 +532,7 @@ public sealed class InvoiceTests : IAsyncLifetime
     [InlineData("UPDATE invoices SET customer_name = '書き換え'", "発行した請求書は")]
     [InlineData("UPDATE invoices SET status = 'Cancelled', cancelled_at = now(), due_date = due_date + 1", "発行した請求書は")]
     [InlineData("UPDATE invoices SET number = number", "発行した請求書は")]
+    [InlineData("UPDATE invoices SET copy_document_id = NULL", "発行した請求書は")]
     [InlineData("DELETE FROM invoices", "発行した請求書は")]
     [InlineData("TRUNCATE invoices CASCADE", "できません")]
     [InlineData("UPDATE invoice_lines SET amount = 0", "足すだけの表")]
@@ -583,6 +585,7 @@ public sealed class InvoiceTests : IAsyncLifetime
     [InlineData("行の金額を書き換える", "足すだけ")]
     [InlineData("税率ごとの合計を書き換える", "足すだけ")]
     [InlineData("入れた売上を外す", "取り消すほか")]
+    [InlineData("写しを付け直す", "取り消すほか")]
     [InlineData("請求書を消す", "足すだけ")]
     public async Task Unit_of_work_refuses_to_change_issued_invoices(string change, string message)
     {
@@ -609,6 +612,9 @@ public sealed class InvoiceTests : IAsyncLifetime
                 break;
             case "入れた売上を外す":
                 db.Entry(invoice.Sales[0]).State = EntityState.Deleted;
+                break;
+            case "写しを付け直す":
+                db.Entry(invoice).Property(entry => entry.CopyDocumentId).CurrentValue = Guid.CreateVersion7();
                 break;
             default:
                 // 請求書を消すと、行と税率ごとの合計もいっしょに消える(足すだけの守りが先に止める)

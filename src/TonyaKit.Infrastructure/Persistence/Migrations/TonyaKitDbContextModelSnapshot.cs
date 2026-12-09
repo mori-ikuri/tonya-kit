@@ -276,6 +276,10 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasColumnType("date")
                         .HasColumnName("closing_date");
 
+                    b.Property<Guid?>("CopyDocumentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("copy_document_id");
+
                     b.Property<Guid>("CustomerId")
                         .HasColumnType("uuid")
                         .HasColumnName("customer_id");
@@ -354,6 +358,10 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_invoices");
+
+                    b.HasIndex("CopyDocumentId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_invoices_copy_document_id");
 
                     b.HasIndex("CustomerId")
                         .HasDatabaseName("ix_invoices_customer_id");
@@ -1310,6 +1318,12 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("TonyaKit.Domain.Billing.Invoice", b =>
                 {
+                    b.HasOne("TonyaKit.Domain.Documents.StoredDocument", null)
+                        .WithMany()
+                        .HasForeignKey("CopyDocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_invoices_stored_documents_copy_document_id");
+
                     b.HasOne("TonyaKit.Domain.MasterData.Customer", null)
                         .WithMany()
                         .HasForeignKey("CustomerId")

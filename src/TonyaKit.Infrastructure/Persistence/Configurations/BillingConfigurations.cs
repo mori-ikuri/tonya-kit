@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using TonyaKit.Domain.Billing;
+using TonyaKit.Domain.Documents;
 using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
 
@@ -64,6 +65,13 @@ internal sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
             .WithMany()
             .HasForeignKey(invoice => invoice.ReplacesInvoiceId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        // 写しは、書類の保存に入れた書類を指す(写し1つは、請求書1枚だけのもの。書類は消せないので、指す先は無くならない)
+        builder.HasOne<StoredDocument>()
+            .WithMany()
+            .HasForeignKey(invoice => invoice.CopyDocumentId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(invoice => invoice.CopyDocumentId).IsUnique();
         builder.UseXminAsConcurrencyToken();
 
         // 行・税率ごとの合計・入れた売上は、請求書といっしょに読み書きする(請求書の一部として扱う)

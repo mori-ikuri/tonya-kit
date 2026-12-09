@@ -251,6 +251,23 @@ public class InvoiceTests
         Assert.Equal(cancelledAt, invoice.CancelledAt);
     }
 
+    [Fact(DisplayName = "写しは、発行するときに1回だけ付ける(付け直せない)")]
+    public void Copy_is_attached_once()
+    {
+        var (sales, originals) = JanuarySales();
+        var invoice = Invoice.Issue(Guid.CreateVersion7(), "IV-2701-0001", ClosingInput(), Source(sales, originals)).Value;
+        var copyId = Guid.CreateVersion7();
+        Assert.Null(invoice.CopyDocumentId);
+
+        invoice.AttachCopy(copyId);
+
+        Assert.Equal(copyId, invoice.CopyDocumentId);
+        Assert.Throws<InvalidOperationException>(() => invoice.AttachCopy(Guid.CreateVersion7()));
+        Assert.Equal(copyId, invoice.CopyDocumentId);
+        Assert.Throws<ArgumentException>(
+            () => Invoice.Issue(Guid.CreateVersion7(), "IV-2701-0002", ClosingInput(), Source(sales, originals)).Value.AttachCopy(Guid.Empty));
+    }
+
     [Fact(DisplayName = "出し直した請求書は、取り消した前の請求書を指す")]
     public void Reissued_invoice_points_to_the_cancelled_one()
     {
