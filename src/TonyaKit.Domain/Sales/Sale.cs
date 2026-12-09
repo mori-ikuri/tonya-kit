@@ -126,4 +126,130 @@ public sealed class Sale
 
         return sale;
     }
+
+    /// <summary>
+    /// 返品の売上を作る。元の売上(出荷の売上か、赤黒の黒)を指し、返す明細ごとに、マイナスの数量と金額の行を立てる。
+    /// 売上の日は、返品の日。得意先・受注・商品・単価・税率の区分は、元の売上から写す。
+    /// 金額は、返す数 × 元の単価を、端数処理(<paramref name="roundingMode"/>)で丸めて、マイナスにしたもの。
+    /// 返せる数は、元の明細の数から、これまでに返した数を引いた数まで。赤黒で取り消した売上からは、返品できない。
+    /// </summary>
+    /// <param name="original">返す元の売上。</param>
+    /// <param name="relatedSales">元の売上を指している売上(これまでの返品・赤・黒)。</param>
+    /// <param name="lines">返す明細と数(バラ)。数が0の明細は、呼ぶ側で除いて渡す。</param>
+    /// <param name="returnedOn">返品の日(日本時間の日付)。</param>
+    /// <param name="id">返品の売上の Id。</param>
+    /// <param name="number">返品の売上の番号(SA)。</param>
+    /// <param name="roundingMode">端数処理(会社の設定)。</param>
+    public static Result<Sale> CreateReturn(
+        Sale original,
+        IReadOnlyCollection<Sale> relatedSales,
+        IReadOnlyList<SaleReturnLineInput> lines,
+        DateOnly returnedOn,
+        Guid id,
+        string number,
+        RoundingMode roundingMode)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+        ArgumentNullException.ThrowIfNull(relatedSales);
+        ArgumentNullException.ThrowIfNull(lines);
+        ArgumentException.ThrowIfNullOrWhiteSpace(number);
+        EnsureRelatedTo(original, relatedSales);
+
+        if (original.Kind is not (SaleKind.Shipment or SaleKind.Correction))
+        {
+            return SalesErrors.NotReturnable;
+        }
+
+        if (relatedSales.Any(sale => sale.Kind == SaleKind.Reversal))
+        {
+            return SalesErrors.ReturnAfterReversal;
+        }
+
+        if (returnedOn < original.SalesDate)
+        {
+            return SalesErrors.ReturnDateBeforeSalesDate;
+        }
+
+        if (lines.Count == 0)
+        {
+            return SalesErrors.NoReturnLines;
+        }
+
+        if (lines.Select(line => line.OriginalLineId).Distinct().Count() != lines.Count)
+        {
+            throw new ArgumentException("同じ明細を、2回渡しています。", nameof(lines));
+        }
+
+        var quantities = lines.ToDictionary(line => line.OriginalLineId, line => line.Quantity);
+
+        var sale = new Sale(
+            id, number, SaleKind.Return, null, original.Id, original.SalesOrderId, original.CustomerId, returnedOn);
+        var returnedLines = relatedSales
+            .Where(related => related.Kind == SaleKind.Return)
+            .SelectMany(related => related.Lines)
+            .ToList();
+        foreach (var originalLine in original.Lines.OrderBy(line => line.LineNumber))
+        {
+            if (!quantities.TryGetValue(originalLine.Id, out var quantity))
+            {
+                continue;
+            }
+
+            if (quantity < 1)
+            {
+                return SalesErrors.InvalidQuantity;
+            }
+
+            // 返品の明細の数量は、マイナスで持つ
+            var returned = -returnedLines.Where(line => line.OriginalLineId == originalLine.Id).Sum(line => line.Quantity);
+            if (quantity > originalLine.Quantity - returned)
+            {
+                return SalesErrors.ReturnQuantityTooLarge;
+            }
+
+            var amount = YenRounding.Round(quantity * originalLine.UnitPrice, roundingMode);
+            sale._lines.Add(new SaleLine(
+                Guid.CreateVersion7(),
+                sale._lines.Count + 1,
+                originalLine.ProductId,
+                -quantity,
+                originalLine.UnitPrice,
+                -amount,
+                originalLine.TaxCategory,
+                originalLine.Id));
+        }
+
+        // 元の売上に無い明細を指していた(古い画面など)
+        if (sale._lines.Count != lines.Count)
+        {
+            return SalesErrors.LineNotInOriginalSale;
+        }
+
+        return sale;
+    }
+
+    /// <summary>
+    /// 返品を立てられるかを確かめる(<see cref="CreateReturn"/> と同じ決まり)。伝票の番号を採る前に確かめるために使う。
+    /// </summary>
+    public static Result ValidateReturn(
+        Sale original,
+        IReadOnlyCollection<Sale> relatedSales,
+        IReadOnlyList<SaleReturnLineInput> lines,
+        DateOnly returnedOn)
+    {
+        var created = CreateReturn(original, relatedSales, lines, returnedOn, Guid.Empty, "(番号を採る前)", RoundingMode.Floor);
+        return created.IsSuccess ? Result.Success() : created.Error;
+    }
+
+    /// <summary>渡した「元の売上を指している売上」が、本当に元の売上を指しているかを確かめる(呼ぶ側のまちがいを止める)。</summary>
+    private static void EnsureRelatedTo(Sale original, IReadOnlyCollection<Sale> relatedSales)
+    {
+        if (relatedSales.Any(sale => sale.OriginalSaleId != original.Id))
+        {
+            throw new ArgumentException("元の売上を指していない売上が、まざっています。", nameof(relatedSales));
+        }
+    }
 }
+
+/// <summary>返品の明細の入力。元の売上の明細と、返す数(バラ。1以上)。</summary>
+public readonly record struct SaleReturnLineInput(Guid OriginalLineId, int Quantity);

@@ -94,6 +94,17 @@ internal sealed class EfUnitOfWork
     RowVersion ISalesOrderRepository.VersionOf(SalesOrder order) =>
         new(db.Entry(order).Property<uint>(ConfigurationExtensions.VersionPropertyName).CurrentValue);
 
+    // 同じ中身のまま、受注の行を更新する(行の xmin が変わる)。ほかの人が先に受注の行を変えて保存していたら、
+    // 保存のときにDBが断る(REPEATABLE READ。SQLSTATE 40001)ので、「ぶつかった」になる
+    void ISalesOrderRepository.Touch(SalesOrder order)
+    {
+        var entry = db.Entry(order);
+        if (entry.State == EntityState.Unchanged)
+        {
+            entry.State = EntityState.Modified;
+        }
+    }
+
     async Task<Shipment?> IShipmentRepository.FindAsync(Guid id, CancellationToken cancellationToken)
     {
         await BeginIfNotStartedAsync(cancellationToken);
@@ -127,6 +138,23 @@ internal sealed class EfUnitOfWork
             .Where(product => productIds.Contains(product.Id))
             .Select(product => new { product.Id, product.TaxCategory })
             .ToDictionaryAsync(product => product.Id, product => product.TaxCategory, cancellationToken);
+    }
+
+    async Task<Sale?> ISaleRepository.FindAsync(Guid id, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Sales.SingleOrDefaultAsync(sale => sale.Id == id, cancellationToken);
+    }
+
+    // 主キーは時刻順のUUID(版7)なので、主キーの順が、立てた順になる
+    async Task<IReadOnlyList<Sale>> ISaleRepository.ListByOriginalAsync(
+        Guid originalSaleId, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Sales
+            .Where(sale => sale.OriginalSaleId == originalSaleId)
+            .OrderBy(sale => sale.Id)
+            .ToListAsync(cancellationToken);
     }
 
     void ISaleRepository.Add(Sale sale) => db.Sales.Add(sale);

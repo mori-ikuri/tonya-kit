@@ -22,4 +22,11 @@ public interface ISalesOrderRepository
     /// まだ保存していない新しい受注では、意味のない値になる。
     /// </summary>
     RowVersion VersionOf(SalesOrder order);
+
+    /// <summary>
+    /// 読み出した受注の版だけを、保存のときに進める(中身は変えない)。
+    /// 受注の売上を直す操作(返品・赤黒)で使う。同じ売上を同時に直そうとした2人のうち、
+    /// あとから保存した人を「ぶつかった」にし、直したことを、受注の版でも分かるようにする。
+    /// </summary>
+    void Touch(SalesOrder order);
 }

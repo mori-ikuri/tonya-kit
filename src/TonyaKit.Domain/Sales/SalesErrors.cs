@@ -59,4 +59,22 @@ public static class SalesErrors
 
     public static readonly Error ShipmentNotShipped =
         new("sale.shipment_not_shipped", "売上は、確定した出荷からだけ作れます。");
+
+    public static readonly Error NotReturnable =
+        new("sale.not_returnable", "返品できるのは、出荷の売上と、赤黒で直した正しい伝票(黒)だけです。");
+
+    public static readonly Error ReturnAfterReversal =
+        new("sale.return_after_reversal", "この売上は赤黒で直してあります。返品は、直したあとの正しい伝票(黒)から登録してください。");
+
+    public static readonly Error ReturnDateBeforeSalesDate =
+        new("sale.return_date_before_sales_date", "返品の日は、元の売上の日より前にはできません。");
+
+    public static readonly Error NoReturnLines =
+        new("sale.no_return_lines", "返す商品の数量を、1つ以上入れてください。");
+
+    public static readonly Error LineNotInOriginalSale =
+        new("sale.line_not_in_original_sale", "明細が、元の売上の明細を指していません。画面を読み込み直してください。");
+
+    public static readonly Error ReturnQuantityTooLarge =
+        new("sale.return_quantity_too_large", "返す数が、売った数から返品済みの数を引いた数を超えています。");
 }

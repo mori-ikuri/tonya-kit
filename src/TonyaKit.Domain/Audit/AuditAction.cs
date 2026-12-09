@@ -20,4 +20,7 @@ public enum AuditAction
 
     /// <summary>取消(確定した伝票を、取り消した)。</summary>
     Cancel = 6,
+
+    /// <summary>返品(元の売上を指して、マイナスの売上を立てた)。</summary>
+    Return = 7,
 }

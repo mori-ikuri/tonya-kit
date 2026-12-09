@@ -165,6 +165,35 @@ internal sealed class TestApp : IAsyncDisposable
         return await Shipments.ConfirmAsync(shipmentId, opened?.Version ?? default, WarehouseWorker);
     }
 
+    /// <summary>
+    /// 受注を作って確定し、その受注の出荷待ちの出荷を確定する(在庫が足りる商品で使う)。立った売上の Id を返す。
+    /// </summary>
+    public async Task<Guid> ShipNewAsync(string customerCode, params (string ProductCode, int Quantity)[] lines)
+    {
+        var orderId = await SaveDraftAsync(customerCode, lines);
+        var confirmed = await ConfirmAsync(orderId);
+        Assert.True(confirmed.IsSuccess, confirmed.Error?.Message);
+        var orderNumber = (await SalesOrders.FindAsync(orderId))!.Number;
+        var pending = (await Shipments.ListPendingAsync()).Single(shipment => shipment.SalesOrderNumber == orderNumber);
+        var shipped = await ConfirmShipmentAsync(pending.Id);
+        Assert.True(shipped.IsSuccess, shipped.Error?.Message);
+        return (await Sales.ListAsync()).Single(sale => sale.ShipmentNumber == pending.Number).Id;
+    }
+
+    /// <summary>
+    /// 事務の画面の「返品を登録する」と同じことをする:売上を開き、その版のまま、商品ごとに返す数(バラ)を入れて頼む。
+    /// </summary>
+    public async Task<Result<SaleReturned>> ReturnAsync(Guid saleId, params (string ProductCode, int Quantity)[] lines)
+    {
+        var sale = await Sales.FindAsync(saleId);
+        Assert.NotNull(sale);
+        var requestLines = lines
+            .Select(line => new SaleReturnRequestLine(
+                sale.Lines.Single(saleLine => saleLine.ProductCode == line.ProductCode).Id, line.Quantity))
+            .ToList();
+        return await Sales.ReturnAsync(new SaleReturnRequest(sale.Id, sale.SalesOrderVersion, requestLines), OfficeClerk);
+    }
+
     /// <summary>入力の明細を1行作る(商品は、見本のコードで選ぶ)。</summary>
     public async Task<SalesOrderDraftLine> LineAsync(string productCode, int quantity) =>
         new((await ProductAsync(productCode)).Id, quantity);
