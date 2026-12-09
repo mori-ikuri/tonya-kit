@@ -21,7 +21,7 @@ public sealed class ConflictTests(ScenarioFixture fixture)
             await first.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
             await first.GetByRole(AriaRole.Link, new() { Name = "受注を登録する" }).ClickAsync();
             await first.Heading("受注の登録").WaitForAsync();
-            await first.GetByLabel("得意先").SelectOptionAsync(new SelectOptionValue { Label = "C0003 みなも西口商店" });
+            await first.SelectOrderCustomerAsync("C0003 みなも西口商店");
             await first.GetByTestId("order-line").Nth(0).GetByLabel("商品")
                 .SelectOptionAsync(new SelectOptionValue { Label = "P0001 緑茶 500ml" });
             await Quantity(first).FillAsync("24");

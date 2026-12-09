@@ -38,6 +38,17 @@ internal static class PageExtensions
         page.GetByRole(AriaRole.Heading, new() { Name = name, Exact = true });
 
     /// <summary>
+    /// 受注の画面で、得意先を選び、納品先が入るまで待つ(納品先が1つだけの得意先で使う。見本の C0001〜C0003 は1つだけ)。
+    /// 画面は、得意先を選ぶと、その得意先の納品先と単価を読みにいき、読み終わってから納品先を選ぶ。
+    /// 読み終わる前に保存や確定を押すと、納品先が空のまま送られることがあるので、人と同じく、納品先が入るのを見てから進む。
+    /// </summary>
+    public static async Task SelectOrderCustomerAsync(this IPage page, string customer)
+    {
+        await page.GetByLabel("得意先").SelectOptionAsync(new SelectOptionValue { Label = customer });
+        await page.WaitForFunctionAsync("() => !!document.getElementById('order-ship-to')?.value");
+    }
+
+    /// <summary>
     /// 事務のアプリで、受注を登録して確定し、その受注番号を返す(事務にログインしておく)。
     /// 明細は、商品(画面の選び肢の「コード 名前」)と、バラの数。単価は、画面が入れたまま(得意先ごとの単価か、商品の標準の単価)。
     /// </summary>
@@ -46,7 +57,7 @@ internal static class PageExtensions
     {
         await page.GotoAsync(officeUrl + "/sales-orders/new");
         await page.Heading("受注の登録").WaitForAsync();
-        await page.GetByLabel("得意先").SelectOptionAsync(new SelectOptionValue { Label = customer });
+        await page.SelectOrderCustomerAsync(customer);
         for (var i = 0; i < lines.Length; i++)
         {
             if (i > 0)
