@@ -3,8 +3,11 @@ using TonyaKit.Domain.MasterData;
 namespace TonyaKit.Domain.Sales;
 
 /// <summary>
-/// 売上。出荷で立つ、売った記録。出荷1回につき1件で、出荷を確定したときに作る。売上の日は、出荷した日。
-/// 明細は、出荷の明細から作る(商品と数量は出荷の明細、単価は受注の明細、税率の区分は売上を立てるときの商品の区分)。
+/// 売上。売った記録。足すだけで、書き換えない(直すときは、返品か赤黒で、新しい売上を足す)。
+/// 種類(<see cref="SaleKind"/>)ごとの立ち方:
+/// ・出荷:出荷を確定したときに、出荷1回につき1件。売上の日は、出荷した日。
+///   明細は、出荷の明細から作る(商品と数量は出荷の明細、単価は受注の明細、税率の区分は売上を立てるときの商品の区分)。
+/// ・返品・赤・黒:元の売上を指して立てる(得意先・受注・税率の区分は、元の売上から写す)。
 /// 行の金額 = 数量 × 単価を、会社の設定の端数処理で、円に丸める。
 /// 消費税は、売上では計算しない(請求書で、税率ごとにまとめて計算する。docs/03)。
 /// </summary>
@@ -18,11 +21,21 @@ public sealed class Sale
         Number = null!;
     }
 
-    private Sale(Guid id, string number, Guid shipmentId, Guid salesOrderId, Guid customerId, DateOnly salesDate)
+    private Sale(
+        Guid id,
+        string number,
+        SaleKind kind,
+        Guid? shipmentId,
+        Guid? originalSaleId,
+        Guid salesOrderId,
+        Guid customerId,
+        DateOnly salesDate)
     {
         Id = id;
         Number = number;
+        Kind = kind;
         ShipmentId = shipmentId;
+        OriginalSaleId = originalSaleId;
         SalesOrderId = salesOrderId;
         CustomerId = customerId;
         SalesDate = salesDate;
@@ -33,15 +46,23 @@ public sealed class Sale
     /// <summary>伝票の番号(例:SA-2701-0001)。主キーとは別に持つ。</summary>
     public string Number { get; private set; }
 
-    /// <summary>もとの出荷。出荷1回につき、売上1件。</summary>
-    public Guid ShipmentId { get; private set; }
+    /// <summary>売上の種類(出荷・返品・赤・黒)。</summary>
+    public SaleKind Kind { get; private set; }
+
+    /// <summary>もとの出荷(出荷の売上だけが持つ)。出荷1回につき、売上1件。</summary>
+    public Guid? ShipmentId { get; private set; }
+
+    /// <summary>元の売上(返品・赤・黒だけが持つ)。返品なら返した売上、赤黒なら直した売上。</summary>
+    public Guid? OriginalSaleId { get; private set; }
 
     public Guid SalesOrderId { get; private set; }
 
     /// <summary>得意先(受注の得意先)。請求で、得意先ごとに売上をまとめるときに使う。</summary>
     public Guid CustomerId { get; private set; }
 
-    /// <summary>売上の日。出荷した日(日本時間の日付)。</summary>
+    /// <summary>
+    /// 売上の日(日本時間の日付。取引の年月日)。出荷は出荷した日、返品は返品の日、赤と黒は元の売上の日。
+    /// </summary>
     public DateOnly SalesDate { get; private set; }
 
     /// <summary>明細(出荷の明細の順)。</summary>
@@ -78,7 +99,7 @@ public sealed class Sale
             return SalesErrors.ShipmentNotShipped;
         }
 
-        var sale = new Sale(id, number, shipment.Id, order.Id, order.CustomerId, shippedOn);
+        var sale = new Sale(id, number, SaleKind.Shipment, shipment.Id, null, order.Id, order.CustomerId, shippedOn);
         foreach (var line in shipment.Lines.OrderBy(line => line.LineNumber))
         {
             // 出荷の明細は、かならず受注の明細を指す(指していないのは、呼ぶ側のまちがい)
@@ -99,7 +120,8 @@ public sealed class Sale
                 line.Quantity,
                 orderLine.UnitPrice,
                 amount,
-                taxCategory));
+                taxCategory,
+                null));
         }
 
         return sale;

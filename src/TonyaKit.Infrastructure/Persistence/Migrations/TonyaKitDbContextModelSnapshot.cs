@@ -750,11 +750,21 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("customer_id");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("kind");
+
                     b.Property<string>("Number")
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)")
                         .HasColumnName("number");
+
+                    b.Property<Guid?>("OriginalSaleId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("original_sale_id");
 
                     b.Property<DateOnly>("SalesDate")
                         .HasColumnType("date")
@@ -764,7 +774,7 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("sales_order_id");
 
-                    b.Property<Guid>("ShipmentId")
+                    b.Property<Guid?>("ShipmentId")
                         .HasColumnType("uuid")
                         .HasColumnName("shipment_id");
 
@@ -784,6 +794,9 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_sales_number");
 
+                    b.HasIndex("OriginalSaleId")
+                        .HasDatabaseName("ix_sales_original_sale_id");
+
                     b.HasIndex("SalesOrderId")
                         .HasDatabaseName("ix_sales_sales_order_id");
 
@@ -791,7 +804,10 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_sales_shipment_id");
 
-                    b.ToTable("sales", (string)null);
+                    b.ToTable("sales", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_sales_kind_links", "(kind = 'Shipment' AND shipment_id IS NOT NULL AND original_sale_id IS NULL) OR (kind <> 'Shipment' AND shipment_id IS NULL AND original_sale_id IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("TonyaKit.Domain.Sales.SalesOrder", b =>
@@ -1220,6 +1236,12 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_sales_customers_customer_id");
 
+                    b.HasOne("TonyaKit.Domain.Sales.Sale", null)
+                        .WithMany()
+                        .HasForeignKey("OriginalSaleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_sales_sales_original_sale_id");
+
                     b.HasOne("TonyaKit.Domain.Sales.SalesOrder", null)
                         .WithMany()
                         .HasForeignKey("SalesOrderId")
@@ -1231,7 +1253,6 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("ShipmentId")
                         .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
                         .HasConstraintName("fk_sales_shipments_shipment_id");
 
                     b.OwnsMany("TonyaKit.Domain.Sales.SaleLine", "Lines", b1 =>
@@ -1248,6 +1269,10 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                             b1.Property<int>("LineNumber")
                                 .HasColumnType("integer")
                                 .HasColumnName("line_number");
+
+                            b1.Property<Guid?>("OriginalLineId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("original_line_id");
 
                             b1.Property<Guid>("ProductId")
                                 .HasColumnType("uuid")

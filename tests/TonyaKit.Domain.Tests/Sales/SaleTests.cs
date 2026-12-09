@@ -36,7 +36,10 @@ public class SaleTests
 
         Assert.Equal(id, sale.Id);
         Assert.Equal("SA-2701-0001", sale.Number);
+        Assert.Equal(SaleKind.Shipment, sale.Kind);
         Assert.Equal(shipment.Id, sale.ShipmentId);
+        Assert.Null(sale.OriginalSaleId);
+        Assert.All(sale.Lines, line => Assert.Null(line.OriginalLineId));
         Assert.Equal(order.Id, sale.SalesOrderId);
         Assert.Equal(CustomerId, sale.CustomerId);
         Assert.Equal(new DateOnly(2027, 1, 4), sale.SalesDate);

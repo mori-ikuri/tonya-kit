@@ -1,12 +1,14 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Npgsql;
 using TonyaKit.Application;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Audit;
 using TonyaKit.Domain.Sales;
+using TonyaKit.Infrastructure.Persistence;
 
 namespace TonyaKit.Integration.Tests;
 
@@ -225,6 +227,119 @@ public sealed class SaleTests : IAsyncLifetime
             ],
             sales.Select(sale => (
                 sale.Number, sale.SalesDate, sale.CustomerName, sale.SalesOrderNumber, sale.ShipmentNumber, sale.TotalAmount)));
+
+        // 出荷で立った売上は、種類が「出荷」で、元の売上を指さない
+        Assert.All(sales, sale => Assert.Equal((SaleKind.Shipment, null), (sale.Kind, sale.OriginalSaleNumber)));
+    }
+
+    [Fact(DisplayName = "種類を足す前に立てた売上(期1-2のDB)は、マイグレーションで、種類が「出荷」になる")]
+    public async Task Migration_marks_existing_sales_as_shipment_sales()
+    {
+        // 売上を立ててから、種類を足すマイグレーションの1つ前まで戻す(売上に種類の列が無いDBにする)
+        await ShipNewAsync("C0001", ("P0001", 24));
+        await using (var db = _app.CreateDbContext())
+        {
+            var migrations = db.Database.GetMigrations().ToList();
+            var previous = migrations[
+                migrations.FindIndex(name => name.EndsWith("_AddSaleKinds", StringComparison.Ordinal)) - 1];
+            await db.GetService<IMigrator>().MigrateAsync(previous);
+        }
+
+        Assert.Empty(await _app.QueryStringsAsync(
+            "SELECT column_name::text FROM information_schema.columns WHERE table_name = 'sales' AND column_name = 'kind'"));
+
+        // 残りのマイグレーションを当てる
+        await _app.PrepareDatabaseAsync();
+
+        Assert.Equal(
+            ["SA-2601-0001:Shipment:SH-2601-0001:"],
+            await _app.QueryStringsAsync(
+                """
+                SELECT sa.number || ':' || sa.kind || ':' || sh.number || ':' || coalesce(sa.original_sale_id::text, '')
+                FROM sales sa JOIN shipments sh ON sh.id = sa.shipment_id
+                """));
+
+        // 種類に、既定の値は残さない(モデルと同じ形)
+        Assert.Equal(
+            [string.Empty],
+            await _app.QueryStringsAsync(
+                """
+                SELECT coalesce(column_default, '')
+                FROM information_schema.columns WHERE table_name = 'sales' AND column_name = 'kind'
+                """));
+    }
+
+    [Theory(DisplayName = "DBに直接つないでも、売上と明細は書き換えられない・消せない(足すだけの表)")]
+    [InlineData("UPDATE sales SET sales_date = sales_date + 1")]
+    [InlineData("UPDATE sales SET kind = 'Return'")]
+    [InlineData("UPDATE sale_lines SET amount = 0")]
+    [InlineData("UPDATE sale_lines SET quantity = quantity + 1")]
+    [InlineData("DELETE FROM sale_lines")]
+    [InlineData("DELETE FROM sales")]
+    [InlineData("TRUNCATE sale_lines")]
+    [InlineData("TRUNCATE sales CASCADE")]
+    public async Task Sales_cannot_be_changed_or_deleted_in_the_database(string sql)
+    {
+        await ShipNewAsync("C0001", ("P0001", 24), ("P0013", 3));
+        var before = await SaleRowsAsync();
+
+        var exception = await Assert.ThrowsAsync<PostgresException>(() => _app.ExecuteAsync(sql));
+
+        Assert.Contains("足すだけの表", exception.MessageText);
+        Assert.Equal(before, await SaleRowsAsync());
+    }
+
+    [Theory(DisplayName = "作業のまとまりの中で、売上や明細を書き換え・消そうとしても、保存の前に止まる(トリガーの手前の守り)")]
+    [InlineData("売上の日を書き換える")]
+    [InlineData("明細の金額を書き換える")]
+    [InlineData("売上を消す")]
+    public async Task Unit_of_work_refuses_to_change_sales(string change)
+    {
+        await ShipNewAsync("C0001", ("P0001", 24));
+        var before = await SaleRowsAsync();
+
+        // 売上の口(ISaleRepository)には、足す操作しか無い。ここでは、中の DbContext をじかに使って、まちがいを作る
+        // (作業のまとまりを作る前に読む。作ったあとは、トランザクションの外の読み出しを、見張りが止める)
+        var db = _app.CreateDbContext();
+        var sale = await db.Sales.SingleAsync();
+        await using var unitOfWork = new EfUnitOfWork(db);
+        switch (change)
+        {
+            case "売上の日を書き換える":
+                db.Entry(sale).Property(entry => entry.SalesDate).CurrentValue = sale.SalesDate.AddDays(1);
+                break;
+            case "明細の金額を書き換える":
+                db.Entry(sale.Lines[0]).Property(entry => entry.Amount).CurrentValue = 0m;
+                break;
+            default:
+                db.Sales.Remove(sale);
+                break;
+        }
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.SaveChangesAsync());
+
+        Assert.Contains("足すだけ", exception.Message);
+        Assert.Equal(before, await SaleRowsAsync());
+    }
+
+    [Theory(DisplayName = "出荷の売上だけが出荷を指し、返品・赤・黒だけが元の売上を指す(DBの側でも守る)")]
+    [InlineData("'Shipment'", "shipment_id", "id")]
+    [InlineData("'Return'", "shipment_id", "NULL")]
+    [InlineData("'Return'", "NULL", "NULL")]
+    [InlineData("'Reversal'", "shipment_id", "id")]
+    public async Task Kind_and_links_must_match_in_the_database(string kind, string shipmentId, string originalSaleId)
+    {
+        await ShipNewAsync("C0001", ("P0001", 24));
+
+        var exception = await Assert.ThrowsAsync<PostgresException>(() => _app.ExecuteAsync(
+            $"""
+            INSERT INTO sales (id, number, kind, shipment_id, original_sale_id, sales_order_id, customer_id, sales_date)
+            SELECT gen_random_uuid(), 'SA-2601-9999', {kind}, {shipmentId}, {originalSaleId},
+                sales_order_id, customer_id, sales_date
+            FROM sales
+            """));
+
+        Assert.Equal("ck_sales_kind_links", exception.ConstraintName);
     }
 
     [Fact(DisplayName = "納品書は、出荷の番号(SH)で、得意先・納品先・発行元と、売上の明細と金額(税抜)を載せる")]
@@ -279,6 +394,13 @@ public sealed class SaleTests : IAsyncLifetime
         Assert.True(shipped.IsSuccess, shipped.Error?.Message);
         return shipmentId;
     }
+
+    /// <summary>売上と明細の、いまの行(行の版(xmin)と中身)。</summary>
+    private async Task<List<string>> SaleRowsAsync() =>
+    [
+        .. await _app.QueryStringsAsync("SELECT t.xmin::text || ' ' || t::text FROM sales t ORDER BY t::text"),
+        .. await _app.QueryStringsAsync("SELECT t.xmin::text || ' ' || t::text FROM sale_lines t ORDER BY t::text"),
+    ];
 
     /// <summary>売上の明細を「行:商品:数量:単価:金額」で返す。</summary>
     private Task<List<string>> SaleLinesAsync() => _app.QueryStringsAsync(

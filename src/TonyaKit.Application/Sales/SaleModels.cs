@@ -1,13 +1,20 @@
+using TonyaKit.Domain.Sales;
+
 namespace TonyaKit.Application.Sales;
 
-/// <summary>売上の一覧の1行。金額は、行の金額の合計(税抜)。出荷の番号は、納品書の番号。</summary>
+/// <summary>
+/// 売上の一覧の1行。金額は、行の金額の合計(税抜。返品と赤はマイナス)。
+/// 出荷の番号は、納品書の番号(出荷の売上だけ)。元の売上の番号は、返品・赤・黒だけ。
+/// </summary>
 public sealed record SaleSummary(
     Guid Id,
     string Number,
+    SaleKind Kind,
     DateOnly SalesDate,
     string CustomerName,
     string SalesOrderNumber,
-    string ShipmentNumber,
+    string? ShipmentNumber,
+    string? OriginalSaleNumber,
     decimal TotalAmount);
 
 /// <summary>

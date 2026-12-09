@@ -36,7 +36,14 @@ internal sealed class EfUnitOfWork
 {
     /// <summary>足すだけの表の行。足すことはできるが、書き換えと削除はできない(DBのトリガーも断る)。</summary>
     private static readonly HashSet<Type> AppendOnlyTypes =
-        [typeof(AuditLog), typeof(StoredDocument), typeof(StoredDocumentVersion), typeof(StockMovement)];
+    [
+        typeof(AuditLog),
+        typeof(StoredDocument),
+        typeof(StoredDocumentVersion),
+        typeof(StockMovement),
+        typeof(Sale),
+        typeof(SaleLine),
+    ];
 
     private readonly TonyaKitDbContext db;
 
@@ -298,8 +305,8 @@ internal sealed class EfUnitOfWork
         && postgres.ConstraintName == indexName;
 
     /// <summary>
-    /// 足すだけの表(監査の記録・保存した書類と版・受け払い)の行を、書き換えたり消したりしようとしていたら、保存の前に止める。
-    /// DBのトリガーも断るが、プログラムのまちがいは、ここで早めに見つける。
+    /// 足すだけの表(監査の記録・保存した書類と版・受け払い・売上と明細)の行を、書き換えたり消したりしようとしていたら、
+    /// 保存の前に止める。DBのトリガーも断るが、プログラムのまちがいは、ここで早めに見つける。
     /// </summary>
     private void EnsureAppendOnlyRowsAreOnlyAdded()
     {
@@ -309,7 +316,7 @@ internal sealed class EfUnitOfWork
         if (changed)
         {
             throw new InvalidOperationException(
-                "監査の記録・保存した書類・受け払いは、足すだけです。書き換えと削除はできません。");
+                "監査の記録・保存した書類・受け払い・売上は、足すだけです。書き換えと削除はできません。");
         }
     }
 

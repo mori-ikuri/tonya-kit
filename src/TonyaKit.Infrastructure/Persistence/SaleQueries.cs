@@ -9,20 +9,26 @@ internal sealed class SaleQueries(IDbContextFactory<TonyaKitDbContext> contextFa
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
 
-        // 主キーは時刻順のUUID(版7)なので、主キーの逆順が、新しい順になる
+        // 主キーは時刻順のUUID(版7)なので、主キーの逆順が、新しい順になる。
+        // 出荷を指すのは出荷の売上だけ、元の売上を指すのは返品・赤・黒だけなので、どちらも無いことがある
         return await (
             from sale in db.Sales.AsNoTracking()
             join customer in db.Customers.AsNoTracking() on sale.CustomerId equals customer.Id
             join order in db.SalesOrders.AsNoTracking() on sale.SalesOrderId equals order.Id
-            join shipment in db.Shipments.AsNoTracking() on sale.ShipmentId equals shipment.Id
+            join shipment in db.Shipments.AsNoTracking() on sale.ShipmentId equals (Guid?)shipment.Id into shipments
+            from shipment in shipments.DefaultIfEmpty()
+            join original in db.Sales.AsNoTracking() on sale.OriginalSaleId equals (Guid?)original.Id into originals
+            from original in originals.DefaultIfEmpty()
             orderby sale.Id descending
             select new SaleSummary(
                 sale.Id,
                 sale.Number,
+                sale.Kind,
                 sale.SalesDate,
                 customer.Name,
                 order.Number,
-                shipment.Number,
+                shipment == null ? null : shipment.Number,
+                original == null ? null : original.Number,
                 sale.Lines.Sum(line => line.Amount)))
             .ToListAsync(cancellationToken);
     }
