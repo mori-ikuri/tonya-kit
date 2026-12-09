@@ -1,0 +1,215 @@
+@page "/sales/{Id:guid}/correct"
+@inject SaleService Sales
+
+<PageTitle>@Title - 事務</PageTitle>
+
+<h1>@Title</h1>
+
+@if (reversed is not null)
+{
+    <div class="alert alert-success" role="status" data-testid="notice">
+        赤(取り消しの伝票)<a href="sales/@reversed.ReversalId">@reversed.ReversalNumber</a> と、
+        黒(正しい伝票)<a href="sales/@reversed.CorrectionId">@reversed.CorrectionNumber</a> を立てました。
+    </div>
+}
+
+@if (error is not null)
+{
+    <div class="alert alert-danger" role="alert" data-testid="error">@error</div>
+}
+
+@if (!loaded)
+{
+    <p>読み込み中…</p>
+}
+else if (detail is null)
+{
+    <p>この売上は、見つかりませんでした。</p>
+}
+else
+{
+    <dl class="row">
+        <dt class="col-sm-2">元の売上</dt>
+        <dd class="col-sm-10"><a href="sales/@detail.Id">@detail.Number</a>(@DisplayFormat.Kind(detail.Kind))</dd>
+        <dt class="col-sm-2">売上の日</dt>
+        <dd class="col-sm-10">@DisplayFormat.Date(detail.SalesDate)</dd>
+        <dt class="col-sm-2">得意先</dt>
+        <dd class="col-sm-10">@detail.CustomerName</dd>
+    </dl>
+
+    @if (UnavailableReason is { } reason)
+    {
+        <p data-testid="correct-unavailable">@reason</p>
+    }
+    else
+    {
+        <p class="text-secondary small">
+            単価のまちがいを、赤黒で直します。元の売上を全部打ち消す赤(取り消しの伝票)と、直した単価で立て直す黒(正しい伝票)の2枚を足します。
+            元の売上は書き換えません。日付は、赤も黒も、元の売上の日です。数量は、ここでは直せません(数が多かったときは、返品を立てます)。
+        </p>
+
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th>商品</th>
+                    <th class="text-end">数量(バラ)</th>
+                    <th class="text-end">いまの単価(税抜)</th>
+                    <th class="text-end">直した単価(税抜・円)</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var line in lines)
+                {
+                    <tr @key="line.Source.Id" data-testid="correct-line">
+                        <td>@line.Source.ProductCode @line.Source.ProductName</td>
+                        <td class="text-end">@line.Source.Quantity</td>
+                        <td class="text-end">@DisplayFormat.UnitPrice(line.Source.UnitPrice)</td>
+                        <td>
+                            <input type="number" class="form-control text-end" aria-label="直した単価" min="0" step="0.01"
+                                   @bind="line.UnitPrice" />
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        @* 立てた赤と黒は、消したり書き換えたりできない(売上は足すだけ)。確かめてから立てる *@
+        @if (!confirming)
+        {
+            <p>
+                <button type="button" class="btn btn-primary" disabled="@busy" @onclick="() => confirming = true">赤黒で直す</button>
+            </p>
+        }
+        else
+        {
+            <div class="alert alert-warning" data-testid="correct-confirmation">
+                <p>次の単価で、赤と黒の2枚を立てます。立てた赤と黒は、消したり書き換えたりできません。単価を確かめてください。</p>
+                <ul>
+                    @foreach (var line in lines.Where(line => line.UnitPrice is { } price && price != line.Source.UnitPrice))
+                    {
+                        <li>
+                            @line.Source.ProductCode @line.Source.ProductName:
+                            @DisplayFormat.UnitPrice(line.Source.UnitPrice) → @DisplayFormat.UnitPrice(line.UnitPrice!.Value)
+                        </li>
+                    }
+                </ul>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-danger" disabled="@busy" @onclick="ReverseAsync">立てる</button>
+                    <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="() => confirming = false">
+                        やめる
+                    </button>
+                </div>
+            </div>
+        }
+    }
+}
+
+<p class="mt-4">
+    <a href="sales/@Id">売上の画面に戻る</a>
+</p>
+
+@code {
+    private SaleDetail? detail;
+    private List<LineInput> lines = [];
+    private bool loaded;
+    private Guid? loadedId;
+    private bool busy;
+    private bool confirming;
+    private SaleReversed? reversed;
+    private string? error;
+
+    /// <summary>直す売上(元の売上)の Id。</summary>
+    [Parameter]
+    public Guid Id { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private string Title => detail is null ? "赤黒で直す" : $"赤黒で直す({detail.Number})";
+
+    /// <summary>赤黒で直せないときの理由(赤黒の頼みを受けたときに返す理由と同じ言葉)。直せるときは null。</summary>
+    private string? UnavailableReason => detail switch
+    {
+        null or { CanReverse: true } => null,
+        { Kind: not (SaleKind.Shipment or SaleKind.Correction) } => SalesErrors.NotCorrectable.Message,
+        { IsReversed: true } => SalesErrors.AlreadyReversed.Message,
+        _ => SalesErrors.CorrectionAfterReturn.Message,
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded && loadedId == Id)
+        {
+            return;
+        }
+
+        reversed = null;
+        error = null;
+        loaded = false;
+        await LoadAsync();
+    }
+
+    /// <summary>元の売上を読む。直した単価は、いまの単価から入れる(版も、読んだときのものになる)。</summary>
+    private async Task LoadAsync()
+    {
+        confirming = false;
+        detail = await Sales.FindAsync(Id);
+        lines = detail?.Lines.Select(line => new LineInput(line)).ToList() ?? [];
+        loadedId = Id;
+        loaded = true;
+    }
+
+    /// <summary>
+    /// 赤と黒を立てる。画面を開いたときの版(元の受注の版)を付けて送る。
+    /// その後にほかの人が返品や赤黒をしていたら、「ぶつかった」が返り、何も変わらない。
+    /// </summary>
+    private async Task ReverseAsync()
+    {
+        if (busy || detail is null)
+        {
+            return;
+        }
+
+        busy = true;
+        reversed = null;
+        error = null;
+        try
+        {
+            // 単価を空にした明細は、渡さない(元の単価のまま)
+            var request = new SaleReversalRequest(
+                detail.Id,
+                detail.SalesOrderVersion,
+                lines
+                    .Where(line => line.UnitPrice is not null)
+                    .Select(line => new SaleCorrectionRequestLine(line.Source.Id, line.UnitPrice!.Value))
+                    .ToList());
+
+            // だれが赤黒で直したかを、監査の記録に残す
+            var result = await Sales.ReverseAsync(request, (await AuthenticationState).User.ToActor());
+            if (result.IsFailure)
+            {
+                // 失敗したとき(ほかの人とぶつかったときも)は、理由を出すだけにする。
+                // 打った単価は消さず、自動では読み直さない(読み直すかどうかは、使う人が決める)
+                error = result.Error.Message;
+                return;
+            }
+
+            reversed = result.Value;
+
+            // 赤黒で直したので、読み直す(この売上は、もう直せない。直すときは黒から)
+            await LoadAsync();
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private sealed class LineInput(SaleDetailLine source)
+    {
+        public SaleDetailLine Source { get; } = source;
+
+        /// <summary>直した単価。いまの単価から入れる。空にすると、その明細は元の単価のまま。</summary>
+        public decimal? UnitPrice { get; set; } = source.UnitPrice;
+    }
+}

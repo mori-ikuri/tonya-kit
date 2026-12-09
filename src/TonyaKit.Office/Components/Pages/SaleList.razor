@@ -7,6 +7,8 @@
 
 <p class="text-secondary small">
     売上は、倉庫が出荷を確定すると、出荷1回につき1件立ちます(売上の日は、出荷した日)。金額は税抜で、消費税は請求書で計算します。
+    売上は書き換えません。返品と赤黒(取り消しの伝票と正しい伝票)は、元の売上を指す新しい売上として足します。
+    返品と赤黒は、売上番号を押して開く、売上の画面からします。
 </p>
 
 @if (sales is null)
@@ -20,11 +22,15 @@ else if (!sales.Any())
 else
 {
     <QuickGrid Items="sales" Class="table table-hover align-middle">
-        <PropertyColumn Title="売上番号" Property="@(sale => sale.Number)" />
+        <TemplateColumn Title="売上番号">
+            <a href="sales/@context.Id">@context.Number</a>
+        </TemplateColumn>
+        <TemplateColumn Title="種類">@DisplayFormat.Kind(context.Kind)</TemplateColumn>
         <TemplateColumn Title="売上の日">@DisplayFormat.Date(context.SalesDate)</TemplateColumn>
         <PropertyColumn Title="得意先" Property="@(sale => sale.CustomerName)" />
         <PropertyColumn Title="受注" Property="@(sale => sale.SalesOrderNumber)" />
         <PropertyColumn Title="出荷(納品書)" Property="@(sale => sale.ShipmentNumber)" />
+        <PropertyColumn Title="元の売上" Property="@(sale => sale.OriginalSaleNumber)" />
         <TemplateColumn Title="金額(税抜)" Align="Align.End">@DisplayFormat.Yen(context.TotalAmount)</TemplateColumn>
     </QuickGrid>
 }

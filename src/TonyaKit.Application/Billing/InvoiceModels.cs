@@ -1,3 +1,4 @@
+using TonyaKit.Domain;
 using TonyaKit.Domain.Billing;
 using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
@@ -52,6 +53,7 @@ public sealed record InvoiceSummary(
 /// <summary>
 /// 請求書の中身。Version は、取り消しと出し直しのときに、そのまま渡す(ぶつかりを見つけるため)。
 /// CopyDocumentId は、書類の保存に入れた写し(手順8のあいだに出した請求書だけ、無いことがある)。
+/// RoundingMode は、消費税額の端数処理(発行した時の会社の設定を写したもの)。
 /// </summary>
 public sealed record InvoiceDetail(
     Guid Id,
@@ -69,6 +71,7 @@ public sealed record InvoiceDetail(
     DateTimeOffset IssuedAt,
     DateTimeOffset? CancelledAt,
     Guid? CopyDocumentId,
+    RoundingMode RoundingMode,
     IReadOnlyList<InvoiceDetailLine> Lines,
     IReadOnlyList<InvoiceDetailTax> TaxSummaries,
     IReadOnlyList<InvoiceHistoryEntry> History)

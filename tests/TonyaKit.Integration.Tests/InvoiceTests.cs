@@ -74,6 +74,7 @@ public sealed class InvoiceTests : IAsyncLifetime
         Assert.Equal(
             new InvoiceIssuer("株式会社みなも商会", "〒000-0000 架空県みなも市港町1-2-3", "000-0000-0000", "T0000000000001"),
             invoice.Issuer);
+        Assert.Equal(RoundingMode.Floor, invoice.RoundingMode);
         Assert.Equal(("みなも東町ストア", "〒000-0000 架空県みなも市東町1-1"), (invoice.CustomerName, invoice.BillingAddress));
         Assert.Equal(
             [
@@ -636,12 +637,13 @@ public sealed class InvoiceTests : IAsyncLifetime
         var issued = await IssueClosingAsync("C0001", January20);
         var before = await _app.Invoices.FindAsync(issued.Id);
 
-        await _app.ExecuteAsync("UPDATE company_settings SET company_name = '株式会社みなも商会(新)', address = NULL");
+        await _app.ExecuteAsync("UPDATE company_settings SET company_name = '株式会社みなも商会(新)', address = NULL, rounding_mode = 'Ceiling'");
         await _app.ExecuteAsync("UPDATE customers SET name = 'みなも東町ストア(新)', billing_address = NULL WHERE code = 'C0001'");
         await _app.ExecuteAsync("UPDATE products SET name = '緑茶 500ml(新)' WHERE code = 'P0001'");
 
         var after = await _app.Invoices.FindAsync(issued.Id);
         Assert.Equal(before!.Issuer, after!.Issuer);
+        Assert.Equal((RoundingMode.Floor, RoundingMode.Floor), (before.RoundingMode, after.RoundingMode));
         Assert.Equal(("みなも東町ストア", "〒000-0000 架空県みなも市東町1-1"), (after.CustomerName, after.BillingAddress));
         Assert.Equal(["緑茶 500ml"], after.Lines.Select(line => line.ProductName));
         Assert.Equal(before.Version, after.Version);

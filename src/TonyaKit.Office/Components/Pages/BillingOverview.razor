@@ -1,0 +1,279 @@
+@page "/billing"
+@inject InvoiceService Invoices
+
+<PageTitle>請求 - 事務</PageTitle>
+
+<h1>請求</h1>
+
+<p class="d-flex flex-wrap gap-2">
+    <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="ReloadAsync">最新にする</button>
+    <a class="btn btn-outline-primary" href="invoices">請求書の一覧</a>
+</p>
+
+@if (issued is not null)
+{
+    <div class="alert alert-success" role="status" data-testid="notice">
+        請求書 <a href="invoices/@issued.Id">@issued.Number</a> を出しました。写しを、書類の保存に入れました。
+    </div>
+}
+
+@if (error is not null)
+{
+    <div class="alert alert-danger" role="alert" data-testid="error">@error</div>
+}
+
+@if (!loaded)
+{
+    <p>読み込み中…</p>
+}
+else
+{
+    <h2 class="h5 mt-4">締め請求(締めの日が来た得意先)</h2>
+    <p class="text-secondary small">
+        締めの日までの、まだ請求していない売上(返品と赤黒を含む。前の期間に残った売上も含む)を、まとめて請求書1枚にします。
+        消費税額は、請求書1枚につき、税率ごとに1回だけ計算します。
+    </p>
+    @if (closingTargets.Count == 0)
+    {
+        <p>締め請求の得意先は、ありません。</p>
+    }
+    else
+    {
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th>得意先</th>
+                    <th>締日</th>
+                    <th>期間</th>
+                    <th class="text-end">まだ請求していない売上</th>
+                    <th class="text-end">金額(税抜)</th>
+                    <th>請求書</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var target in closingTargets)
+                {
+                    <tr data-testid="closing-target">
+                        <td class="text-nowrap">@target.CustomerCode @target.CustomerName</td>
+                        <td class="text-nowrap">@DisplayFormat.ClosingDay(target.ClosingDay)</td>
+                        <td class="text-nowrap">@DisplayFormat.Period(target.PeriodStart, target.ClosingDate)</td>
+                        <td class="text-end text-nowrap">@target.Sales.Count 件</td>
+                        <td class="text-end text-nowrap">@DisplayFormat.Yen(target.TotalAmount)</td>
+                        <td>
+                            @if (target.Issued is { } issuedInvoice)
+                            {
+                                <a href="invoices/@issuedInvoice.Id">@issuedInvoice.Number</a><span>(発行済み)</span>
+                                @if (target.Sales.Count > 0)
+                                {
+                                    @* 発行のあとに、この締めの日までの日付で立った売上(赤黒の赤と黒など)。次の締めの請求書に入る *@
+                                    <div class="small text-secondary">
+                                        発行のあとに立った売上は、次の締めの請求書に入ります。この請求書に入れるときは、請求書を取り消して出し直します。
+                                    </div>
+                                }
+                            }
+                            else if (target.CanIssue)
+                            {
+                                <button type="button" class="btn btn-primary btn-sm" disabled="@busy" @onclick="() => ConfirmClosing(target)">
+                                    請求書を出す
+                                </button>
+                            }
+                            else
+                            {
+                                <span class="text-secondary">請求する売上は、ありません</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        @if (confirmingClosing is { } confirming)
+        {
+            @* 画面で見ている売上を、そのまま入れる。出すまでの間に売上が変わったら、何も出さずに「ぶつかった」が返る *@
+            <div class="alert alert-warning" data-testid="issue-confirmation">
+                <p>
+                    @confirming.CustomerName の @DisplayFormat.Date(confirming.ClosingDate) 締めの請求書を出します。
+                    入れる売上は @confirming.Sales.Count 件、合計 @(DisplayFormat.Yen(confirming.TotalAmount))(税抜)です。
+                    発行した請求書は書き換えられません(直すときは、取り消して出し直します)。
+                </p>
+                <table class="table table-sm align-middle">
+                    <thead>
+                        <tr>
+                            <th>売上番号</th>
+                            <th>種類</th>
+                            <th>売上の日</th>
+                            <th class="text-end">金額(税抜)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var sale in confirming.Sales)
+                        {
+                            <tr data-testid="issue-sale">
+                                <td>@sale.Number</td>
+                                <td>@DisplayFormat.Kind(sale.Kind)</td>
+                                <td>@DisplayFormat.Date(sale.SalesDate)</td>
+                                <td class="text-end">@DisplayFormat.Yen(sale.TotalAmount)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-primary" disabled="@busy" @onclick="IssueClosingAsync">出す</button>
+                    <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="() => confirmingClosing = null">
+                        やめる
+                    </button>
+                </div>
+            </div>
+        }
+    }
+
+    <h2 class="h5 mt-4">都度請求(まだ請求書を出していない売上)</h2>
+    <p class="text-secondary small">
+        都度請求の得意先には、売上1件ごとに請求書1枚を出します(返品と赤黒の売上も、それぞれ1枚)。
+    </p>
+    @if (perSaleTargets.Count == 0)
+    {
+        <p>まだ請求書を出していない売上は、ありません。</p>
+    }
+    else
+    {
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th>売上番号</th>
+                    <th>種類</th>
+                    <th>売上の日</th>
+                    <th>得意先</th>
+                    <th class="text-end">金額(税抜)</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var sale in perSaleTargets)
+                {
+                    <tr data-testid="per-sale-target">
+                        <td><a href="sales/@sale.SaleId">@sale.Number</a></td>
+                        <td>@DisplayFormat.Kind(sale.Kind)</td>
+                        <td>@DisplayFormat.Date(sale.SalesDate)</td>
+                        <td>@sale.CustomerName</td>
+                        <td class="text-end">@DisplayFormat.Yen(sale.TotalAmount)</td>
+                        <td class="text-end">
+                            @* 行に出ている売上1件だけを入れるので、確かめの画面は挟まない(まちがえたときは、請求書を取り消す) *@
+                            <button type="button" class="btn btn-primary btn-sm" disabled="@busy" @onclick="() => IssuePerSaleAsync(sale)">
+                                請求書を出す
+                            </button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+}
+
+<p class="mt-4">
+    <a href="sales-orders">受注の一覧に戻る</a>
+</p>
+
+@code {
+    private IReadOnlyList<ClosingTarget> closingTargets = [];
+    private IReadOnlyList<UninvoicedSale> perSaleTargets = [];
+    private ClosingTarget? confirmingClosing;
+    private bool loaded;
+    private bool busy;
+    private InvoiceIssued? issued;
+    private string? error;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        confirmingClosing = null;
+        closingTargets = await Invoices.ListClosingTargetsAsync();
+        perSaleTargets = await Invoices.ListPerSaleTargetsAsync();
+        loaded = true;
+    }
+
+    /// <summary>「最新にする」:いまの売上と請求書で、読み直す(知らせと理由は消す)。</summary>
+    private async Task ReloadAsync()
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        issued = null;
+        error = null;
+        try
+        {
+            await LoadAsync();
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private void ConfirmClosing(ClosingTarget target)
+    {
+        issued = null;
+        error = null;
+        confirmingClosing = target;
+    }
+
+    /// <summary>
+    /// 締めの請求書を出す。画面で見ていた、まだ請求していない売上を付けて送る。
+    /// その後に売上が変わっていたら(ほかの人が売上を立てたか、請求書を出した)、「ぶつかった」が返り、何も出ない。
+    /// </summary>
+    private async Task IssueClosingAsync()
+    {
+        if (busy || confirmingClosing is not { } target)
+        {
+            return;
+        }
+
+        var request = new ClosingInvoiceRequest(
+            target.CustomerId, target.ClosingDate, target.Sales.Select(sale => sale.SaleId).ToList());
+        await IssueAsync(actor => Invoices.IssueClosingAsync(request, actor));
+    }
+
+    /// <summary>都度請求の請求書を出す(売上1件につき1枚)。</summary>
+    private Task IssuePerSaleAsync(UninvoicedSale sale)
+    {
+        if (busy)
+        {
+            return Task.CompletedTask;
+        }
+
+        confirmingClosing = null;
+        return IssueAsync(actor => Invoices.IssuePerSaleAsync(new PerSaleInvoiceRequest(sale.SaleId), actor));
+    }
+
+    private async Task IssueAsync(Func<Actor, Task<Result<InvoiceIssued>>> issue)
+    {
+        busy = true;
+        issued = null;
+        error = null;
+        try
+        {
+            // だれが出したかを、監査の記録に残す
+            var result = await issue((await AuthenticationState).User.ToActor());
+            if (result.IsFailure)
+            {
+                // 失敗したとき(ほかの人とぶつかったときも)は、理由を出すだけにする(自動では読み直さない)
+                error = result.Error.Message;
+                return;
+            }
+
+            issued = result.Value;
+            await LoadAsync();
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

@@ -1,0 +1,168 @@
+@page "/sales/{Id:guid}"
+@inject SaleService Sales
+
+<PageTitle>@Title - 事務</PageTitle>
+
+<h1>@Title</h1>
+
+@if (!loaded)
+{
+    <p>読み込み中…</p>
+}
+else if (detail is null)
+{
+    <p>この売上は、見つかりませんでした。</p>
+}
+else
+{
+    <dl class="row">
+        <dt class="col-sm-2">売上番号</dt>
+        <dd class="col-sm-10" data-testid="sale-number">@detail.Number</dd>
+        <dt class="col-sm-2">種類</dt>
+        <dd class="col-sm-10" data-testid="sale-kind">@DisplayFormat.Kind(detail.Kind)</dd>
+        <dt class="col-sm-2">売上の日</dt>
+        <dd class="col-sm-10" data-testid="sales-date">@DisplayFormat.Date(detail.SalesDate)</dd>
+        <dt class="col-sm-2">得意先</dt>
+        <dd class="col-sm-10">@detail.CustomerName</dd>
+        <dt class="col-sm-2">受注</dt>
+        <dd class="col-sm-10"><a href="sales-orders/@detail.SalesOrderId">@detail.SalesOrderNumber</a></dd>
+        <dt class="col-sm-2">出荷(納品書)</dt>
+        <dd class="col-sm-10">@(detail.ShipmentNumber ?? "—")</dd>
+        @if (detail.Original is { } original)
+        {
+            <dt class="col-sm-2">元の売上</dt>
+            <dd class="col-sm-10" data-testid="original-sale">
+                <a href="sales/@original.Id">@original.Number</a>
+                (@DisplayFormat.Kind(original.Kind)・@DisplayFormat.Date(original.SalesDate))
+            </dd>
+        }
+    </dl>
+
+    <table class="table align-middle">
+        <thead>
+            <tr>
+                <th>商品コード</th>
+                <th>商品</th>
+                <th class="text-end">数量(バラ)</th>
+                <th class="text-end">単価(税抜)</th>
+                <th class="text-end">金額(税抜)</th>
+                @if (ShowReturned)
+                {
+                    <th class="text-end">返品済み</th>
+                }
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var line in detail.Lines)
+            {
+                <tr data-testid="sale-line">
+                    <td>@line.ProductCode</td>
+                    <td>@line.ProductName</td>
+                    <td class="text-end" data-testid="line-quantity">@line.Quantity</td>
+                    <td class="text-end" data-testid="line-unit-price">@DisplayFormat.UnitPrice(line.UnitPrice)</td>
+                    <td class="text-end" data-testid="line-amount">@DisplayFormat.Yen(line.Amount)</td>
+                    @if (ShowReturned)
+                    {
+                        <td class="text-end" data-testid="line-returned">@line.ReturnedQuantity</td>
+                    }
+                </tr>
+            }
+        </tbody>
+        <tfoot>
+            <tr>
+                <th colspan="4" class="text-end">合計(税抜)</th>
+                <th class="text-end" data-testid="sale-total">@DisplayFormat.Yen(detail.TotalAmount)</th>
+                @if (ShowReturned)
+                {
+                    <th></th>
+                }
+            </tr>
+        </tfoot>
+    </table>
+
+    @if (detail.RelatedSales.Count > 0)
+    {
+        @* この売上を指す売上(返品と、赤黒の赤と黒)。どれも、この売上を書き換えずに足したもの *@
+        <h2 class="h5 mt-4">この売上を指す売上</h2>
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th>売上番号</th>
+                    <th>種類</th>
+                    <th>売上の日</th>
+                    <th class="text-end">金額(税抜)</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var related in detail.RelatedSales)
+                {
+                    <tr data-testid="related-sale">
+                        <td><a href="sales/@related.Id">@related.Number</a></td>
+                        <td>@DisplayFormat.Kind(related.Kind)</td>
+                        <td>@DisplayFormat.Date(related.SalesDate)</td>
+                        <td class="text-end">@DisplayFormat.Yen(related.TotalAmount)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+
+    @if (detail.Kind is SaleKind.Shipment or SaleKind.Correction)
+    {
+        @if (detail.IsReversed)
+        {
+            <p class="text-secondary" data-testid="sale-note">
+                この売上は、赤黒で直してあります。返品や、もう一度の直しは、正しい伝票(黒)からします。
+            </p>
+        }
+        else
+        {
+            <p class="d-flex flex-wrap gap-2">
+                @if (detail.CanReturn)
+                {
+                    <a class="btn btn-outline-primary" href="sales/@detail.Id/return">返品を立てる</a>
+                }
+                @if (detail.CanReverse)
+                {
+                    <a class="btn btn-outline-primary" href="sales/@detail.Id/correct">赤黒で直す</a>
+                }
+            </p>
+            @if (detail.HasReturns)
+            {
+                <p class="text-secondary small" data-testid="sale-note">返品のある売上は、赤黒では直せません。</p>
+            }
+        }
+    }
+}
+
+<p class="mt-4">
+    <a href="sales">売上の一覧に戻る</a>
+</p>
+
+@code {
+    private SaleDetail? detail;
+    private bool loaded;
+    private Guid? loadedId;
+
+    [Parameter]
+    public Guid Id { get; set; }
+
+    private string Title => detail is null ? "売上" : $"売上 {detail.Number}";
+
+    /// <summary>返品済みの数は、返品できる売上(出荷と黒)だけに出す。</summary>
+    private bool ShowReturned => detail is { Kind: SaleKind.Shipment or SaleKind.Correction };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded && loadedId == Id)
+        {
+            return;
+        }
+
+        // 別の売上に移ったので、読み終わるまでは「読み込み中…」を出す(前の売上の中身を、一瞬でも見せない)
+        loaded = false;
+        detail = await Sales.FindAsync(Id);
+        loadedId = Id;
+        loaded = true;
+    }
+}
