@@ -175,12 +175,16 @@ public sealed class SaleService(
             DocumentNumber.SalePrefix, today, await numbers.NextAsync(DocumentKind.Sale, cancellationToken));
         var correctionNumber = DocumentNumber.Format(
             DocumentNumber.SalePrefix, today, await numbers.NextAsync(DocumentKind.Sale, cancellationToken));
+
+        // 赤と黒は、同じ時刻に立てる。時刻順のUUID(版7)は、同じ時刻なら順がでたらめなので、小さい方を赤にする
+        // (一覧や元の売上の画面は、主キーの順を立てた順として並べる。赤 → 黒の順にそろえる)
+        var (reversalId, correctionId) = OrderedIds(now);
         var reversed = Sale.Reverse(
             original,
             related,
             unitPrices,
-            (Guid.CreateVersion7(now), reversalNumber),
-            (Guid.CreateVersion7(now), correctionNumber),
+            (reversalId, reversalNumber),
+            (correctionId, correctionNumber),
             settings?.RoundingMode ?? RoundingMode.Floor);
         if (reversed.IsFailure)
         {
@@ -234,6 +238,14 @@ public sealed class SaleService(
 
         var related = await unitOfWork.Sales.ListByOriginalAsync(original.Id, cancellationToken);
         return (original, order, related);
+    }
+
+    /// <summary>同じ時刻の、時刻順のUUID(版7)を2つ、小さい順に返す(DBの uuid の順と、.NET の Guid の順は同じ)。</summary>
+    private static (Guid First, Guid Second) OrderedIds(DateTimeOffset now)
+    {
+        var first = Guid.CreateVersion7(now);
+        var second = Guid.CreateVersion7(now);
+        return first.CompareTo(second) < 0 ? (first, second) : (second, first);
     }
 
     /// <summary>画面の返す明細を、返品の明細の入力にする。数量はバラの数に直す(ケースは入数を掛ける)。数が0の行は除く。</summary>

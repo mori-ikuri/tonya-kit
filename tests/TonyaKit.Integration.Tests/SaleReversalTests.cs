@@ -89,6 +89,25 @@ public sealed class SaleReversalTests : IAsyncLifetime
             (await _app.Sales.FindAsync(returned.Value.SaleId))!.Lines.Select(line => (line.ProductCode, line.Quantity, line.UnitPrice, line.Amount)));
     }
 
+    [Fact(DisplayName = "赤と黒は同じ時刻に立てても、主キーの順(一覧と元の売上の画面の並び)が、立てた順(赤 → 黒)になる")]
+    public async Task Red_and_black_keep_the_order_they_were_recorded_in()
+    {
+        // 赤黒を8回続ける(黒を、次の赤黒で直す)。赤と黒の主キーの順がでたらめなら、8組がそろう見込みは 1/256
+        var target = await _app.ShipNewAsync("C0001", ("P0008", 6));
+        for (var round = 0; round < 8; round++)
+        {
+            _app.Clock.Advance(TimeSpan.FromMinutes(1));
+            var reversed = await _app.ReverseAsync(target, ("P0008", 170m - round));
+            Assert.True(reversed.IsSuccess, reversed.Error?.Message);
+            target = reversed.Value.CorrectionId;
+        }
+
+        // 番号は立てた順に採るので、主キーの順と番号の順が同じになる
+        var byKey = await _app.QueryStringsAsync("SELECT number FROM sales ORDER BY id");
+        Assert.Equal(17, byKey.Count);
+        Assert.Equal(byKey.Order(StringComparer.Ordinal), byKey);
+    }
+
     [Fact(DisplayName = "返品のある売上は、赤黒で直せない。単価が変わっていなければ直さない。どちらも番号は進まない")]
     public async Task Invalid_reversals_change_nothing()
     {
