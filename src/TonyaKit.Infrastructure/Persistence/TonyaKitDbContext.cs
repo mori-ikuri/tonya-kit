@@ -22,6 +22,7 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
     /// <summary>
     /// 作業のまとまりの DbContext か。そうなら、文は、どれもトランザクションの中で走らせる
     /// (外で走ったら、<see cref="UnitOfWorkTransactionGuard"/> がその場で止める)。
+    /// いくつもの文に分けて、同じ時点の中身で読む読み出し(請求書の詳細)も、この印を立てる。
     /// </summary>
     public bool RequiresTransaction { get; set; }
 

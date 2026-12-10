@@ -8,7 +8,8 @@ namespace TonyaKit.Infrastructure.Persistence;
 /// 作業のまとまりは、はじめの読み出しで REPEATABLE READ のトランザクションを始め、どの表も同じ時点の中身で読む。
 /// 新しい読み出しの口で、トランザクションを始め忘れると、その読み出しだけ時点がずれる。ふつうに動くので気づきにくい。
 /// その忘れを、テストなどで、その口をはじめて通ったときに見つける。
-/// 作業のまとまりではない DbContext(一覧などの読み出し・番号の採番)は、見ない。
+/// 同じ印(<see cref="TonyaKitDbContext.RequiresTransaction"/>)を立てた読み出し(いくつもの文に分けて、同じ時点の中身で読む、請求書の詳細)も、同じように見張る。
+/// 印を立てていない DbContext(一覧などの読み出し・番号の採番)は、見ない。
 /// </summary>
 internal sealed class UnitOfWorkTransactionGuard : DbCommandInterceptor
 {

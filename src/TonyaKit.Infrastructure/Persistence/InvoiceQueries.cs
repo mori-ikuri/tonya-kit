@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using TonyaKit.Application;
 using TonyaKit.Application.Billing;
@@ -93,7 +94,15 @@ internal sealed class InvoiceQueries(IDbContextFactory<TonyaKitDbContext> contex
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
 
+        // 請求書は、行・税率ごとの合計・入れた売上の3つの集まりを持つ。1つの文で読むと、3つの数を掛けた数の行が返るので、
+        // 集まりごとに文を分けて読む(AsSplitQuery)。
+        // 分けて読んでも、出し直しの履歴まで、同じ時点の中身になるように、作業のまとまりと同じ形で読む
+        // (REPEATABLE READ のトランザクション。docs/05-architecture.md の5)。読むだけなので、コミットはしない(閉じると終わる)。
+        db.RequiresTransaction = true;
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
+
         var found = await db.Invoices.AsNoTracking()
+            .AsSplitQuery()
             .Where(invoice => invoice.Id == id)
             .Select(invoice => new
             {

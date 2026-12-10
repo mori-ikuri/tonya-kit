@@ -195,11 +195,13 @@ internal sealed class EfUnitOfWork
             ?? throw new InvalidOperationException("請求書の番号の行がありません。DBの準備(マイグレーション)を確かめてください。");
     }
 
-    // 行・税率ごとの合計・入れた売上も、いっしょに読み出す(請求書の一部)
+    // 行・税率ごとの合計・入れた売上も、いっしょに読み出す(請求書の一部)。
+    // 1つの文で読むと、3つの数を掛けた数の行が返るので、集まりごとに文を分けて読む(AsSplitQuery)。
+    // 分けた文も、作業のまとまりのトランザクションの中で走るので、同じ時点の中身になる
     async Task<Invoice?> IInvoiceRepository.FindAsync(Guid id, CancellationToken cancellationToken)
     {
         await BeginIfNotStartedAsync(cancellationToken);
-        return await db.Invoices.SingleOrDefaultAsync(invoice => invoice.Id == id, cancellationToken);
+        return await db.Invoices.AsSplitQuery().SingleOrDefaultAsync(invoice => invoice.Id == id, cancellationToken);
     }
 
     async Task<bool> IInvoiceRepository.HasIssuedClosingInvoiceAsync(

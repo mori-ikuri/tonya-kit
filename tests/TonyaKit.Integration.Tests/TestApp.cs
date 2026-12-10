@@ -55,6 +55,9 @@ internal sealed class TestApp : IAsyncDisposable
         services.Replace(ServiceDescriptor.Singleton<IUnitOfWorkFactory>(
             provider => provider.GetRequiredService<InterruptingUnitOfWorkFactory>()));
 
+        // テストのしかけ:アプリがDBに打った文を記録できるようにする(何も頼まなければ、そのまま動く)
+        services.ConfigureDbContext<TonyaKitDbContext>(options => options.AddInterceptors(Sql), ServiceLifetime.Singleton);
+
         _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
         _scope = _provider.CreateAsyncScope();
     }
@@ -89,6 +92,9 @@ internal sealed class TestApp : IAsyncDisposable
 
     /// <summary>作業のまとまりの途中に、ほかの操作を割り込ませるしかけ。</summary>
     public InterruptingUnitOfWorkFactory Interruptions => Get<InterruptingUnitOfWorkFactory>();
+
+    /// <summary>アプリがDBに打った文を記録するしかけ(文と文のあいだに、ほかの操作を割り込ませることもできる)。</summary>
+    public SqlRecorder Sql { get; } = new();
 
     public T Get<T>()
         where T : notnull => _scope.ServiceProvider.GetRequiredService<T>();
@@ -242,6 +248,23 @@ internal sealed class TestApp : IAsyncDisposable
         }
 
         return values;
+    }
+
+    /// <summary>
+    /// 記録した文を、同じ値でもう一度打って、DBが返す行を数える(1つの文が、どれだけの行を返すかを確かめるときに使う)。
+    /// </summary>
+    public async Task<long> RowCountOfAsync(RecordedStatement statement)
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT count(*) FROM ({statement.Sql}) AS counted";
+        foreach (var parameter in statement.Parameters.Cast<ICloneable>())
+        {
+            command.Parameters.Add(parameter.Clone());
+        }
+
+        return (long)(await command.ExecuteScalarAsync())!;
     }
 
     /// <summary>
