@@ -32,8 +32,10 @@ public sealed class InvoiceReadTests : IAsyncLifetime
 
         var (detail, statements) = await _app.Sql.RecordAsync(() => _app.Invoices.FindAsync(issued.Id));
 
-        // 請求書1 + 行12 + 税率ごとの合計2 + 入れた売上4 + 出し直しの履歴1(1つの文で読むと、12 × 2 × 4 = 96 行が返る)
+        // 請求書1 + 行12 + 税率ごとの合計2 + 入れた売上4 + 出し直しの履歴1(はじめの4つを1つの文で読むと、12 × 2 × 4 = 96 行が返る)。
+        // 文は、その5つ(請求書そのもの・行・税率ごとの合計・入れた売上・出し直しの履歴)
         Assert.Equal(1 + 12 + 2 + 4 + 1, await RowsReturnedAsync(statements));
+        Assert.Equal(5, statements.Count);
 
         Assert.NotNull(detail);
         Assert.Equal(Enumerable.Range(1, 12), detail.Lines.Select(line => line.LineNumber));
@@ -57,8 +59,10 @@ public sealed class InvoiceReadTests : IAsyncLifetime
 
         var (invoice, statements) = await _app.Sql.RecordAsync(() => unitOfWork.Invoices.FindAsync(issued.Id));
 
-        // 請求書1 + 行12 + 税率ごとの合計2 + 入れた売上4(1つの文で読むと、12 × 2 × 4 = 96 行が返る)
+        // 請求書1 + 行12 + 税率ごとの合計2 + 入れた売上4(1つの文で読むと、12 × 2 × 4 = 96 行が返る)。
+        // 文は、その4つ(請求書そのもの・行・税率ごとの合計・入れた売上)
         Assert.Equal(1 + 12 + 2 + 4, await RowsReturnedAsync(statements));
+        Assert.Equal(4, statements.Count);
 
         Assert.NotNull(invoice);
         Assert.Equal(Enumerable.Range(1, 12), invoice.Lines.Select(line => line.LineNumber));
@@ -72,7 +76,7 @@ public sealed class InvoiceReadTests : IAsyncLifetime
         var issued = await IssueSmallClosingInvoiceAsync();
         var opened = await _app.Invoices.FindAsync(issued.Id);
 
-        // はじめの文(請求書の行)を読んだあと、次の文を打つ前に、ほかの人が取り消す
+        // はじめの文(請求書そのもの)を読んだあと、2番めの文を打つ前に、ほかの人が取り消す
         var interrupted = false;
         _app.Sql.BeforeStatement(2, async () =>
         {
@@ -81,14 +85,14 @@ public sealed class InvoiceReadTests : IAsyncLifetime
         });
         var (detail, statements) = await _app.Sql.RecordAsync(() => _app.Invoices.FindAsync(issued.Id));
 
-        Assert.True(interrupted, "2番めの文の直前に、割り込めていません(文を分けて読んでいない)。");
+        Assert.True(interrupted, "2番めの文の直前に、割り込めていません(詳細の読み出しが、文を2つ打っていない)。");
         Assert.NotNull(detail);
         Assert.Equal(InvoiceStatus.Issued, detail.Status);
         Assert.Null(detail.CancelledAt);
         var entry = Assert.Single(detail.History);
         Assert.Equal(InvoiceStatus.Issued, entry.Status);
         Assert.Null(entry.CancelledAt);
-        Assert.All(statements, statement => Assert.Equal(IsolationLevel.RepeatableRead, statement.IsolationLevel));
+        AssertWatchedRepeatableRead(statements);
 
         // 割り込ませた取り消しは、通っている(読み直すと、請求書も履歴も取消)
         var reread = await _app.Invoices.FindAsync(issued.Id);
@@ -104,7 +108,7 @@ public sealed class InvoiceReadTests : IAsyncLifetime
         var opened = await _app.Invoices.FindAsync(issued.Id);
         await using var unitOfWork = _app.Get<IUnitOfWorkFactory>().Begin();
 
-        // はじめの文(請求書の行)を読んだあと、次の文(請求書の行・税率ごとの合計・入れた売上)を打つ前に、ほかの人が取り消す
+        // はじめの文(請求書そのもの)を読んだあと、2番めの文(集まりを読む3つの文のはじめ)を打つ前に、ほかの人が取り消す
         var interrupted = false;
         _app.Sql.BeforeStatement(2, async () =>
         {
@@ -117,7 +121,7 @@ public sealed class InvoiceReadTests : IAsyncLifetime
         Assert.NotNull(invoice);
         Assert.Equal(InvoiceStatus.Issued, invoice.Status);
         Assert.False(Assert.Single(invoice.Sales).IsCancelled);
-        Assert.All(statements, statement => Assert.Equal(IsolationLevel.RepeatableRead, statement.IsolationLevel));
+        AssertWatchedRepeatableRead(statements);
 
         // 割り込ませた取り消しは、通っている(DBでは、入れた売上に、取り消しの印が付いている)
         Assert.Equal(["true"], await _app.QueryStringsAsync("SELECT is_cancelled::text FROM invoice_sales"));
@@ -150,6 +154,26 @@ public sealed class InvoiceReadTests : IAsyncLifetime
         Assert.NotNull(second);
         Assert.Equal((12, 2), (second.Lines.Count, second.TaxSummaries.Count));
         Assert.Equal(["IV-2601-0001:Cancelled", "IV-2601-0002:Issued"], second.History.Select(entry => $"{entry.Number}:{entry.Status}"));
+    }
+
+    [Fact(DisplayName = "無い請求書の詳細を読み出すと、何も返らない(このときも、見張りの対象のまま、REPEATABLE READ のトランザクションの中で読む)")]
+    public async Task Detail_read_of_a_missing_invoice_returns_nothing()
+    {
+        var (detail, statements) = await _app.Sql.RecordAsync(() => _app.Invoices.FindAsync(Guid.CreateVersion7()));
+
+        Assert.Null(detail);
+        Assert.NotEmpty(statements);
+        AssertWatchedRepeatableRead(statements);
+    }
+
+    /// <summary>
+    /// どの文も、見張りの対象の DbContext(トランザクションの外で文が走ったら、その場で止まる)で、
+    /// REPEATABLE READ のトランザクションの中で走っている。
+    /// </summary>
+    private static void AssertWatchedRepeatableRead(IReadOnlyList<RecordedStatement> statements)
+    {
+        Assert.All(statements, statement => Assert.True(statement.Watched, "見張りの対象ではない DbContext で、文が走りました。"));
+        Assert.All(statements, statement => Assert.Equal(IsolationLevel.RepeatableRead, statement.IsolationLevel));
     }
 
     /// <summary>テストの時計を、日本時間のその日(時刻はそのまま)まで進める。</summary>

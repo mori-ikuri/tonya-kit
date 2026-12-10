@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using TonyaKit.Infrastructure.Persistence;
 
 namespace TonyaKit.Integration.Tests;
 
@@ -152,7 +153,11 @@ internal sealed class SqlRecorder : DbCommandInterceptor
 
             // 値は、あとで同じ文をもう一度打てるように、写しを取っておく
             var parameters = command.Parameters.Cast<ICloneable>().Select(parameter => (DbParameter)parameter.Clone()).ToList();
-            _statements.Add(new RecordedStatement(command.CommandText, parameters, command.Transaction?.IsolationLevel));
+            _statements.Add(new RecordedStatement(
+                command.CommandText,
+                parameters,
+                command.Transaction?.IsolationLevel,
+                context is TonyaKitDbContext { RequiresTransaction: true }));
             if (_statements.Count != _interruptBefore)
             {
                 return null;
@@ -167,5 +172,6 @@ internal sealed class SqlRecorder : DbCommandInterceptor
 
 /// <summary>
 /// 記録した文。IsolationLevel は、その文が走ったトランザクションの分離の水準(トランザクションの外なら null)。
+/// Watched は、その文を打った DbContext が、見張り(トランザクションの外で文が走ったら、その場で止める)の対象だったか。
 /// </summary>
-internal sealed record RecordedStatement(string Sql, IReadOnlyList<DbParameter> Parameters, IsolationLevel? IsolationLevel);
+internal sealed record RecordedStatement(string Sql, IReadOnlyList<DbParameter> Parameters, IsolationLevel? IsolationLevel, bool Watched);
