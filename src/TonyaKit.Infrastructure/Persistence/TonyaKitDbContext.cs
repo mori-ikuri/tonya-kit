@@ -20,9 +20,8 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
     : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>(options)
 {
     /// <summary>
-    /// 作業のまとまりの DbContext か。そうなら、文は、どれもトランザクションの中で走らせる
-    /// (外で走ったら、<see cref="UnitOfWorkTransactionGuard"/> がその場で止める)。
-    /// いくつもの文に分けて、同じ時点の中身で読む読み出し(請求書の詳細)も、この印を立てる。
+    /// 文を、どれもトランザクションの中で走らせる DbContext か(外で走ったら、<see cref="UnitOfWorkTransactionGuard"/> がその場で止める)。
+    /// 作業のまとまりと、いくつもの文に分けて、同じ時点の中身で読む読み出し(請求書の詳細)が、この印を立てる。
     /// </summary>
     public bool RequiresTransaction { get; set; }
 

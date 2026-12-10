@@ -40,7 +40,7 @@ public sealed class UnitOfWorkGuardTests : IAsyncLifetime
         Assert.Equal(30, await db.Products.CountAsync());
     }
 
-    [Fact(DisplayName = "作業のまとまりではない DbContext(一覧などの読み出し)は、見張りの対象にならない")]
+    [Fact(DisplayName = "印を立てていない DbContext(一覧などの読み出し)は、見張りの対象にならない")]
     public async Task Other_contexts_are_not_watched()
     {
         await using var db = _app.CreateDbContext();

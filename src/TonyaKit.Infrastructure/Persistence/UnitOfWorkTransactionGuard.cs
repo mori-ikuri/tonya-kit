@@ -72,8 +72,10 @@ internal sealed class UnitOfWorkTransactionGuard : DbCommandInterceptor
             && db.Database.CurrentTransaction is null)
         {
             throw new InvalidOperationException(
-                "作業のまとまりの読み書きが、トランザクションの外で走りました。"
-                + "読み出しの口のはじめで、トランザクションを始めてください(EfUnitOfWork の BeginIfNotStartedAsync)。");
+                "トランザクションが要る DbContext(作業のまとまり・同じ時点の中身で読む読み出し)の文が、トランザクションの外で走りました。"
+                + "文を打つ前に、トランザクションを始めてください"
+                + "(作業のまとまりの読み出しの口は、はじめに EfUnitOfWork の BeginIfNotStartedAsync を呼ぶ。"
+                + "請求書の詳細の読み出しは、InvoiceQueries の FindAsync のはじめで始める)。");
         }
     }
 }
