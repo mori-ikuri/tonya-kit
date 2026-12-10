@@ -3,7 +3,7 @@ using TonyaKit.Domain.MasterData;
 
 namespace TonyaKit.Domain.Tests.Billing;
 
-/// <summary>請求書の、税率ごとの合計と消費税額の出し方(仮決め2:差し引きの額に、1回だけ)。</summary>
+/// <summary>請求書の、税率ごとの合計と消費税額の出し方(docs/phase-1.md 1-3 の「始める前に決めること」の2つめの決定:差し引きの額に、1回だけ)。</summary>
 public class InvoiceTaxRuleTests
 {
     [Fact(DisplayName = "03 の例:8%の行が 333円・333円・334円 なら、税率ごとの合計1,000円に1回かけて 80円")]

@@ -18,7 +18,7 @@ internal sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
     /// <summary>取り消していない締めの請求書は、得意先と締めの日ごとに1枚(DBの側の守り)。この一意の索引の名前。</summary>
     public const string IssuedClosingIndexName = "ix_invoices_issued_closing";
 
-    /// <summary>同じ売上は、取り消していない2枚の請求書に入らない(DBの側の守り。仮決め4)。この一意の索引の名前。</summary>
+    /// <summary>同じ売上は、取り消していない2枚の請求書に入らない(DBの側の守り。docs/phase-1.md 1-3 の「始める前に決めること」の4つめの決定)。この一意の索引の名前。</summary>
     public const string ActiveSaleIndexName = "ix_invoice_sales_active_sale";
 
     public void Configure(EntityTypeBuilder<Invoice> builder)
