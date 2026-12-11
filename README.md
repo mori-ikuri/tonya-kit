@@ -2,9 +2,9 @@
 
 小さな卸売の会社のための、販売管理(販売・購買・在庫)の土台です。事務・倉庫・取引先の窓口の、3つのアプリでできています。会社名やロゴを設定で差し替えて、そのまま自分の会社用に使えることを目指しています。
 
-> **いまの状態:期0(土台)。** 3つのアプリの入口(ログイン)と、いちばん細い一本(事務で受注を登録して確定 → 倉庫で出荷を確定 → 取引先の窓口で「出荷済み」と見える)だけが動きます。業務の機能は、期1から作ります。進み具合は [docs/06-phases.md](docs/06-phases.md) にあります。
+> **いまの状態:期1(販売)の途中。** 事務のアプリで、受注から、出荷・売上・返品・赤黒・請求(締め請求・都度請求・適格請求書)までが動きます。入金と消込・注文書の取り込み・保存した書類の画面は、期1の最後の区切り(1-4)で作ります。進み具合は [docs/06-phases.md](docs/06-phases.md) と [docs/README.md](docs/README.md) の「状態」にあります。
 
-**In English:** tonya-kit is an open-source starter for a small Japanese wholesaler's back office: sales, purchasing and inventory, delivered as three web apps (office, warehouse, partner portal) on .NET 10, Blazor and PostgreSQL. It is also an experiment in AI-driven development: one person decides and accepts, while AI agents design, build and review. Status: phase 0 (scaffolding). The docs are in Japanese.
+**In English:** tonya-kit is an open-source starter for a small Japanese wholesaler's back office: sales, purchasing and inventory, delivered as three web apps (office, warehouse, partner portal) on .NET 10, Blazor and PostgreSQL. It is also an experiment in AI-driven development: one person decides and accepts, while AI agents design, build and review. Status: phase 1 (sales) in progress: orders, shipments, sales, returns, corrections and qualified invoices work; payments and order-document intake come next. The docs are in Japanese.
 
 ## これは何か
 
