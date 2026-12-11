@@ -7,7 +7,8 @@ namespace TonyaKit.Scenario.Tests;
 /// <summary>
 /// 入金の登録の画面(期1-4)。
 /// 得意先を選んだあとの読み込み(残りのある請求書と、最後の入金の連番)が終わるまで、登録を押せない(受注の画面と同じ考え)。
-/// 押せなくなる前に届いた押し下げも、読み込みが終わるのを待ってから送る(前の得意先の中身や、請求書の入る前の中身で登録しない)。
+/// 押せなくなる前に届いた押し下げでは、登録しない(受注の画面とは違い、待ってから送ることもしない。入金は書き換えも取り消しもできないので、
+/// 読み込みのあとの、使う人がまだ見ていない中身では登録しない)。読み込んだ中身を出して、押し直してもらう。
 /// 差額の記録のしかた:多い分は繰り越しになり、次の入金で使える。足りない分は、選んだ手数料か値引きになる(手数料は S13 で確かめる)。
 /// 請求書を出すのは、得意先F(C0006 喫茶みなも坂。都度請求)だけ。ほかの筋書きは、この得意先を使わない。
 /// どのテストも、得意先Fの売掛を0にして終える(ほかのテストが、はじめは請求の残りも繰り越しの残りも0として始められるように)。
@@ -19,22 +20,22 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
 {
     private const string Customer = "C0006 喫茶みなも坂";
 
-    [Fact(DisplayName = "入金の登録の画面で、得意先を選び直してすぐ「登録する」を押し、ボタンが押せなくなる前に届いても、選んだ得意先の請求書を読み終わるのを待ってから、その請求書に当てた入金を登録する")]
-    public Task Press_that_arrives_while_loading_waits_for_the_customer() => fixture.RunAsync("payment-edit-early", async page =>
+    [Fact(DisplayName = "入金の登録の画面で、得意先を選び直してすぐ「登録する」を押し、ボタンが押せなくなる前に届いても、何も登録せず、選び直した得意先の請求書と差額を出して、確かめて押し直すよう知らせる。押し直すと、確かめた中身で登録する")]
+    public Task Press_that_arrives_while_loading_registers_nothing() => fixture.RunAsync("payment-edit-early", async page =>
     {
         // 用意:得意先Fに即席みそ汁を出荷して、都度請求の請求書を出す(298円×10 = 2,980円。消費税 238円で、3,218円)
         await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
         await page.SignInAsync(fixture.WarehouseUrl, SampleAccounts.Warehouse);
         var invoiceNumber = await ShipAndInvoiceAsync(page);
 
-        // 得意先Fの請求の残り(この請求書の分)を、入金額にする(全額の入金。差額なし)
+        // 得意先Fの請求の残りは、この請求書の分だけ
         var (openAmount, _, _) = await page.ReceivableOfAsync(fixture.OfficeUrl, Customer);
         Assert.Equal("3,218円", openAmount);
 
-        // はじめに、請求書の無い得意先(C0004)を選んで読み終え、入金額を入れておく(登録を押せる)
+        // はじめに、請求書の無い得意先(C0004)を選んで読み終え、入金額 5,000円を入れておく(登録を押せる)
         await OpenAsync(page);
         await SelectCustomerAsync(page, "C0004 みなも北町マート");
-        await page.GetByLabel("入金額").FillAsync("3218");
+        await page.GetByLabel("入金額").FillAsync("5000");
         Assert.True(await RegisterButton(page).IsEnabledAsync());
 
         // 得意先を選び直すのと、登録を押すのを、ブラウザの同じひと続きの処理で行う。押し下げは、ボタンが押せなくなる前
@@ -50,9 +51,24 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
             """,
             Customer);
 
-        // 読み込みを待ってから送るので、選び直した得意先Fの請求書に、全額を当てた入金になる(前の得意先の中身では送らない)
+        // 読み込みのあとの中身(得意先Fの請求書に全額を当て、多い分 1,782円を繰り越す形)は、使う人がまだ見ていないので、登録しない。
+        // 同じ画面に、その中身を出して、確かめて押し直すよう知らせる(打った入金額は残る)
         await page.Locator("[data-testid=payment-number], [data-testid=error]").First.WaitForAsync();
-        Assert.Empty(await page.GetByTestId("error").AllInnerTextsAsync());
+        Assert.Empty(await page.GetByTestId("payment-number").AllInnerTextsAsync());
+        Assert.Equal(
+            "得意先の請求書を読み込んでいる途中だったので、登録していません。当てる請求書と額・差額を確かめてから、もう一度「登録する」を押してください。",
+            await page.GetByTestId("error").InnerTextAsync());
+        Assert.EndsWith("/payments/new", page.Url);
+        Assert.Equal(Customer, await page.GetByTestId("target-customer").InnerTextAsync());
+        Assert.Equal([invoiceNumber], await page.GetByTestId("open-invoice-number").AllInnerTextsAsync());
+        Assert.Equal("多い分 1,782円", await page.GetByTestId("difference").InnerTextAsync());
+        Assert.Equal("5000", await page.GetByLabel("入金額").InputValueAsync());
+
+        // 確かめて、入金額を直し(全額の入金。差額なし)、押し直すと、その中身で登録できる
+        // (さきの押し下げは登録していないので、開いたときの最後の連番のままで登録できる)
+        await page.GetByLabel("入金額").FillAsync("3218");
+        await page.GetByTestId("difference").Filter(new() { HasText = "差額なし" }).WaitForAsync();
+        await RegisterButton(page).ClickAsync();
         await page.WaitForURLAsync(PaymentUrl());
         Assert.Equal(Customer, await page.GetByTestId("payment-customer").InnerTextAsync());
         Assert.Equal("3,218円", await page.GetByTestId("received-amount").InnerTextAsync());
