@@ -273,6 +273,13 @@ internal static class PageExtensions
             await row.GetByTestId("receivable-balance").InnerTextAsync());
     }
 
+    /// <summary>画面に出た金額(例:9,514円)を、数にする。</summary>
+    public static decimal ParseYen(string text) =>
+        decimal.Parse(text.TrimEnd('円'), NumberStyles.AllowThousands | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+
+    /// <summary>金額を、画面と同じ書き方(例:9,514円)にする。</summary>
+    public static string Yen(decimal amount) => amount.ToString("#,0", CultureInfo.InvariantCulture) + "円";
+
     /// <summary>アプリの中の場所(パスと問い合わせ)。</summary>
     public static string PathAndQuery(this IPage page) => new Uri(page.Url).PathAndQuery;
 }
