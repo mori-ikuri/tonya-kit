@@ -78,7 +78,7 @@ public sealed class StoredDocumentTests : IAsyncLifetime
     public async Task Replacing_adds_a_version_and_keeps_the_previous_one()
     {
         var first = Content("請求書 はじめのもの");
-        var second = Content("請求書 直したもの");
+        var second = Pdf("請求書 直したもの");
         var saved = await StoreAsync(Upload(StoredDocumentType.SupplierInvoice, content: first));
         _app.Clock.Advance(TimeSpan.FromHours(1));
 
@@ -105,6 +105,7 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         // 新しい版の保存した人は、差し替えた人(経理)
         Assert.Equal(12_000m, detail.Latest.Amount);
         Assert.Equal("seikyusho-2.pdf", detail.Latest.FileName);
+        Assert.Equal("application/pdf", detail.Latest.ContentType);
         Assert.Equal(Sha256Hex(second), detail.Latest.Sha256);
         Assert.Equal(TestApp.StartTime.AddHours(1), detail.Latest.StoredAt);
         Assert.Equal((Accountant.UserId, Accountant.Name), (detail.Latest.StoredByUserId, detail.Latest.StoredByName));
@@ -371,11 +372,62 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         var saved = await StoreAsync(Upload());
 
         var failed = await Documents.ReplaceAsync(
-            Replacement(saved.Id, expectedVersion: 1, content: []), Accountant);
+            Replacement(saved.Id, expectedVersion: 1, amount: 0.5m), Accountant);
 
-        Assert.Equal(DocumentErrors.EmptyContent, failed.Error);
-        Assert.Single((await Documents.FindAsync(saved.Id))!.Versions);
-        Assert.Single(await AuditLogsAsync());
+        Assert.Equal(DocumentErrors.InvalidAmount, failed.Error);
+        await AssertNothingReplacedAsync(saved.Id);
+    }
+
+    public static TheoryData<string, string, byte[]> UnsupportedReplacements => new()
+    {
+        { "HTML", "chumonsho.html", Content("<!DOCTYPE html><html><body><script>alert(1)</script></body></html>") },
+        { "名前だけ PDF の HTML", "chumonsho.pdf", Content("<html><body><script>alert(1)</script></body></html>") },
+        { "名前だけ PDF で、中に PDF の印を書いた HTML", "chumonsho.pdf", Content("<html><body>%PDF-1.7<script>alert(1)</script></body></html>") },
+        { "名前だけ画像の SVG", "scan.png", Content("<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>") },
+        { "ただの文字", "chumonsho.pdf", Content("注文書です") },
+        { "前に空白のある PDF", "chumonsho.pdf", Content(" %PDF-1.7\n") },
+        { "空のファイル", "chumonsho.pdf", [] },
+    };
+
+    [Theory(DisplayName = "差し替えの新しい中身が、PDF でも画像(PNG・JPEG)でもなければ(HTML・名前だけ PDF や画像の HTML と SVG・ただの文字・空)、管理者でも断られ、何も足さない")]
+    [MemberData(nameof(UnsupportedReplacements))]
+    public async Task Replacement_must_be_pdf_or_image(string because, string fileName, byte[] content)
+    {
+        var saved = await StoreAsync(Upload());
+
+        var refused = await Documents.ReplaceAsync(
+            Replacement(saved.Id, expectedVersion: 1, fileName: fileName, content: content), Admin);
+
+        Assert.Equal((because, DocumentErrors.UnsupportedContentType), (because, refused.Error));
+        Assert.Equal("PDFか画像(PNG・JPEG)を選んでください。", refused.Error!.Message);
+        await AssertNothingReplacedAsync(saved.Id);
+    }
+
+    public static TheoryData<string, byte[], string> SupportedReplacements => new()
+    {
+        { "scan.png", Pdf("名前は画像の PDF"), "application/pdf" },
+        { "chumonsho.pdf", [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D], "image/png" },
+        { "chumonsho.pdf", [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46], "image/jpeg" },
+    };
+
+    [Theory(DisplayName = "差し替えの新しい中身が PDF・PNG・JPEG なら通る。版に残す中身の種類は、ファイル名によらず、中身の頭のバイトで決めたもの(開くときも、監査の記録も)")]
+    [MemberData(nameof(SupportedReplacements))]
+    public async Task Replacement_content_type_comes_from_the_content(string fileName, byte[] content, string expected)
+    {
+        var saved = await StoreAsync(Upload());
+
+        var replaced = await Documents.ReplaceAsync(
+            Replacement(saved.Id, expectedVersion: 1, fileName: fileName, content: content), Accountant);
+
+        Assert.True(replaced.IsSuccess, replaced.Error?.Message);
+        var detail = await Documents.FindAsync(saved.Id);
+        Assert.Equal((fileName, expected), (detail!.Latest.FileName, detail.Latest.ContentType));
+        var opened = await Documents.OpenAsync(saved.Id, 2);
+        Assert.True(opened.IsSuccess, opened.Error?.Message);
+        Assert.Equal(expected, opened.Value.ContentType);
+        Assert.Equal(content, opened.Value.Content);
+        var replace = (await AuditLogsAsync()).Single(log => log.Action == AuditAction.Replace);
+        Assert.Equal(expected, Json(replace.After).GetProperty("ContentType").GetString());
     }
 
     [Fact(DisplayName = "無い書類・無い版は、差し替えられない・開けない")]
@@ -495,7 +547,7 @@ public sealed class StoredDocumentTests : IAsyncLifetime
     public async Task Store_and_replace_are_recorded_in_the_audit_log()
     {
         var first = Content("はじめのもの");
-        var second = Content("差し替えたもの");
+        var second = Pdf("差し替えたもの");
         var saved = await StoreAsync(Upload(content: first));
         _app.Clock.Advance(TimeSpan.FromMinutes(10));
         var replaced = await Documents.ReplaceAsync(
@@ -651,8 +703,7 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         amount,
         "架空商店",
         fileName,
-        "application/pdf",
-        content ?? Content($"差し替えた書類 {Guid.NewGuid()}"),
+        content ?? Pdf($"差し替えた書類 {Guid.NewGuid()}"),
         reason);
 
     /// <summary>ファイルの置き場所を通さずに、版の中身だけを作る(DBの守りを確かめるときに使う)。</summary>
@@ -702,6 +753,9 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         + $" WHERE conrelid = 'stored_document_versions'::regclass AND conname = '{StoredDocumentVersionConfiguration.ReplaceReasonCheckName}'");
 
     private static byte[] Content(string text) => Encoding.UTF8.GetBytes(text);
+
+    /// <summary>PDF の印(%PDF-)で始まる中身(差し替えは、PDF か画像だけを受け取るため)。</summary>
+    private static byte[] Pdf(string text) => Content($"%PDF-1.7\n{text}");
 
     private static string Sha256Hex(byte[] content) => Convert.ToHexStringLower(SHA256.HashData(content));
 

@@ -16,6 +16,7 @@ public sealed record StoredDocumentUpload(
 /// 書類を差し替えるときに渡すもの。ExpectedVersion は、画面で見ていた版(そのときの、いちばん新しい版)。
 /// その後に、ほかの人が差し替えていたら、何も足さずに「ぶつかった」を返す。
 /// Reason は、差し替えの理由(1行。前後の空白を除いて、1文字以上・200文字以下)。版といっしょに残し、監査の記録にも残す。
+/// 中身の種類は渡さない。差し替えでは、中身の頭のバイトで決める(<see cref="DocumentContentType"/>。呼ぶ側の言う種類は信じない)。
 /// </summary>
 public sealed record StoredDocumentReplacement(
     Guid DocumentId,
@@ -24,7 +25,6 @@ public sealed record StoredDocumentReplacement(
     decimal Amount,
     string CounterpartyName,
     string FileName,
-    string ContentType,
     ReadOnlyMemory<byte> Content,
     string? Reason);
 

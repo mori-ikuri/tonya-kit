@@ -58,6 +58,7 @@ public sealed class StoredDocumentService(
     /// 書類を差し替える:新しい版を足す。前の版は、そのまま残る。
     /// 差し替えは、経理と管理者だけができる。自社の写し(請求書・納品書)は、だれも差し替えない(<see cref="StoredDocumentPolicy"/>)。
     /// 画面で見ていた版(replacement.ExpectedVersion)のあとに、ほかの人が差し替えていたら、何も足さずに「ぶつかった」を返す。
+    /// 新しい中身は、PDF と画像(PNG・JPEG)だけを受け取る。種類は、中身の頭のバイトで決め、その種類を版に残す(<see cref="DocumentContentType"/>)。
     /// </summary>
     public async Task<Result<StoredDocumentSaved>> ReplaceAsync(
         StoredDocumentReplacement replacement, Actor actor, CancellationToken cancellationToken = default)
@@ -90,6 +91,15 @@ public sealed class StoredDocumentService(
             return ApplicationErrors.Conflict;
         }
 
+        // 差し替えられるのは、受け取った書類(注文書・仕入先の請求書)だけなので、中身は PDF か画像(PNG・JPEG)に限る。
+        // 種類は、中身の頭のバイトで決める(ファイル名や、送ってきた側の言う種類は信じない。
+        // HTML などが版に入ると、開いたときに、事務のアプリの中でスクリプトが動きうるため)。空のファイルも、ここで断る
+        var contentType = DocumentContentType.Detect(replacement.Content.Span);
+        if (contentType is null)
+        {
+            return DocumentErrors.UnsupportedContentType;
+        }
+
         var before = StoredDocumentSnapshot.Of(document, document.Latest);
         var now = clock.GetUtcNow();
         var sha256 = StoredDocumentWriter.Sha256Of(replacement.Content.Span);
@@ -100,7 +110,7 @@ public sealed class StoredDocumentService(
                 replacement.Amount,
                 replacement.CounterpartyName,
                 replacement.FileName,
-                replacement.ContentType,
+                contentType,
                 sha256,
                 replacement.Content.Length,
                 actor.UserId,
