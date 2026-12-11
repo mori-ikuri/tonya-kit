@@ -24,7 +24,7 @@ internal sealed record InvoiceSnapshot(
     IReadOnlyList<InvoiceTaxSnapshot> TaxSummaries,
     IReadOnlyList<Guid> SaleIds,
     Guid? ReplacesInvoiceId,
-    Guid? CopyDocumentId,
+    Guid CopyDocumentId,
     DateTimeOffset? CancelledAt)
 {
     public static InvoiceSnapshot Of(Invoice invoice) => new(

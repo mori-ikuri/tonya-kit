@@ -18,7 +18,7 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -276,7 +276,7 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasColumnType("date")
                         .HasColumnName("closing_date");
 
-                    b.Property<Guid?>("CopyDocumentId")
+                    b.Property<Guid>("CopyDocumentId")
                         .HasColumnType("uuid")
                         .HasColumnName("copy_document_id");
 
@@ -1322,6 +1322,7 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("CopyDocumentId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
                         .HasConstraintName("fk_invoices_stored_documents_copy_document_id");
 
                     b.HasOne("TonyaKit.Domain.MasterData.Customer", null)

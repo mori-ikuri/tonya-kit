@@ -66,7 +66,8 @@ internal sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
             .HasForeignKey(invoice => invoice.ReplacesInvoiceId)
             .OnDelete(DeleteBehavior.Restrict);
 
-        // 写しは、書類の保存に入れた書類を指す(写し1つは、請求書1枚だけのもの。書類は消せないので、指す先は無くならない)
+        // 写しは、書類の保存に入れた書類を指す(写し1つは、請求書1枚だけのもの。書類は消せないので、指す先は無くならない)。
+        // どの請求書にも要る(列は必須で、既定の値は持たない。1-4)
         builder.HasOne<StoredDocument>()
             .WithMany()
             .HasForeignKey(invoice => invoice.CopyDocumentId)

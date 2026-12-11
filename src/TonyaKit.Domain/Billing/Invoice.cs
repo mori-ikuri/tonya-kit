@@ -101,10 +101,10 @@ public sealed class Invoice
     public Guid? ReplacesInvoiceId { get; private set; }
 
     /// <summary>
-    /// 写し(発行した時の請求書のファイル。書類の保存に、種類「請求書」で入れたもの)。発行と同じ作業のまとまりで付ける。
-    /// 写しを付ける前の版のDB(期1-3の手順8のあいだ)で出した請求書だけ、null のことがある。
+    /// 写し(発行した時の請求書のファイル。書類の保存に、種類「請求書」で入れたもの)。発行と同じ作業のまとまりで、保存の前に付ける。
+    /// 付ける前は Guid.Empty。保存した請求書には、かならずある(DBでも必須で、書類の保存の書類を指す。付け忘れると、保存で断られる)。
     /// </summary>
-    public Guid? CopyDocumentId { get; private set; }
+    public Guid CopyDocumentId { get; private set; }
 
     /// <summary>行(売上の日・売上の番号・売上の行の順)。</summary>
     public IReadOnlyList<InvoiceLine> Lines => _lines.OrderBy(line => line.LineNumber).ToList();
@@ -217,7 +217,7 @@ public sealed class Invoice
             throw new ArgumentException("写しの書類の Id が空です。", nameof(documentId));
         }
 
-        if (CopyDocumentId is not null)
+        if (CopyDocumentId != Guid.Empty)
         {
             throw new InvalidOperationException("この請求書には、もう写しが付いています。写しは、発行するときに1回だけ付けます。");
         }

@@ -276,13 +276,13 @@ public class InvoiceTests
         Assert.Equal([smallest, middle, largest], invoice.Sales.Select(sale => sale.SaleId));
     }
 
-    [Fact(DisplayName = "写しは、発行するときに1回だけ付ける(付け直せない)")]
+    [Fact(DisplayName = "写しは、発行するときに1回だけ付ける(付ける前は空の Id。付け直せない)")]
     public void Copy_is_attached_once()
     {
         var (sales, originals) = JanuarySales();
         var invoice = Invoice.Issue(Guid.CreateVersion7(), "IV-2701-0001", ClosingInput(), Source(sales, originals)).Value;
         var copyId = Guid.CreateVersion7();
-        Assert.Null(invoice.CopyDocumentId);
+        Assert.Equal(Guid.Empty, invoice.CopyDocumentId);
 
         invoice.AttachCopy(copyId);
 

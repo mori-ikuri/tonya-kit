@@ -29,13 +29,13 @@ internal static class InvoiceCopyEndpoint
         CancellationToken cancellationToken)
     {
         var invoice = await invoices.FindAsync(id, cancellationToken);
-        if (invoice?.CopyDocumentId is not { } copyId)
+        if (invoice is null)
         {
             return Results.NotFound();
         }
 
         // 写しは、発行した時の版(版1)を開く
-        var opened = await documents.OpenAsync(copyId, 1, cancellationToken);
+        var opened = await documents.OpenAsync(invoice.CopyDocumentId, 1, cancellationToken);
         if (opened.IsFailure)
         {
             return opened.Error == ApplicationErrors.StoredDocumentNotFound

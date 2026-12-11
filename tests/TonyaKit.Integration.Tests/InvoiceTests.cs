@@ -516,13 +516,15 @@ public sealed class InvoiceTests : IAsyncLifetime
         AdvanceTo(January20);
         await IssueClosingAsync("C0001", January20);
 
+        // 写しの列は必須なので、指す先の無い Id を入れる(外部キーは文の終わりに確かめるので、一意の索引が先に断る)
         var exception = await Assert.ThrowsAsync<PostgresException>(() => _app.ExecuteAsync(
             """
             INSERT INTO invoices (
                 id, number, status, billing_method, customer_id, issue_date, closing_date, period_start, due_date,
-                issuer_name, registration_number, customer_name, rounding_mode, issued_at)
+                issuer_name, registration_number, customer_name, rounding_mode, issued_at, copy_document_id)
             SELECT gen_random_uuid(), 'IV-2601-9999', status, billing_method, customer_id, issue_date, closing_date,
-                period_start, due_date, issuer_name, registration_number, customer_name, rounding_mode, issued_at
+                period_start, due_date, issuer_name, registration_number, customer_name, rounding_mode, issued_at,
+                gen_random_uuid()
             FROM invoices
             """));
 
