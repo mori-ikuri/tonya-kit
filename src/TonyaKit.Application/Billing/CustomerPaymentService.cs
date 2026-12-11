@@ -21,7 +21,10 @@ public sealed class CustomerPaymentService(
     public Task<IReadOnlyList<CustomerReceivable>> ListReceivablesAsync(CancellationToken cancellationToken = default) =>
         queries.ListReceivablesAsync(cancellationToken);
 
-    /// <summary>入金を登録する画面に出すもの(得意先・最後の入金の連番・繰り越しの残り・残りのある請求書)。得意先が無ければ null。</summary>
+    /// <summary>
+    /// 入金を登録する画面に出すもの(得意先・最後の入金の連番・繰り越しの残り・残りのある請求書・残りがマイナスの請求書)。
+    /// 得意先が無ければ null。
+    /// </summary>
     public Task<PaymentTarget?> FindTargetAsync(Guid customerId, CancellationToken cancellationToken = default) =>
         queries.FindTargetAsync(customerId, cancellationToken);
 

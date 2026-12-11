@@ -10,7 +10,7 @@ public interface ICustomerPaymentQueries
 
     /// <summary>
     /// 入金を登録する画面に出すもの:得意先・最後の入金の連番(画面は、登録のときにそのまま送る)・繰り越しの残り・
-    /// 残りのある発行済みの請求書(発行日・番号の順)。得意先が無ければ null。
+    /// 残りのある発行済みの請求書と、残りがマイナスの発行済みの請求書(どちらも発行日・番号の順)。得意先が無ければ null。
     /// </summary>
     Task<PaymentTarget?> FindTargetAsync(Guid customerId, CancellationToken cancellationToken = default);
 

@@ -21,7 +21,10 @@ public sealed record CustomerReceivable(
 /// <summary>
 /// 入金を登録する画面に出すもの。LastSequence は、開いたときの得意先の最後の入金の連番(まだ無ければ 0)で、
 /// 登録のときに、そのまま送る(<see cref="CustomerPaymentRequest.ExpectedLastSequence"/>。ぶつかりを見つけるため)。
-/// OpenInvoices は、残りのある発行済みの請求書(発行日・番号の順)。
+/// OpenInvoices は、残りのある発行済みの請求書(消し込める請求書。発行日・番号の順)。
+/// NegativeInvoices は、残りがマイナスの発行済みの請求書(返品や赤の請求書。発行日・番号の順)。
+/// いまの決まりでは、消し込む額は1円以上なので、マイナスの請求書には消し込めない。売掛の残高には入るので、
+/// 得意先がその分を差し引いて払ったときに、差額を手数料や値引きにしないよう、画面で知らせるために返す(決まりを足すまでの間)。
 /// </summary>
 public sealed record PaymentTarget(
     Guid CustomerId,
@@ -29,9 +32,13 @@ public sealed record PaymentTarget(
     string CustomerName,
     int LastSequence,
     decimal CarryForwardBalance,
-    IReadOnlyList<OpenInvoice> OpenInvoices);
+    IReadOnlyList<OpenInvoice> OpenInvoices,
+    IReadOnlyList<OpenInvoice> NegativeInvoices);
 
-/// <summary>残りのある発行済みの請求書。TotalAmount は請求の金額(税込)、AppliedAmount は消し込んだ額の合計。</summary>
+/// <summary>
+/// 残り(請求の金額 − 消し込んだ額)が0でない発行済みの請求書。TotalAmount は請求の金額(税込)、AppliedAmount は消し込んだ額の合計。
+/// 返品や赤の請求書は、請求の金額も残りもマイナス。
+/// </summary>
 public sealed record OpenInvoice(
     Guid InvoiceId,
     string Number,
@@ -40,7 +47,7 @@ public sealed record OpenInvoice(
     decimal TotalAmount,
     decimal AppliedAmount)
 {
-    /// <summary>請求の残り(当てられる額の上限。画面の「当てる額」の既定)。</summary>
+    /// <summary>請求の残り(当てられる額の上限。画面の「当てる額」の既定)。マイナスの請求書では、マイナス。</summary>
     public decimal OpenAmount => ReceivableRule.OpenAmount(TotalAmount, AppliedAmount);
 }
 

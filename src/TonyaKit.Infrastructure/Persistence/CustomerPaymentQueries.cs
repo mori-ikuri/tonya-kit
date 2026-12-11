@@ -38,22 +38,26 @@ internal sealed class CustomerPaymentQueries(IDbContextFactory<TonyaKitDbContext
             return null;
         }
 
-        // 残りのある請求書だけ(全額を消し込んだ請求書と、返品などで合計が0以下の請求書は、当てられないので出さない)
+        // 残りが0でない請求書(全額を消し込んだ請求書と、合計が0の請求書は出さない)。同じ文で読み、残りの符号で分ける:
+        // 残りがプラスの請求書は、消し込める請求書。残りがマイナスの請求書(返品や赤の請求書)は、いまの決まりでは消し込めない
+        // (消し込む額は1円以上)ので、当てる請求書には入れず、画面が知らせるために別に返す
         var invoices = await ReceivableQueries.IssuedInvoicesOf(db, customerId)
-            .Where(invoice => invoice.TotalAmount - invoice.AppliedAmount > 0)
+            .Where(invoice => invoice.TotalAmount - invoice.AppliedAmount != 0)
             .OrderBy(invoice => invoice.IssueDate)
             .ThenBy(invoice => invoice.Number)
             .ToListAsync(cancellationToken);
+        var lines = invoices
+            .Select(invoice => new OpenInvoice(
+                invoice.InvoiceId, invoice.Number, invoice.IssueDate, invoice.DueDate, invoice.TotalAmount, invoice.AppliedAmount))
+            .ToList();
         return new PaymentTarget(
             totals.CustomerId,
             totals.CustomerCode,
             totals.CustomerName,
             totals.LastSequence,
             totals.CarryForwardBalance,
-            invoices
-                .Select(invoice => new OpenInvoice(
-                    invoice.InvoiceId, invoice.Number, invoice.IssueDate, invoice.DueDate, invoice.TotalAmount, invoice.AppliedAmount))
-                .ToList());
+            lines.Where(invoice => invoice.OpenAmount > 0).ToList(),
+            lines.Where(invoice => invoice.OpenAmount < 0).ToList());
     }
 
     public async Task<IReadOnlyList<CustomerPaymentSummary>> ListAsync(CancellationToken cancellationToken = default)

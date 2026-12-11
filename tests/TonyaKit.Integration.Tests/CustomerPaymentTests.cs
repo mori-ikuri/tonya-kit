@@ -514,7 +514,7 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
         Assert.Equal((0m, 500m, -500m), Describe(receivables.Single(receivable => receivable.CustomerCode == "C0003")));
     }
 
-    [Fact(DisplayName = "入金の登録の画面に出す請求書は、その得意先の、残りのある発行済みの請求書だけ(全額を消し込んだ・取り消した・合計がマイナスの請求書は出ない)。マイナスの請求書は、売掛の残高には入る")]
+    [Fact(DisplayName = "入金の登録の画面の、当てる請求書は、その得意先の、残りのある発行済みの請求書だけ(全額を消し込んだ・取り消した・合計がマイナスの請求書は入らない)。合計がマイナスの請求書は、消し込めないが売掛の残高には入るので、当てる請求書とは別に返る")]
     public async Task Target_lists_only_invoices_with_an_open_amount()
     {
         var (paidSaleId, paid) = await ShipAndInvoicePerSaleAsync();
@@ -542,6 +542,12 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
             ],
             target.OpenInvoices.Select(invoice =>
                 (invoice.InvoiceId, invoice.IssueDate, invoice.TotalAmount, invoice.AppliedAmount, invoice.OpenAmount)));
+
+        // 合計がマイナスの請求書は、当てる請求書とは別に返る(画面は、差額を手数料や値引きにしないよう知らせる)
+        Assert.Equal(
+            [(negative.Id, negative.Number, new DateOnly(2026, 1, 8), -193m, 0m, -193m)],
+            target.NegativeInvoices.Select(invoice =>
+                (invoice.InvoiceId, invoice.Number, invoice.IssueDate, invoice.TotalAmount, invoice.AppliedAmount, invoice.OpenAmount)));
         Assert.Equal(-193m, (await _app.Payments.FindInvoicePaymentsAsync(negative.Id))!.OpenAmount);
         Assert.Equal((1_319m - 193m + 2_319m, 0m, 3_445m), Describe(await ReceivableAsync("C0003")));
     }
@@ -555,6 +561,7 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
             ("C0004", "みなも北町マート", 0, 0m),
             (target.CustomerCode, target.CustomerName, target.LastSequence, target.CarryForwardBalance));
         Assert.Empty(target.OpenInvoices);
+        Assert.Empty(target.NegativeInvoices);
 
         // 請求書の画面の入金の欄:まだ入金を消し込んでいない請求書
         var (_, invoice) = await ShipAndInvoicePerSaleAsync();
