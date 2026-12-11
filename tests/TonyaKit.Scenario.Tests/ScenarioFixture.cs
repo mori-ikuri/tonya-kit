@@ -1,6 +1,11 @@
 using System.Globalization;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
 using Npgsql;
+using TonyaKit.Application;
+using TonyaKit.Application.Documents;
+using TonyaKit.Domain.Auth;
+using TonyaKit.Infrastructure;
 using TonyaKit.Infrastructure.Clock;
 using TonyaKit.Infrastructure.Files;
 using TonyaKit.Infrastructure.Persistence;
@@ -44,6 +49,9 @@ public sealed class ScenarioFixture : IAsyncLifetime
     public string WarehouseUrl { get; private set; } = "";
 
     public string PortalUrl { get; private set; } = "";
+
+    /// <summary>書類のファイルの置き場所(3つのアプリと開発の道具と、<see cref="StoreDocumentAsync"/> が使う。このテストの間だけ)。</summary>
+    private string FileStoreRoot => Path.Combine(_workDirectory, "files");
 
     public async Task InitializeAsync()
     {
@@ -205,6 +213,29 @@ public sealed class ScenarioFixture : IAsyncLifetime
     }
 
     /// <summary>
+    /// 書類を、書類の保存のユースケース(<see cref="StoredDocumentService.StoreAsync"/>)で、テストのDBと書類の置き場所
+    /// (3つのアプリと同じもの)に保存し、書類の Id を返す。保存した人は、事務(見本)。筋書きの準備だけに使う
+    /// (期1-4の手順5では、画面から書類を保存する入口が無い。注文書は手順8の取り込みの画面から入り、仕入先の請求書は期2。
+    /// 差し替えの画面と、ファイルを開く口の、中身の種類ごとの返し方を確かめるために、受け取った書類を置く)。
+    /// </summary>
+    public async Task<Guid> StoreDocumentAsync(StoredDocumentUpload upload)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddTonyaKitApplication();
+        services.AddTonyaKitInfrastructure(_database.ConnectionString);
+        services.AddTonyaKitFileStore(FileStoreRoot);
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+
+        var clerk = new Actor(Guid.CreateVersion7(), "事務(見本)", [UserRole.Office]);
+        var saved = await scope.ServiceProvider.GetRequiredService<StoredDocumentService>().StoreAsync(upload, clerk);
+        return saved.IsSuccess
+            ? saved.Value.Id
+            : throw new InvalidOperationException($"書類を保存できませんでした:{saved.Error.Message}");
+    }
+
+    /// <summary>
     /// 開発の道具を、手順書と同じ命令で1回走らせ、道具が出した文を返す。
     /// DB・時計・書類の置き場所は、3つのアプリと同じものを渡す。失敗したら、記録をつけて例外にする。
     /// </summary>
@@ -260,7 +291,7 @@ public sealed class ScenarioFixture : IAsyncLifetime
         [DevelopmentClock.EnvironmentVariable] = Clock.Path,
 
         // 書類のファイルは、開発の既定の場所ではなく、このテストの間だけのフォルダに置く
-        [FileStoreSettings.EnvironmentVariable] = Path.Combine(_workDirectory, "files"),
+        [FileStoreSettings.EnvironmentVariable] = FileStoreRoot,
         [DatabaseSettings.ThrowOnMultipleCollectionIncludeEnvironmentVariable] = "true",
     };
 
