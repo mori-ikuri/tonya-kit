@@ -1,5 +1,6 @@
 @page "/invoices/{Id:guid}"
 @inject InvoiceService Invoices
+@inject CustomerPaymentService Payments
 @inject NavigationManager Navigation
 
 <PageTitle>@Title - 事務</PageTitle>
@@ -170,6 +171,63 @@ else
         <li data-testid="tax-note">消費税額は、税率ごとの合計に1回だけかけて出しています(端数処理:@DisplayFormat.Rounding(detail.RoundingMode))。</li>
     </ul>
 
+    @* 入金の欄:この請求書に消し込んだ入金(消込の行。登録した順)と、請求の残り *@
+    <h2 class="h5 mt-4">入金</h2>
+    @if (payments is { } invoicePayments)
+    {
+        @if (invoicePayments.Payments.Count == 0)
+        {
+            <p data-testid="no-invoice-payments">この請求書に消し込んだ入金は、まだありません。</p>
+        }
+        else
+        {
+            <table class="table align-middle w-auto">
+                <thead>
+                    <tr>
+                        <th>入金</th>
+                        <th>入金日</th>
+                        <th class="text-end">消し込んだ額</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var payment in invoicePayments.Payments)
+                    {
+                        <tr data-testid="invoice-payment">
+                            <td><a href="payments/@payment.PaymentId">@payment.PaymentNumber</a></td>
+                            <td>@DisplayFormat.Date(payment.ReceivedOn)</td>
+                            <td class="text-end">@DisplayFormat.Yen(payment.Amount)</td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <th colspan="2">合計</th>
+                        <th class="text-end" data-testid="invoice-applied-amount">@DisplayFormat.Yen(invoicePayments.AppliedAmount)</th>
+                    </tr>
+                </tfoot>
+            </table>
+        }
+
+        @if (invoicePayments.Status == InvoiceStatus.Issued)
+        {
+            <p>
+                請求の残り <strong data-testid="invoice-open-amount">@DisplayFormat.Yen(invoicePayments.OpenAmount)</strong>
+                (ご請求金額 − 消し込んだ額)
+            </p>
+        }
+        else
+        {
+            @* 取り消した請求書は、売掛に入らない。取り消しとぶつかって残った消込の額は、得意先の繰り越しの残りに入っている *@
+            <p class="text-secondary" data-testid="invoice-open-amount-note">
+                取り消した請求書は、売掛に入りません(請求の残りはありません)。
+                @if (invoicePayments.HasPayments)
+                {
+                    <span>この請求書に消し込んだ額は、得意先の繰り越しの残りに入っています(次の入金で使えます)。</span>
+                }
+            </p>
+        }
+    }
+
     @* 出し直しの履歴:同じ締めの日(都度請求なら、同じ売上)の請求書。取り消した請求書も残る *@
     <h2 class="h5 mt-4">出し直しの履歴</h2>
     <table class="table align-middle">
@@ -207,7 +265,12 @@ else
         </tbody>
     </table>
 
-    @if (detail.CanCancel)
+    @if (detail.CanCancel && payments is { HasPayments: true })
+    {
+        @* 入金を消し込んだ請求書は、取り消しも出し直しもできない(取り消しの頼みを受けたときに返す理由と同じ言葉) *@
+        <p class="text-secondary" data-testid="cancel-unavailable">@(BillingErrors.InvoiceHasPayments.Message)(取り消して出し直すこともできません)</p>
+    }
+    else if (detail.CanCancel)
     {
         @* 取り消すと元に戻せない(取り消した請求書も残る)ので、確かめてから取り消す *@
         @if (confirming == Confirming.None)
@@ -284,6 +347,7 @@ else
 
 @code {
     private InvoiceDetail? detail;
+    private InvoicePayments? payments;
     private IReadOnlyList<UninvoicedSale> reissueSales = [];
     private bool loaded;
     private Guid? loadedId;
@@ -338,6 +402,9 @@ else
     {
         confirming = Confirming.None;
         detail = await Invoices.FindAsync(Id);
+
+        // 入金の欄(消込と請求の残り)。入金を消し込んだ請求書には、取り消しと出し直しの操作を出さない
+        payments = detail is null ? null : await Payments.FindInvoicePaymentsAsync(Id);
         loadedId = Id;
         loaded = true;
     }
