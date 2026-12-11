@@ -3,6 +3,7 @@ using Microsoft.Playwright;
 using Npgsql;
 using TonyaKit.Infrastructure.Clock;
 using TonyaKit.Infrastructure.Files;
+using TonyaKit.Infrastructure.Persistence;
 using TonyaKit.Tests.Shared;
 
 namespace TonyaKit.Scenario.Tests;
@@ -250,6 +251,7 @@ public sealed class ScenarioFixture : IAsyncLifetime
     /// <summary>
     /// 3つのアプリと開発の道具に、同じものを渡す環境変数。開発の環境で動かし、DBは、このテストのためのものにつなぐ。
     /// 時計は、同じファイルを渡しておく(ファイルが無い間は、本物の時計)。
+    /// いくつもの集まりを1つの文で読む読み出しは、知らせではなく例外にして、見落としを見つける(DBつきのテストと同じ)。
     /// </summary>
     private Dictionary<string, string> SharedEnvironment(string environmentVariable) => new()
     {
@@ -259,6 +261,7 @@ public sealed class ScenarioFixture : IAsyncLifetime
 
         // 書類のファイルは、開発の既定の場所ではなく、このテストの間だけのフォルダに置く
         [FileStoreSettings.EnvironmentVariable] = Path.Combine(_workDirectory, "files"),
+        [DatabaseSettings.ThrowOnMultipleCollectionIncludeEnvironmentVariable] = "true",
     };
 
     private async Task<AppProcess> StartAppAsync(string name, string project)

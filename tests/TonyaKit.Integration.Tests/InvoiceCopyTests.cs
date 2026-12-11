@@ -153,10 +153,10 @@ public sealed class InvoiceCopyTests : IAsyncLifetime
         var copyId = (await _app.Invoices.FindAsync(issued.Id))!.CopyDocumentId!.Value;
         var stored = (await _app.Documents.FindAsync(copyId))!.Latest;
 
-        // 時刻を進めてから、DBから読み直した請求書を、もう一度描き出す
+        // 時刻を進めてから、DBから読み直した請求書を、もう一度描き出す(集まりごとに文を分けて読む。分けないと、テストでは例外になる)
         _app.Clock.Advance(TimeSpan.FromDays(3));
         await using var db = _app.CreateDbContext();
-        var invoice = await db.Invoices.AsNoTracking().SingleAsync();
+        var invoice = await db.Invoices.AsNoTracking().AsSplitQuery().SingleAsync();
         var renderer = _app.Get<IInvoiceRenderer>();
         var first = renderer.Render(invoice);
         var second = renderer.Render(invoice);

@@ -27,6 +27,8 @@ public static class InfrastructureServiceCollectionExtensions
     /// 接続先は、構成の ConnectionStrings:Default から取る。
     /// 開発の環境で設定がなければ、開発用の既定の値(<see cref="DevelopmentDefaults.ConnectionString"/>)を使う。
     /// 時計と、書類のファイルの置き場所も、構成から登録する。
+    /// 構成の Database:ThrowOnMultipleCollectionInclude が true のときだけ、いくつもの集まりを1つの文で読む読み出しを、
+    /// 例外にする(筋書きのテストが渡す。<see cref="DatabaseSettings"/>)。無いときと false のときは、いままでどおり知らせのまま。
     /// </summary>
     public static IServiceCollection AddTonyaKitInfrastructure(
         this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
@@ -48,7 +50,16 @@ public static class InfrastructureServiceCollectionExtensions
 
         services.AddTonyaKitClock(configuration, environment);
         services.AddTonyaKitFileStore(configuration, environment);
-        return services.AddTonyaKitInfrastructure(connectionString);
+        services.AddTonyaKitInfrastructure(connectionString);
+
+        if (configuration.GetValue<bool>(DatabaseSettings.ThrowOnMultipleCollectionIncludeKey))
+        {
+            // DbContext の作り手(AddDbContextFactory)の設定は、ずっと1つ(Singleton)なので、足す設定も Singleton にする
+            services.ConfigureDbContext<TonyaKitDbContext>(
+                options => options.ThrowOnMultipleCollectionInclude(), ServiceLifetime.Singleton);
+        }
+
+        return services;
     }
 
     /// <summary>

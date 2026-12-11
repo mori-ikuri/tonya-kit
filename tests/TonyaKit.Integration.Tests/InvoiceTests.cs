@@ -596,9 +596,10 @@ public sealed class InvoiceTests : IAsyncLifetime
         var before = await InvoiceRowsAsync();
 
         // 請求書の口(IInvoiceRepository)には、足す操作しか無い。ここでは、中の DbContext をじかに使って、まちがいを作る
-        // (作業のまとまりを作る前に読む。作ったあとは、トランザクションの外の読み出しを、見張りが止める)
+        // (作業のまとまりを作る前に読む。作ったあとは、トランザクションの外の読み出しを、見張りが止める。
+        // 集まりごとに文を分けて読む。分けないと、テストでは例外になる)
         var db = _app.CreateDbContext();
-        var invoice = await db.Invoices.SingleAsync();
+        var invoice = await db.Invoices.AsSplitQuery().SingleAsync();
         await using var unitOfWork = new EfUnitOfWork(db);
         switch (change)
         {

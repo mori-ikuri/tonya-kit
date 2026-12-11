@@ -57,8 +57,10 @@ internal sealed class TestApp : IAsyncDisposable
         services.Replace(ServiceDescriptor.Singleton<IUnitOfWorkFactory>(
             provider => provider.GetRequiredService<InterruptingUnitOfWorkFactory>()));
 
-        // テストのしかけ:アプリがDBに打った文を記録できるようにする(何も頼まなければ、そのまま動く)
-        services.ConfigureDbContext<TonyaKitDbContext>(options => options.AddInterceptors(Sql), ServiceLifetime.Singleton);
+        // テストのしかけ:アプリがDBに打った文を記録できるようにする(何も頼まなければ、そのまま動く)。
+        // いくつもの集まりを、集まりごとに文を分けずに1つの文で読む読み出しは、知らせではなく例外にして、見落としを見つける
+        services.ConfigureDbContext<TonyaKitDbContext>(
+            options => options.AddInterceptors(Sql).ThrowOnMultipleCollectionInclude(), ServiceLifetime.Singleton);
 
         configureServices?.Invoke(services);
 

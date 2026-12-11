@@ -1,10 +1,17 @@
 using System.Data;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using TonyaKit.Application;
 using TonyaKit.Application.Billing;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Billing;
 using TonyaKit.Domain.MasterData;
+using TonyaKit.Infrastructure;
+using TonyaKit.Infrastructure.Files;
+using TonyaKit.Infrastructure.Persistence;
 
 namespace TonyaKit.Integration.Tests;
 
@@ -16,6 +23,8 @@ namespace TonyaKit.Integration.Tests;
 /// 読むので、読んでいる途中の、ほかの人の取り消しは混ざらない。
 /// 確かめ方:アプリがDBに打った文を記録して、文ごとに返る行を数える。文と文のあいだに、ほかの人の取り消しを割り込ませる。
 /// 分けて読むと、入れた売上の並びが、DBの読み方しだいになるので、請求書は、入れた売上を売上の Id の順にそろえて返す(1-4。1-3のレビューから)。
+/// 分けるのを忘れた読み出しは、テストのとき(DBつき・筋書き)には、EF Core の知らせ(MultipleCollectionIncludeWarning)を例外にして見つける
+/// (1-4。1-3のレビューから)。製品のアプリは、いままでどおり知らせのまま。
 /// </summary>
 public sealed class InvoiceReadTests : IAsyncLifetime
 {
@@ -205,6 +214,71 @@ public sealed class InvoiceReadTests : IAsyncLifetime
         Assert.NotEmpty(statements);
         AssertWatchedRepeatableRead(statements);
     }
+
+    [Fact(DisplayName = "DBつきのテストでは、いくつもの集まりを、集まりごとに文を分けずに1つの文で読むと、例外になる(分けるのを忘れた読み出しを見つける。分けて読めば読める)")]
+    public async Task Reading_several_collections_in_one_statement_throws_in_tests()
+    {
+        var issued = await IssueSmallClosingInvoiceAsync();
+        await using var db = _app.CreateDbContext();
+
+        // 請求書をそのまま読む(請求書の一部の、行・税率ごとの合計・入れた売上の3つの集まりを、いっしょに読む)
+        AssertMultipleCollectionError(await Assert.ThrowsAsync<InvalidOperationException>(
+            () => db.Invoices.AsNoTracking().ToListAsync()));
+
+        // 2つの集まり(行と入れた売上)だけを選んで読む
+        AssertMultipleCollectionError(await Assert.ThrowsAsync<InvalidOperationException>(
+            () => db.Invoices.AsNoTracking().Select(invoice => new { invoice.Lines, invoice.Sales }).ToListAsync()));
+
+        // 集まりごとに文を分ければ、読める
+        var invoice = Assert.Single(await db.Invoices.AsNoTracking().AsSplitQuery().ToListAsync());
+        Assert.Equal(issued.Id, invoice.Id);
+        Assert.Single(invoice.Lines);
+        Assert.Single(invoice.TaxSummaries);
+        Assert.Single(invoice.Sales);
+    }
+
+    [Theory(DisplayName = "アプリと開発の道具は、構成の Database:ThrowOnMultipleCollectionInclude が true のときだけ、分けずに読む読み出しを例外にする(無いときと false のときは、製品のアプリのとおり知らせだけで、そのまま読める)")]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    [InlineData(null, false)]
+    public async Task Apps_throw_on_reading_several_collections_only_when_configured(string? setting, bool throws)
+    {
+        var issued = await IssueSmallClosingInvoiceAsync();
+
+        // 3つのアプリと開発の道具と同じ登録(構成から読む形)。DBは、このテストのものにつなぐ
+        var values = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Default"] = _app.ConnectionString,
+            [FileStoreSettings.ConfigurationKey] = _app.FileStoreRoot,
+        };
+        if (setting is not null)
+        {
+            values[DatabaseSettings.ThrowOnMultipleCollectionIncludeKey] = setting;
+        }
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddTonyaKitInfrastructure(
+            new ConfigurationBuilder().AddInMemoryCollection(values).Build(), new FakeHostEnvironment("Development"));
+        await using var provider = services.BuildServiceProvider();
+        await using var db = await provider.GetRequiredService<IDbContextFactory<TonyaKitDbContext>>().CreateDbContextAsync();
+
+        Func<Task<List<Invoice>>> readInOneStatement = () => db.Invoices.AsNoTracking().ToListAsync();
+        if (throws)
+        {
+            AssertMultipleCollectionError(await Assert.ThrowsAsync<InvalidOperationException>(readInOneStatement));
+        }
+        else
+        {
+            var invoice = Assert.Single(await readInOneStatement());
+            Assert.Equal(issued.Id, invoice.Id);
+            Assert.Single(invoice.Lines);
+        }
+    }
+
+    /// <summary>いくつもの集まりを、分けずに1つの文で読んだときの例外(EF Core の知らせ MultipleCollectionIncludeWarning を、例外にしたもの)。</summary>
+    private static void AssertMultipleCollectionError(InvalidOperationException error) =>
+        Assert.Contains(nameof(RelationalEventId.MultipleCollectionIncludeWarning), error.Message);
 
     /// <summary>
     /// どの文も、見張りの対象の DbContext(トランザクションの外で文が走ったら、その場で止まる)で、
