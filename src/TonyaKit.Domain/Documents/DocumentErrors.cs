@@ -36,6 +36,13 @@ public static class DocumentErrors
     public static readonly Error ContentTooLarge =
         new("stored_document.content_too_large", $"ファイルが大きすぎます({StoredDocumentVersion.MaxContentLength / 1024 / 1024}MBまで)。");
 
+    /// <summary>
+    /// 受け取る書類(注文書・仕入先の請求書)の中身が、PDF でも画像(PNG・JPEG)でもない(中身の頭のバイトで決める。<see cref="DocumentContentType"/>)。
+    /// 書類の差し替えと、注文書の取り込みで、同じ文を出す。
+    /// </summary>
+    public static readonly Error UnsupportedContentType =
+        new("stored_document.unsupported_content_type", "PDFか画像(PNG・JPEG)を選んでください。");
+
     public static readonly Error ReplaceReasonRequired =
         new("stored_document.replace_reason_required", "差し替えの理由を入れてください。");
 
