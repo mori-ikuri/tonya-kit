@@ -33,6 +33,7 @@ internal sealed class EfUnitOfWork
         IShipmentRepository,
         ISaleRepository,
         IInvoiceRepository,
+        ICustomerPaymentRepository,
         ICompanySettingsRepository,
         IStockRepository,
         IStoredDocumentRepository,
@@ -49,6 +50,8 @@ internal sealed class EfUnitOfWork
         typeof(SaleLine),
         typeof(InvoiceLine),
         typeof(InvoiceTaxSummary),
+        typeof(CustomerPayment),
+        typeof(PaymentApplication),
     ];
 
     /// <summary>
@@ -76,6 +79,8 @@ internal sealed class EfUnitOfWork
     public ISaleRepository Sales => this;
 
     public IInvoiceRepository Invoices => this;
+
+    public ICustomerPaymentRepository CustomerPayments => this;
 
     public ICompanySettingsRepository CompanySettings => this;
 
@@ -265,6 +270,32 @@ internal sealed class EfUnitOfWork
     RowVersion IInvoiceRepository.VersionOf(Invoice invoice) =>
         new(db.Entry(invoice).Property<uint>(ConfigurationExtensions.VersionPropertyName).CurrentValue);
 
+    // 得意先の数(最後の連番・繰り越しの残り)を1つの文で、消込の行の請求書の残りを1つの文で読む。
+    // どちらも、作業のまとまりのトランザクションの中で走るので、同じ時点の中身になる(入金の登録の画面の読み出しと同じ形)
+    async Task<ReceivableState> ICustomerPaymentRepository.LoadReceivableStateAsync(
+        Guid customerId, IReadOnlyCollection<Guid> invoiceIds, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        var totals = await ReceivableQueries
+                .TotalsOf(db, db.Customers.Where(customer => customer.Id == customerId))
+                .SingleOrDefaultAsync(cancellationToken)
+            ?? throw new InvalidOperationException("入金の得意先が見つかりません。");
+        var openAmounts = await ReceivableQueries.IssuedInvoicesOf(db, customerId)
+            .Where(invoice => invoiceIds.Contains(invoice.InvoiceId))
+            .ToDictionaryAsync(invoice => invoice.InvoiceId, invoice => invoice.OpenAmount, cancellationToken);
+        return new ReceivableState(customerId, totals.LastSequence, totals.CarryForwardBalance, openAmounts);
+    }
+
+    async Task<bool> ICustomerPaymentRepository.HasApplicationsAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.CustomerPayments
+            .SelectMany(payment => payment.Applications)
+            .AnyAsync(application => application.InvoiceId == invoiceId, cancellationToken);
+    }
+
+    void ICustomerPaymentRepository.Add(CustomerPayment payment) => db.CustomerPayments.Add(payment);
+
     // 会社の設定は1件だけ持つ(MasterDataQueries と同じ選び方にする)
     async Task<CompanySettings?> ICompanySettingsRepository.FindAsync(CancellationToken cancellationToken)
     {
@@ -410,6 +441,12 @@ internal sealed class EfUnitOfWork
             // 請求書の番号は、番号の行を進めて採るので、ふつうは重ならない(重なったら、何も保存せずに「ぶつかった」にする)
             return ApplicationErrors.Conflict;
         }
+        catch (DbUpdateException exception)
+            when (IsUniqueViolationOf(exception, CustomerPaymentConfiguration.CustomerSequenceIndexName))
+        {
+            // 同じ得意先の入金を、ほかの人が先に登録していた(同じ連番になった。得意先ごとの連番は、DBの側でも1つの入金だけ)
+            return ApplicationErrors.Conflict;
+        }
         catch (Exception exception) when (IsConcurrencyFailure(exception))
         {
             // 読み出したあとに、ほかの人が同じ行を変えて、先に保存していた。
@@ -464,7 +501,7 @@ internal sealed class EfUnitOfWork
         && postgres.ConstraintName == indexName;
 
     /// <summary>
-    /// 足すだけの表(監査の記録・保存した書類と版・受け払い・売上と明細・請求書の行と税率ごとの合計)の行を、書き換えたり消したりしようとしていたら、
+    /// 足すだけの表(監査の記録・保存した書類と版・受け払い・売上と明細・請求書の行と税率ごとの合計・入金と消込の行)の行を、書き換えたり消したりしようとしていたら、
     /// 保存の前に止める。DBのトリガーも断るが、プログラムのまちがいは、ここで早めに見つける。
     /// </summary>
     private void EnsureAppendOnlyRowsAreOnlyAdded()
@@ -475,7 +512,7 @@ internal sealed class EfUnitOfWork
         if (changed)
         {
             throw new InvalidOperationException(
-                "監査の記録・保存した書類・受け払い・売上・請求書の行と税率ごとの合計は、足すだけです。書き換えと削除はできません。");
+                "監査の記録・保存した書類・受け払い・売上・請求書の行と税率ごとの合計・入金と消込は、足すだけです。書き換えと削除はできません。");
         }
     }
 

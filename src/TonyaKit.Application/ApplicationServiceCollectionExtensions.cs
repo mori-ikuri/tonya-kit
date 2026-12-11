@@ -25,6 +25,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddScoped<StoredDocumentService>();
         services.AddScoped<StockService>();
         services.AddScoped<InvoiceService>();
+        services.AddScoped<CustomerPaymentService>();
 
         return services;
     }

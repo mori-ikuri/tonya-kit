@@ -19,6 +19,8 @@ internal sealed class DocumentNumberSequence(IDbContextFactory<TonyaKitDbContext
                 db.Database.SqlQuery<long>($"SELECT nextval('shipment_number_seq') AS \"Value\""),
             DocumentKind.Sale =>
                 db.Database.SqlQuery<long>($"SELECT nextval('sale_number_seq') AS \"Value\""),
+            DocumentKind.CustomerPayment =>
+                db.Database.SqlQuery<long>($"SELECT nextval('customer_payment_number_seq') AS \"Value\""),
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "知らない伝票の種類です。"),
         };
 

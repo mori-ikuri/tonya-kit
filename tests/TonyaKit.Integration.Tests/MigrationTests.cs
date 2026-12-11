@@ -75,5 +75,8 @@ public sealed class MigrationTests : IAsyncLifetime
         Assert.Equal(1, await numbers.NextAsync(DocumentKind.SalesOrder));
         Assert.Equal(2, await numbers.NextAsync(DocumentKind.SalesOrder));
         Assert.Equal(1, await numbers.NextAsync(DocumentKind.Shipment));
+        Assert.Equal(1, await numbers.NextAsync(DocumentKind.Sale));
+        Assert.Equal(1, await numbers.NextAsync(DocumentKind.CustomerPayment));
+        Assert.Equal(2, await numbers.NextAsync(DocumentKind.CustomerPayment));
     }
 }

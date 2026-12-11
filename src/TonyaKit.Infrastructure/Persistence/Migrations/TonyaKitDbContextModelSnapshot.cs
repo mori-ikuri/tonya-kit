@@ -23,6 +23,8 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.HasSequence("customer_payment_number_seq");
+
             modelBuilder.HasSequence("sale_number_seq");
 
             modelBuilder.HasSequence("sales_order_number_seq");
@@ -249,6 +251,83 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_audit_logs_target_type_target_id");
 
                     b.ToTable("audit_logs", (string)null);
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.Billing.CustomerPayment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<decimal>("CarryForwardUsed")
+                        .HasPrecision(12)
+                        .HasColumnType("numeric(12,0)")
+                        .HasColumnName("carry_forward_used");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<int>("CustomerSequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("customer_sequence");
+
+                    b.Property<decimal>("DifferenceAmount")
+                        .HasPrecision(12)
+                        .HasColumnType("numeric(12,0)")
+                        .HasColumnName("difference_amount");
+
+                    b.Property<string>("DifferenceKind")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("difference_kind");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("number");
+
+                    b.Property<decimal>("ReceivedAmount")
+                        .HasPrecision(12)
+                        .HasColumnType("numeric(12,0)")
+                        .HasColumnName("received_amount");
+
+                    b.Property<DateOnly>("ReceivedOn")
+                        .HasColumnType("date")
+                        .HasColumnName("received_on");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recorded_at");
+
+                    b.Property<string>("RecordedByName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("recorded_by_name");
+
+                    b.Property<Guid>("RecordedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recorded_by_user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_customer_payments");
+
+                    b.HasIndex("Number")
+                        .IsUnique()
+                        .HasDatabaseName("ix_customer_payments_number");
+
+                    b.HasIndex(new[] { "CustomerId", "CustomerSequence" }, "ix_customer_payments_customer_sequence")
+                        .IsUnique()
+                        .HasDatabaseName("ix_customer_payments_customer_sequence");
+
+                    b.ToTable("customer_payments", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_customer_payments_amounts", "received_amount >= 0 AND carry_forward_used >= 0 AND difference_amount >= 0 AND received_amount + carry_forward_used > 0 AND customer_sequence > 0");
+
+                            t.HasCheckConstraint("ck_customer_payments_difference", "(difference_kind IS NULL AND difference_amount = 0) OR (difference_kind IS NOT NULL AND difference_kind IN ('Fee', 'Discount', 'CarryForward') AND difference_amount > 0)");
+                        });
                 });
 
             modelBuilder.Entity("TonyaKit.Domain.Billing.Invoice", b =>
@@ -1319,6 +1398,56 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_user_tokens_users_user_id");
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.Billing.CustomerPayment", b =>
+                {
+                    b.HasOne("TonyaKit.Domain.MasterData.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_customer_payments_customers_customer_id");
+
+                    b.OwnsMany("TonyaKit.Domain.Billing.PaymentApplication", "Applications", b1 =>
+                        {
+                            b1.Property<Guid>("CustomerPaymentId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("customer_payment_id");
+
+                            b1.Property<Guid>("InvoiceId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("invoice_id");
+
+                            b1.Property<decimal>("Amount")
+                                .HasPrecision(12)
+                                .HasColumnType("numeric(12,0)")
+                                .HasColumnName("amount");
+
+                            b1.HasKey("CustomerPaymentId", "InvoiceId")
+                                .HasName("pk_customer_payment_applications");
+
+                            b1.HasIndex("InvoiceId")
+                                .HasDatabaseName("ix_customer_payment_applications_invoice_id");
+
+                            b1.ToTable("customer_payment_applications", null, t =>
+                                {
+                                    t.HasCheckConstraint("ck_customer_payment_applications_amount", "amount > 0");
+                                });
+
+                            b1.WithOwner()
+                                .HasForeignKey("CustomerPaymentId")
+                                .HasConstraintName("fk_customer_payment_applications_customer_payments_customer_pa");
+
+                            b1.HasOne("TonyaKit.Domain.Billing.Invoice", null)
+                                .WithMany()
+                                .HasForeignKey("InvoiceId")
+                                .OnDelete(DeleteBehavior.Restrict)
+                                .IsRequired()
+                                .HasConstraintName("fk_customer_payment_applications_invoices_invoice_id");
+                        });
+
+                    b.Navigation("Applications");
                 });
 
             modelBuilder.Entity("TonyaKit.Domain.Billing.Invoice", b =>

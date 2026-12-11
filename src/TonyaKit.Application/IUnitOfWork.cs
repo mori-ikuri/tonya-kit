@@ -25,6 +25,9 @@ public interface IUnitOfWork : IAsyncDisposable
     /// <summary>請求書(発行と取り消しだけ。書き換えと削除は無い)。</summary>
     IInvoiceRepository Invoices { get; }
 
+    /// <summary>入金と消込(足すだけ。書き換え・取り消し・削除は無い)。</summary>
+    ICustomerPaymentRepository CustomerPayments { get; }
+
     ICompanySettingsRepository CompanySettings { get; }
 
     /// <summary>在庫(数を動かすと、同じ数の受け払いが足される)。</summary>

@@ -21,7 +21,8 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
 {
     /// <summary>
     /// 文を、どれもトランザクションの中で走らせる DbContext か(外で走ったら、<see cref="UnitOfWorkTransactionGuard"/> がその場で止める)。
-    /// 作業のまとまりと、いくつもの文に分けて、同じ時点の中身で読む読み出し(請求書の詳細・出し直しで入る売上)が、この印を立てる。
+    /// 作業のまとまりと、いくつもの文に分けて、同じ時点の中身で読む読み出し(請求書の詳細・出し直しで入る売上・
+    /// 入金の登録の画面・入金の詳しく・請求書の消込)が、この印を立てる。
     /// </summary>
     public bool RequiresTransaction { get; set; }
 
@@ -59,6 +60,9 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
     /// <summary>請求書の番号の行(1行だけ)。</summary>
     public DbSet<InvoiceNumberCounter> InvoiceNumberCounters => Set<InvoiceNumberCounter>();
 
+    /// <summary>入金(消込の行といっしょに読み書きする)。</summary>
+    public DbSet<CustomerPayment> CustomerPayments => Set<CustomerPayment>();
+
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
     public DbSet<StoredDocument> StoredDocuments => Set<StoredDocument>();
@@ -73,6 +77,7 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
         builder.HasSequence<long>(Sequences.SalesOrderNumber);
         builder.HasSequence<long>(Sequences.ShipmentNumber);
         builder.HasSequence<long>(Sequences.SaleNumber);
+        builder.HasSequence<long>(Sequences.CustomerPaymentNumber);
 
         builder.ConfigureIdentityTables();
         builder.ApplyConfigurationsFromAssembly(typeof(TonyaKitDbContext).Assembly);

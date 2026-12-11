@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using TonyaKit.Domain.Audit;
 using TonyaKit.Domain.Billing;
 using TonyaKit.Domain.Documents;
 using TonyaKit.Domain.MasterData;
@@ -151,5 +152,73 @@ internal sealed class InvoiceNumberCounterConfiguration : IEntityTypeConfigurati
         builder.ToTable(table => table.HasCheckConstraint(
             "ck_invoice_number_counters_single_row", $"id = {InvoiceNumberCounter.SingletonId}"));
         builder.UseXminAsConcurrencyToken();
+    }
+}
+
+internal sealed class CustomerPaymentConfiguration : IEntityTypeConfiguration<CustomerPayment>
+{
+    /// <summary>消込の行が、どの入金のものかを持つ、影の項目の名前。</summary>
+    public const string CustomerPaymentIdPropertyName = "CustomerPaymentId";
+
+    /// <summary>入金の番号は、1つの入金だけ。この一意の索引の名前。</summary>
+    public const string NumberIndexName = "ix_customer_payments_number";
+
+    /// <summary>
+    /// 得意先ごとの入金の連番は、1つの入金だけ(同じ得意先の入金の登録が重なったら、あとの保存を断る)。この一意の索引の名前。
+    /// </summary>
+    public const string CustomerSequenceIndexName = "ix_customer_payments_customer_sequence";
+
+    /// <summary>金額の桁(円の整数。12桁まで。<see cref="CustomerPayment.MaxAmount"/>)。</summary>
+    private const int AmountPrecision = 12;
+
+    public void Configure(EntityTypeBuilder<CustomerPayment> builder)
+    {
+        builder.HasKey(payment => payment.Id);
+        builder.Property(payment => payment.Id).ValueGeneratedNever();
+        builder.Property(payment => payment.Number).HasMaxLength(20);
+        builder.HasIndex(payment => payment.Number).IsUnique().HasDatabaseName(NumberIndexName);
+        builder.HasOne<Customer>()
+            .WithMany()
+            .HasForeignKey(payment => payment.CustomerId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(payment => new { payment.CustomerId, payment.CustomerSequence }, CustomerSequenceIndexName)
+            .IsUnique()
+            .HasDatabaseName(CustomerSequenceIndexName);
+        builder.Property(payment => payment.ReceivedAmount).HasPrecision(AmountPrecision, 0);
+        builder.Property(payment => payment.CarryForwardUsed).HasPrecision(AmountPrecision, 0);
+        builder.Property(payment => payment.DifferenceKind).HasConversion<string>().HasMaxLength(20);
+        builder.Property(payment => payment.DifferenceAmount).HasPrecision(AmountPrecision, 0);
+        builder.Property(payment => payment.RecordedByName).HasMaxLength(AuditLog.ActorNameMaxLength);
+        builder.Ignore(payment => payment.AppliedAmount);
+
+        // 金額は0以上で、入金額か繰り越しを使った額のどちらかがある。差額は、種類があれば1以上、無ければ0(DBの側でも守る)。
+        // 種類が空のときの「IN」は、真でも偽でもなく空になり、CHECK は空を通すので、空でないことも書く
+        builder.ToTable(table =>
+        {
+            table.HasCheckConstraint(
+                "ck_customer_payments_amounts",
+                "received_amount >= 0 AND carry_forward_used >= 0 AND difference_amount >= 0"
+                + " AND received_amount + carry_forward_used > 0 AND customer_sequence > 0");
+            table.HasCheckConstraint(
+                "ck_customer_payments_difference",
+                "(difference_kind IS NULL AND difference_amount = 0)"
+                + " OR (difference_kind IS NOT NULL AND difference_kind IN ('Fee', 'Discount', 'CarryForward') AND difference_amount > 0)");
+        });
+
+        // 消込の行は、入金といっしょに足す(入金の一部として扱う)。1つの入金の中で、同じ請求書は1回まで(主キー)
+        builder.OwnsMany(payment => payment.Applications, applications =>
+        {
+            applications.ToTable(
+                "customer_payment_applications",
+                table => table.HasCheckConstraint("ck_customer_payment_applications_amount", "amount > 0"));
+            applications.WithOwner().HasForeignKey(CustomerPaymentIdPropertyName);
+            applications.HasKey(CustomerPaymentIdPropertyName, nameof(PaymentApplication.InvoiceId));
+            applications.Property(application => application.Amount).HasPrecision(AmountPrecision, 0);
+            applications.HasOne<Invoice>()
+                .WithMany()
+                .HasForeignKey(application => application.InvoiceId)
+                .OnDelete(DeleteBehavior.Restrict);
+            applications.HasIndex(application => application.InvoiceId);
+        });
     }
 }

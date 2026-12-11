@@ -85,6 +85,9 @@ internal sealed class TestApp : IAsyncDisposable
     /// <summary>請求書(締め・都度・取り消し・出し直し)。</summary>
     public InvoiceService Invoices => Get<InvoiceService>();
 
+    /// <summary>入金と消込・売掛の読み出し。</summary>
+    public CustomerPaymentService Payments => Get<CustomerPaymentService>();
+
     public PartnerOrderService PartnerOrders => Get<PartnerOrderService>();
 
     public MasterDataService MasterData => Get<MasterDataService>();

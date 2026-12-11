@@ -56,6 +56,8 @@ internal sealed class InterruptingUnitOfWorkFactory(IUnitOfWorkFactory inner) : 
 
         public IInvoiceRepository Invoices => inner.Invoices;
 
+        public ICustomerPaymentRepository CustomerPayments => inner.CustomerPayments;
+
         public ICompanySettingsRepository CompanySettings => inner.CompanySettings;
 
         public IStockRepository Stock => this;
