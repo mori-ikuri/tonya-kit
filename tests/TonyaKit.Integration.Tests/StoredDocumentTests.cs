@@ -195,7 +195,7 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         await AssertNothingReplacedAsync(saved.Id);
     }
 
-    [Theory(DisplayName = "自社の写し(請求書・納品書)は、管理者でも経理でも差し替えを断られ、何も足さない")]
+    [Theory(DisplayName = "自社の写し(請求書・納品書)は、管理者でも経理でも差し替えを断られ、何も足さない。見ていた版がずれていても、「ぶつかった」より先に、差し替えないことを返す")]
     [InlineData(StoredDocumentType.Invoice, UserRole.Admin)]
     [InlineData(StoredDocumentType.DeliveryNote, UserRole.Admin)]
     [InlineData(StoredDocumentType.Invoice, UserRole.Accounting)]
@@ -207,7 +207,11 @@ public sealed class StoredDocumentTests : IAsyncLifetime
 
         var refused = await Documents.ReplaceAsync(Replacement(saved.Id, expectedVersion: 1), actor);
 
+        // 見ていた版がずれた頼みでも、読み込み直すよう案内する「ぶつかった」ではなく、差し替えないことを返す(読み込み直しても通らないため)
+        var stale = await Documents.ReplaceAsync(Replacement(saved.Id, expectedVersion: 2), actor);
+
         Assert.Equal(ApplicationErrors.StoredDocumentOwnCopyNotReplaceable, refused.Error);
+        Assert.Equal(ApplicationErrors.StoredDocumentOwnCopyNotReplaceable, stale.Error);
         await AssertNothingReplacedAsync(saved.Id);
     }
 
