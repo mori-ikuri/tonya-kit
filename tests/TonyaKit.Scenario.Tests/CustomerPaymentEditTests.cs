@@ -10,8 +10,10 @@ namespace TonyaKit.Scenario.Tests;
 /// 押せなくなる前に届いた押し下げでは、登録しない(受注の画面とは違い、待ってから送ることもしない。入金は書き換えも取り消しもできないので、
 /// 読み込みのあとの、使う人がまだ見ていない中身では登録しない)。読み込んだ中身を出して、押し直してもらう。
 /// 差額の記録のしかた:多い分は繰り越しになり、次の入金で使える。足りない分は、選んだ手数料か値引きになる(手数料は S13 で確かめる)。
+/// 合計がマイナスの請求書(返品の請求書)は、いまの決まりでは消し込めないので、当てる請求書には出さず、知らせる。
 /// 請求書を出すのは、得意先F(C0006 喫茶みなも坂。都度請求)だけ。ほかの筋書きは、この得意先を使わない。
-/// どのテストも、得意先Fの売掛を0にして終える(ほかのテストが、はじめは請求の残りも繰り越しの残りも0として始められるように)。
+/// どのテストも、得意先Fの売掛を0にして終える(ほかのテストが、はじめは請求の残りも繰り越しの残りも0として始められるように。
+/// 入金で0にできないマイナスの請求書は、取り消して0にする)。
 /// 日付は、本物の時計の今日(得意先Fの請求書と入金は、日付に頼らない)。
 /// 選び直す前の得意先(C0004・C0005)は、選ぶだけで、何も登録しない。
 /// </summary>
@@ -165,6 +167,55 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
         // 得意先Fの売掛は0(繰り越しの残りも使い切った)
         Assert.Equal(("0円", "0円", "0円"), await page.ReceivableOfAsync(fixture.OfficeUrl, Customer));
     });
+
+    [Fact(DisplayName = "入金の登録の画面で、得意先に合計がマイナスの請求書(返品の請求書)があると、当てる請求書には出さず、番号と額を出して、差額を手数料や値引きにしないよう知らせる")]
+    public Task Negative_invoice_is_shown_with_a_warning() => fixture.RunAsync("payment-edit-negative", async page =>
+    {
+        await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
+        await page.SignInAsync(fixture.WarehouseUrl, SampleAccounts.Warehouse);
+
+        // 得意先Fに即席みそ汁を10個出荷して、請求書(3,218円)を出す。そのうち1個を返品して、返品の請求書を出す
+        // (298円と消費税 23円の、マイナス。−321円)
+        var (_, shipment) = await page.OrderAndShipAsync(
+            fixture.OfficeUrl, fixture.WarehouseUrl, Customer, ("P0015 即席みそ汁 10食", 10));
+        var invoice = await page.IssuePerSaleInvoiceAsync(fixture.OfficeUrl, shipment);
+        Assert.Equal("3,218円", await page.GetByTestId("invoice-total").InnerTextAsync());
+        var invoiceUrl = page.Url;
+        await page.OpenSaleOfShipmentAsync(fixture.OfficeUrl, shipment);
+        var returned = await page.ReturnFromOpenSaleAsync("P0015 即席みそ汁 10食", 1);
+        var negative = await page.IssuePerSaleInvoiceOfSaleAsync(fixture.OfficeUrl, returned);
+        var negativeUrl = page.Url;
+        Assert.Equal("-321円", await page.GetByTestId("invoice-total").InnerTextAsync());
+
+        // マイナスの請求書も、売掛の残高には入る(3,218円 − 321円)
+        Assert.Equal(("2,897円", "0円", "2,897円"), await page.ReceivableOfAsync(fixture.OfficeUrl, Customer));
+
+        // 入金の登録の画面:当てる請求書は 3,218円の請求書だけ。マイナスの請求書は、番号と額を出して、
+        // 差額を手数料や値引きにしないよう知らせる(請求日は、今日(本物の時計)なので見ない)
+        await OpenAsync(page);
+        await SelectCustomerAsync(page, Customer);
+        Assert.Equal([invoice], await page.GetByTestId("open-invoice-number").AllInnerTextsAsync());
+        var warning = page.GetByTestId("negative-invoices");
+        var negativeLine = Assert.Single(await warning.GetByTestId("negative-invoice").AllInnerTextsAsync());
+        Assert.StartsWith(negative + "(請求日 ", negativeLine);
+        Assert.EndsWith(")-321円", negativeLine);
+        Assert.Contains("差額を手数料や値引きにしないでください", await warning.InnerTextAsync());
+
+        // 片付け:2枚の請求書を取り消して、得意先Fの売掛を0に戻す(マイナスの請求書には消し込めないので、入金では0にできない)。
+        // 2つの売上は、まだ請求書を出していない売上に戻る(ほかのテストは、自分の出荷の売上にだけ請求書を出すので、響かない)
+        await CancelInvoiceAsync(page, negativeUrl);
+        await CancelInvoiceAsync(page, invoiceUrl);
+        Assert.Equal(("0円", "0円", "0円"), await page.ReceivableOfAsync(fixture.OfficeUrl, Customer));
+    });
+
+    /// <summary>請求書の画面を開いて、取り消す(出し直さない)。取り消したことが、請求書の状態に出るまで待つ。</summary>
+    private static async Task CancelInvoiceAsync(IPage page, string invoiceUrl)
+    {
+        await page.GotoAsync(invoiceUrl);
+        await page.GetByRole(AriaRole.Button, new() { Name = "取り消す(出し直さない)" }).ClickAsync();
+        await page.GetByTestId("cancel-confirmation").GetByRole(AriaRole.Button, new() { Name = "取り消す", Exact = true }).ClickAsync();
+        await page.GetByTestId("invoice-status").Filter(new() { HasText = "取消" }).WaitForAsync();
+    }
 
     /// <summary>得意先Fに即席みそ汁を10個出荷して、都度請求の請求書(3,218円)を出す。請求書の番号を返す。</summary>
     private async Task<string> ShipAndInvoiceAsync(IPage page)

@@ -96,6 +96,22 @@ else
             </table>
         }
 
+        @if (target.NegativeInvoices.Count > 0)
+        {
+            @* 合計がマイナスの請求書(返品や赤の請求書)には、いまの決まりでは消し込めない(消し込む額は1円以上)。売掛の残高には入るので、
+               得意先がその分を差し引いて払ったときに、差額を手数料や値引きにして、売掛の残高をマイナスにずらさないよう知らせる *@
+            <div class="alert alert-warning" data-testid="negative-invoices">
+                <p class="mb-1">この得意先には、合計がマイナスの請求書(返品や赤の請求書)があります。マイナスの請求書には、いまは消し込めません(売掛の残高には入っています)。</p>
+                <ul class="mb-1">
+                    @foreach (var invoice in target.NegativeInvoices)
+                    {
+                        <li data-testid="negative-invoice">@(invoice.Number)(請求日 @(DisplayFormat.Date(invoice.IssueDate)))@(DisplayFormat.Yen(invoice.OpenAmount))</li>
+                    }
+                </ul>
+                <p class="mb-0">得意先がこの分を差し引いて払ったときは、差額を手数料や値引きにしないでください(売掛の残高が、マイナスにずれます)。代わりに、ほかの請求書に当てる額を、この分だけ減らしてください。</p>
+            </div>
+        }
+
         @if (target.CarryForwardBalance > 0)
         {
             @* 繰り越しの残り(前の入金で多く入った分)があるときだけ、この入金で使える *@

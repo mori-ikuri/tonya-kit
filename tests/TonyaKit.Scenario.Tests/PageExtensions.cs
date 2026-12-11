@@ -242,7 +242,15 @@ internal static class PageExtensions
     {
         var saleRow = await page.OfficeSaleRowsAsync(officeUrl, shipmentNumber);
         var saleNumber = await saleRow.GetByRole(AriaRole.Link).InnerTextAsync();
+        return await page.IssuePerSaleInvoiceOfSaleAsync(officeUrl, saleNumber);
+    }
 
+    /// <summary>
+    /// 請求の画面で、その番号の売上(都度請求の、まだ請求書を出していない売上。返品や赤黒の売上も)に請求書を出し、
+    /// 出した請求書の画面を開く(事務にログインしておく)。請求書の番号を返す。
+    /// </summary>
+    public static async Task<string> IssuePerSaleInvoiceOfSaleAsync(this IPage page, string officeUrl, string saleNumber)
+    {
         await page.GotoAsync(officeUrl + "/billing");
         await page.Heading("請求").WaitForAsync();
         var target = page.GetByTestId("per-sale-target").Filter(new() { HasText = saleNumber });
