@@ -169,7 +169,7 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
         Assert.Equal("C0004 みなも北町マート", enabledWith[^1]);
     });
 
-    [Fact(DisplayName = "入金の登録の画面で、多く入った分は繰り越しとして記録され、次の入金の登録で、繰り越しの残りを使える(繰り越しを使う額の欄は、繰り越しの残りがあるときだけ出る)。足りない分の記録のしかたを選ばずに登録すると、理由が出て、何も登録されない")]
+    [Fact(DisplayName = "入金の登録の画面で、多く入った分は繰り越しとして記録され、次の入金の登録で、繰り越しの残りを使える(繰り越しを使う額の欄は、繰り越しの残りがあるときだけ出る)。消し込む請求書が無いときは、差額ではなく登録できないことが出る。消し込む請求書が無いまま、または足りない分の記録のしかたを選ばずに登録すると、理由が出て、何も登録されない")]
     public Task Excess_is_carried_forward_and_used_next_time() => fixture.RunAsync("payment-edit-carry-forward", async page =>
     {
         await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
