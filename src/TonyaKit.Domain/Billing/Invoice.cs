@@ -113,8 +113,13 @@ public sealed class Invoice
     public IReadOnlyList<InvoiceTaxSummary> TaxSummaries =>
         _taxSummaries.OrderBy(summary => summary.TaxCategory).ThenByDescending(summary => summary.TaxPercent).ToList();
 
-    /// <summary>この請求書に入れた売上。取り消すと、どれも「取り消した」の印が付く(別の請求書に入れられるようになる)。</summary>
-    public IReadOnlyList<InvoiceSale> Sales => _sales;
+    /// <summary>
+    /// この請求書に入れた売上(売上の Id の順)。取り消すと、どれも「取り消した」の印が付く(別の請求書に入れられるようになる)。
+    /// DBからは集まりごとに文を分けて読むので、読んだ順は、DBの読み方しだいになる。発行の時と読み直した時で、
+    /// 並び(監査の記録の中身など)が揺れないように、Id の順にそろえて返す。
+    /// .NET の Guid の比べ方は、文字の形(xxxxxxxx-xxxx-…)の順と同じなので、時刻順の UUID(版7)の順と、DBの uuid の並びに合う。
+    /// </summary>
+    public IReadOnlyList<InvoiceSale> Sales => _sales.OrderBy(sale => sale.SaleId).ToList();
 
     /// <summary>税抜の合計(税率ごとの差し引きの額の合計)。</summary>
     public decimal TaxableAmount => _taxSummaries.Sum(summary => summary.TaxableAmount);

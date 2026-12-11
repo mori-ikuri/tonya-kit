@@ -251,6 +251,31 @@ public class InvoiceTests
         Assert.Equal(cancelledAt, invoice.CancelledAt);
     }
 
+    [Fact(DisplayName = "入れた売上は、売上の Id の順で返す(行を写す順の、売上の日・番号の順とは別。Guid の順は、文字の形の順)")]
+    public void Sales_are_listed_in_sale_id_order()
+    {
+        // Id は、売上の番号と逆の順にしておく(行は番号の順に写すので、入れる順は、Id の大きい順になる)。
+        // 先頭の4バイトだけが違う Id の組も混ぜる(01000000-… と 00000001-… は、メモリの上のバイトの並びで比べると、順が逆になる)
+        var largest = Guid.Parse("01000000-0000-7000-8000-000000000000");
+        var middle = Guid.Parse("00000001-0000-7000-8000-000000000000");
+        var smallest = Guid.Parse("00000000-0000-7000-8000-000000000002");
+        var first = ShippedSale("SA-2701-0001", largest);
+        var second = ShippedSale("SA-2701-0002", middle);
+        var third = ShippedSale("SA-2701-0003", smallest);
+
+        var invoice = Invoice.Issue(Guid.CreateVersion7(), "IV-2701-0001", ClosingInput(), Source([second, third, first])).Value;
+
+        Assert.Equal(["SA-2701-0001", "SA-2701-0002", "SA-2701-0003"], invoice.Lines.Select(line => line.SaleNumber).Distinct());
+        Assert.Equal([smallest, middle, largest], invoice.Sales.Select(sale => sale.SaleId));
+        Assert.Equal(
+            ["00000000-0000-7000-8000-000000000002", "00000001-0000-7000-8000-000000000000", "01000000-0000-7000-8000-000000000000"],
+            invoice.Sales.Select(sale => sale.SaleId.ToString()));
+
+        // 取り消しても、並びは変わらない
+        Assert.True(invoice.Cancel(IssuedAt.AddHours(1)).IsSuccess);
+        Assert.Equal([smallest, middle, largest], invoice.Sales.Select(sale => sale.SaleId));
+    }
+
     [Fact(DisplayName = "写しは、発行するときに1回だけ付ける(付け直せない)")]
     public void Copy_is_attached_once()
     {

@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json;
 using TonyaKit.Application;
 using TonyaKit.Application.Billing;
 using TonyaKit.Domain;
@@ -14,6 +15,7 @@ namespace TonyaKit.Integration.Tests;
 /// 分けて読んでも、読み出しは同じ時点にそろえる(docs/05-architecture.md の5):どちらも、REPEATABLE READ のトランザクションの中で
 /// 読むので、読んでいる途中の、ほかの人の取り消しは混ざらない。
 /// 確かめ方:アプリがDBに打った文を記録して、文ごとに返る行を数える。文と文のあいだに、ほかの人の取り消しを割り込ませる。
+/// 分けて読むと、入れた売上の並びが、DBの読み方しだいになるので、請求書は、入れた売上を売上の Id の順にそろえて返す(1-4。1-3のレビューから)。
 /// </summary>
 public sealed class InvoiceReadTests : IAsyncLifetime
 {
@@ -156,6 +158,44 @@ public sealed class InvoiceReadTests : IAsyncLifetime
         Assert.Equal(["IV-2601-0001:Cancelled", "IV-2601-0002:Issued"], second.History.Select(entry => $"{entry.Number}:{entry.Status}"));
     }
 
+    [Fact(DisplayName = "入れた売上は、発行した時も、読み直した時も、売上の Id の順(DBの uuid の並び)。発行と取り消しの監査の記録も、同じ並びになる")]
+    public async Task Sales_are_listed_in_sale_id_order_when_reread()
+    {
+        // 1/5 に売上A、1/8 に売上B を立て、そのあとで A の単価を赤黒で直す(赤と黒の売上の日は、元の売上の日の 1/5)。
+        // 請求書の行は、売上の日・番号の順(A・赤・黒・B)に写すが、売上の Id は、立てた順(A・B・赤・黒)
+        var saleA = await _app.ShipNewAsync("C0001", ("P0001", 24));
+        AdvanceTo(new DateOnly(2026, 1, 8));
+        await _app.ShipNewAsync("C0001", ("P0008", 24));
+        _app.Clock.Advance(TimeSpan.FromHours(1));
+        var reversed = await _app.ReverseAsync(saleA, ("P0001", 85m));
+        Assert.True(reversed.IsSuccess, reversed.Error?.Message);
+        var issued = await IssueClosingAsync();
+
+        var idOrder = await _app.QueryStringsAsync("SELECT sale_id::text FROM invoice_sales ORDER BY sale_id");
+        var detail = await _app.Invoices.FindAsync(issued.Id);
+        Assert.NotNull(detail);
+        Assert.Equal(4, idOrder.Count);
+        Assert.Equal(
+            [idOrder[0], idOrder[2], idOrder[3], idOrder[1]],
+            detail.Lines.Select(line => line.SaleId.ToString()).Distinct());
+
+        // 発行の記録は、発行した時の請求書から、Id の順で残る
+        Assert.Equal(idOrder, await AuditedSaleIdsAsync("Issue", "after"));
+
+        // 作業のまとまりで読み直した請求書(取り消し・出し直しで使う)も、Id の順
+        await using (var unitOfWork = _app.Get<IUnitOfWorkFactory>().Begin())
+        {
+            var invoice = await unitOfWork.Invoices.FindAsync(issued.Id);
+            Assert.NotNull(invoice);
+            Assert.Equal(idOrder, invoice.Sales.Select(sale => sale.SaleId.ToString()));
+        }
+
+        // 取り消しの記録(読み直した請求書から作る)の前と後も、発行の記録と同じ並び
+        await CancelAsync(issued.Id, detail.Version);
+        Assert.Equal(idOrder, await AuditedSaleIdsAsync("Cancel", "before"));
+        Assert.Equal(idOrder, await AuditedSaleIdsAsync("Cancel", "after"));
+    }
+
     [Fact(DisplayName = "無い請求書の詳細を読み出すと、何も返らない(このときも、見張りの対象のまま、REPEATABLE READ のトランザクションの中で読む)")]
     public async Task Detail_read_of_a_missing_invoice_returns_nothing()
     {
@@ -221,6 +261,15 @@ public sealed class InvoiceReadTests : IAsyncLifetime
     {
         var cancelled = await _app.Invoices.CancelAsync(new InvoiceCancelRequest(invoiceId, version), TestApp.OfficeClerk);
         Assert.True(cancelled.IsSuccess, cancelled.Error?.Message);
+    }
+
+    /// <summary>請求書の監査の記録(その操作の1件)の、前か後の中身(JSON)に残った、入れた売上の Id(残った並びのまま)。</summary>
+    private async Task<List<string>> AuditedSaleIdsAsync(string action, string column)
+    {
+        var json = Assert.Single(await _app.QueryStringsAsync(
+            $"SELECT {column}::text FROM audit_logs WHERE target_type = 'Invoice' AND action = '{action}'"));
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.GetProperty("SaleIds").EnumerateArray().Select(id => id.GetString()!).ToList();
     }
 
     /// <summary>記録した文が返す行の合計(文ごとに、同じ値でもう一度打って数える)。</summary>
