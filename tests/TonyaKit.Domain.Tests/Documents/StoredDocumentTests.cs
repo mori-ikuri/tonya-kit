@@ -89,6 +89,9 @@ public class StoredDocumentTests
         { "途中に改行(CR)", "1行目\r2行目", DocumentErrors.ReplaceReasonHasLineBreak },
         { "途中に改行(CRLF)", "1行目\r\n2行目", DocumentErrors.ReplaceReasonHasLineBreak },
         { "途中に行の区切り(U+2028)", "1行目\u20282行目", DocumentErrors.ReplaceReasonHasLineBreak },
+        { "途中に段落の区切り(U+2029)", "1行目\u20292行目", DocumentErrors.ReplaceReasonHasLineBreak },
+        { "途中に改ページ(FF)", "1行目\f2行目", DocumentErrors.ReplaceReasonHasLineBreak },
+        { "途中に次の行(NEL。U+0085)", "1行目\u00852行目", DocumentErrors.ReplaceReasonHasLineBreak },
     };
 
     [Theory(DisplayName = "差し替えの理由が無い・空白だけ・201文字以上・改行を含むと、理由つきの失敗になり、版は増えない")]
