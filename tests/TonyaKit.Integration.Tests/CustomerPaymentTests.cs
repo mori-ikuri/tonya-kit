@@ -546,6 +546,27 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
         Assert.Equal((1_319m - 193m + 2_319m, 0m, 3_445m), Describe(await ReceivableAsync("C0003")));
     }
 
+    [Fact(DisplayName = "請求書も入金も無い得意先を、入金の登録の画面で選ぶと、得意先だけが返る(最後の連番は0、繰り越しの残りは0、残りのある請求書は無い)。入金を消し込んでいない請求書の入金の欄は、消込が無く、残りは請求の金額のまま")]
+    public async Task Reads_for_screens_without_payments()
+    {
+        // 得意先D(C0004)には、まだ請求書も入金も無い(入金の登録の画面は、「残りのある請求書はありません」と出す)
+        var target = await TargetAsync("C0004");
+        Assert.Equal(
+            ("C0004", "みなも北町マート", 0, 0m),
+            (target.CustomerCode, target.CustomerName, target.LastSequence, target.CarryForwardBalance));
+        Assert.Empty(target.OpenInvoices);
+
+        // 請求書の画面の入金の欄:まだ入金を消し込んでいない請求書
+        var (_, invoice) = await ShipAndInvoicePerSaleAsync();
+        var payments = await _app.Payments.FindInvoicePaymentsAsync(invoice.Id);
+        Assert.NotNull(payments);
+        Assert.Empty(payments.Payments);
+        Assert.Equal(
+            (invoice.Number, InvoiceStatus.Issued, 2_319m, 0m, 2_319m, false),
+            (payments.InvoiceNumber, payments.Status, payments.TotalAmount, payments.AppliedAmount, payments.OpenAmount,
+                payments.HasPayments));
+    }
+
     [Fact(DisplayName = "無い得意先・無い入金・無い請求書の読み出しは、何も返らない")]
     public async Task Reads_of_missing_things_return_nothing()
     {

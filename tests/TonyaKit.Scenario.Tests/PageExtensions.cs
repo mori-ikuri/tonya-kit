@@ -234,6 +234,45 @@ internal static class PageExtensions
         return (await number.InnerTextAsync(), sales);
     }
 
+    /// <summary>
+    /// 請求の画面で、その出荷で立った売上(都度請求の、まだ請求書を出していない売上)に請求書を出し、
+    /// 出した請求書の画面を開く(事務にログインしておく)。請求書の番号を返す。
+    /// </summary>
+    public static async Task<string> IssuePerSaleInvoiceAsync(this IPage page, string officeUrl, string shipmentNumber)
+    {
+        var saleRow = await page.OfficeSaleRowsAsync(officeUrl, shipmentNumber);
+        var saleNumber = await saleRow.GetByRole(AriaRole.Link).InnerTextAsync();
+
+        await page.GotoAsync(officeUrl + "/billing");
+        await page.Heading("請求").WaitForAsync();
+        var target = page.GetByTestId("per-sale-target").Filter(new() { HasText = saleNumber });
+        await target.GetByRole(AriaRole.Button, new() { Name = "請求書を出す" }).ClickAsync();
+
+        var notice = page.GetByTestId("notice");
+        await notice.WaitForAsync();
+        await notice.GetByRole(AriaRole.Link).ClickAsync();
+        var number = page.GetByTestId("invoice-number");
+        await number.WaitForAsync();
+        return await number.InnerTextAsync();
+    }
+
+    /// <summary>
+    /// 入金の画面の、得意先ごとの売掛の行(請求の残り・繰り越しの残り・売掛の残高。画面に出たままの文字)を読む
+    /// (事務にログインしておく)。
+    /// </summary>
+    public static async Task<(string OpenInvoiceAmount, string CarryForwardBalance, string ReceivableBalance)> ReceivableOfAsync(
+        this IPage page, string officeUrl, string customer)
+    {
+        await page.GotoAsync(officeUrl + "/payments");
+        await page.Heading("入金").WaitForAsync();
+        var row = page.GetByTestId("receivable").Filter(new() { HasText = customer });
+        await row.WaitForAsync();
+        return (
+            await row.GetByTestId("open-invoice-amount").InnerTextAsync(),
+            await row.GetByTestId("carry-forward-balance").InnerTextAsync(),
+            await row.GetByTestId("receivable-balance").InnerTextAsync());
+    }
+
     /// <summary>アプリの中の場所(パスと問い合わせ)。</summary>
     public static string PathAndQuery(this IPage page) => new Uri(page.Url).PathAndQuery;
 }

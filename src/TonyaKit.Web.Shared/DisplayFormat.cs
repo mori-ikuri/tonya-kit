@@ -99,4 +99,17 @@ public static class DisplayFormat
 
     /// <summary>締日(例:20日締め・末日締め)。</summary>
     public static string ClosingDay(DayOfMonth closingDay) => $"{closingDay}締め";
+
+    /// <summary>入金の差額の種類。</summary>
+    public static string DifferenceKind(PaymentDifferenceKind kind) => kind switch
+    {
+        PaymentDifferenceKind.Fee => "手数料",
+        PaymentDifferenceKind.Discount => "値引き",
+        PaymentDifferenceKind.CarryForward => "繰り越し",
+        _ => kind.ToString(),
+    };
+
+    /// <summary>入金の差額(例:手数料 660円)。差額が無ければ「なし」。</summary>
+    public static string Difference(PaymentDifferenceKind? kind, decimal amount) =>
+        kind is { } value ? $"{DifferenceKind(value)} {Yen(amount)}" : "なし";
 }

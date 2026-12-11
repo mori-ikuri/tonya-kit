@@ -1,0 +1,93 @@
+@page "/payments/{Id:guid}"
+@inject CustomerPaymentService Payments
+
+<PageTitle>@Title - 事務</PageTitle>
+
+<h1>@Title</h1>
+
+@if (!loaded)
+{
+    <p>読み込み中…</p>
+}
+else if (detail is null)
+{
+    <p>この入金は、見つかりませんでした。</p>
+}
+else
+{
+    <dl class="row">
+        <dt class="col-sm-3">番号</dt>
+        <dd class="col-sm-9" data-testid="payment-number">@detail.Number</dd>
+        <dt class="col-sm-3">得意先</dt>
+        <dd class="col-sm-9" data-testid="payment-customer">@detail.CustomerCode @detail.CustomerName</dd>
+        <dt class="col-sm-3">入金日</dt>
+        <dd class="col-sm-9" data-testid="received-on">@DisplayFormat.Date(detail.ReceivedOn)</dd>
+        <dt class="col-sm-3">入金額</dt>
+        <dd class="col-sm-9" data-testid="received-amount">@DisplayFormat.Yen(detail.ReceivedAmount)</dd>
+        <dt class="col-sm-3">繰り越しを使った額</dt>
+        <dd class="col-sm-9" data-testid="carry-forward-used">@DisplayFormat.Yen(detail.CarryForwardUsed)</dd>
+        <dt class="col-sm-3">差額</dt>
+        <dd class="col-sm-9" data-testid="payment-difference">@DisplayFormat.Difference(detail.DifferenceKind, detail.DifferenceAmount)</dd>
+        <dt class="col-sm-3">消し込んだ額の合計</dt>
+        <dd class="col-sm-9" data-testid="applied-amount">@DisplayFormat.Yen(detail.AppliedAmount)</dd>
+        <dt class="col-sm-3">登録</dt>
+        <dd class="col-sm-9">@DisplayFormat.DateTime(detail.RecordedAt) @detail.RecordedByName</dd>
+    </dl>
+
+    <p class="text-secondary small">
+        消し込んだ額の合計 = 入金額 + 繰り越しを使った額 + 手数料か値引き − 繰り越し。入金は、書き換えも取り消しもしません。
+    </p>
+
+    <h2 class="h5 mt-4">消込</h2>
+    <table class="table align-middle">
+        <thead>
+            <tr>
+                <th>請求書</th>
+                <th>請求日</th>
+                <th>状態</th>
+                <th class="text-end">消し込んだ額</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var application in detail.Applications)
+            {
+                <tr data-testid="payment-application">
+                    <td><a href="invoices/@application.InvoiceId">@application.InvoiceNumber</a></td>
+                    <td>@DisplayFormat.Date(application.InvoiceIssueDate)</td>
+                    <td>@DisplayFormat.Status(application.InvoiceStatus)</td>
+                    <td class="text-end">@DisplayFormat.Yen(application.Amount)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<p class="mt-4 d-flex flex-wrap gap-3">
+    <a href="payments">入金に戻る</a>
+    <a href="payments/new">続けて入金を登録する</a>
+</p>
+
+@code {
+    private CustomerPaymentDetail? detail;
+    private bool loaded;
+    private Guid? loadedId;
+
+    [Parameter]
+    public Guid Id { get; set; }
+
+    private string Title => detail is null ? "入金" : $"入金 {detail.Number}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded && loadedId == Id)
+        {
+            return;
+        }
+
+        // 別の入金に移ったので、読み終わるまでは「読み込み中…」を出す(前の入金の中身を、一瞬でも見せない)
+        loaded = false;
+        detail = await Payments.FindAsync(Id);
+        loadedId = Id;
+        loaded = true;
+    }
+}

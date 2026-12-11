@@ -1,0 +1,184 @@
+using System.Text.RegularExpressions;
+using Microsoft.Playwright;
+using TonyaKit.Infrastructure.SampleData;
+
+namespace TonyaKit.Scenario.Tests;
+
+/// <summary>
+/// 入金の登録の画面(期1-4)。
+/// 得意先を選んだあとの読み込み(残りのある請求書と、最後の入金の連番)が終わるまで、登録を押せない(受注の画面と同じ考え)。
+/// 押せなくなる前に届いた押し下げも、読み込みが終わるのを待ってから送る(前の得意先の中身や、請求書の入る前の中身で登録しない)。
+/// 差額の記録のしかた:多い分は繰り越しになり、次の入金で使える。足りない分は、選んだ手数料か値引きになる(手数料は S13 で確かめる)。
+/// 請求書を出すのは、得意先F(C0006 喫茶みなも坂。都度請求)だけ。ほかの筋書きは、この得意先を使わない。
+/// どのテストも、得意先Fの売掛を0にして終える(ほかのテストが、はじめは請求の残りも繰り越しの残りも0として始められるように)。
+/// 日付は、本物の時計の今日(得意先Fの請求書と入金は、日付に頼らない)。
+/// 選び直す前の得意先(C0004・C0005)は、選ぶだけで、何も登録しない。
+/// </summary>
+[Collection(ScenarioCollection.Name)]
+public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
+{
+    private const string Customer = "C0006 喫茶みなも坂";
+
+    [Fact(DisplayName = "入金の登録の画面で、得意先を選び直してすぐ「登録する」を押し、ボタンが押せなくなる前に届いても、選んだ得意先の請求書を読み終わるのを待ってから、その請求書に当てた入金を登録する")]
+    public Task Press_that_arrives_while_loading_waits_for_the_customer() => fixture.RunAsync("payment-edit-early", async page =>
+    {
+        // 用意:得意先Fに即席みそ汁を出荷して、都度請求の請求書を出す(298円×10 = 2,980円。消費税 238円で、3,218円)
+        await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
+        await page.SignInAsync(fixture.WarehouseUrl, SampleAccounts.Warehouse);
+        var invoiceNumber = await ShipAndInvoiceAsync(page);
+
+        // 得意先Fの請求の残り(この請求書の分)を、入金額にする(全額の入金。差額なし)
+        var (openAmount, _, _) = await page.ReceivableOfAsync(fixture.OfficeUrl, Customer);
+        Assert.Equal("3,218円", openAmount);
+
+        // はじめに、請求書の無い得意先(C0004)を選んで読み終え、入金額を入れておく(登録を押せる)
+        await OpenAsync(page);
+        await SelectCustomerAsync(page, "C0004 みなも北町マート");
+        await page.GetByLabel("入金額").FillAsync("3218");
+        Assert.True(await RegisterButton(page).IsEnabledAsync());
+
+        // 得意先を選び直すのと、登録を押すのを、ブラウザの同じひと続きの処理で行う。押し下げは、ボタンが押せなくなる前
+        // (サーバーが読み込みを始めたことが画面に届く前)に、読み込みの途中のサーバーに届く(通信の遅い所で、すぐ押したときと同じ)
+        await page.EvaluateAsync(
+            """
+            customer => {
+                const select = document.getElementById('payment-customer');
+                select.value = [...select.options].find(option => option.text === customer).value;
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+                [...document.querySelectorAll('button')].find(button => button.textContent.trim() === '登録する').click();
+            }
+            """,
+            Customer);
+
+        // 読み込みを待ってから送るので、選び直した得意先Fの請求書に、全額を当てた入金になる(前の得意先の中身では送らない)
+        await page.Locator("[data-testid=payment-number], [data-testid=error]").First.WaitForAsync();
+        Assert.Empty(await page.GetByTestId("error").AllInnerTextsAsync());
+        await page.WaitForURLAsync(PaymentUrl());
+        Assert.Equal(Customer, await page.GetByTestId("payment-customer").InnerTextAsync());
+        Assert.Equal("3,218円", await page.GetByTestId("received-amount").InnerTextAsync());
+        Assert.Equal("なし", await page.GetByTestId("payment-difference").InnerTextAsync());
+
+        // 消込の行は、その請求書の1行だけ(請求日は、今日(本物の時計)なので見ない)
+        var application = Normalize(Assert.Single(await page.GetByTestId("payment-application").AllInnerTextsAsync()));
+        Assert.StartsWith(invoiceNumber + " ", application);
+        Assert.EndsWith(" 発行済み 3,218円", application);
+        Assert.Equal(("0円", "0円", "0円"), await page.ReceivableOfAsync(fixture.OfficeUrl, Customer));
+    });
+
+    [Fact(DisplayName = "入金の登録の画面で、得意先を選ぶと、その得意先の請求書と最後の入金の連番を読み終わるまで、「登録する」を押せない")]
+    public Task Register_button_is_disabled_while_the_customer_loads() => fixture.RunAsync("payment-edit-disabled", async page =>
+    {
+        await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
+        await OpenAsync(page);
+
+        // 得意先を選ぶまでは、押せない。選んで読み終わると、押せる
+        Assert.False(await RegisterButton(page).IsEnabledAsync());
+        await SelectCustomerAsync(page, "C0004 みなも北町マート");
+        Assert.True(await RegisterButton(page).IsEnabledAsync());
+
+        // 読み込みは短いので、終わってから見ても分からない。選び直す前から、押せなくなったボタンを書き留めておく
+        await page.EvaluateAsync(
+            """
+            () => {
+                window.tonyakitDisabledButtons = [];
+                const observer = new MutationObserver(records => records
+                    .filter(record => record.oldValue === null)
+                    .forEach(record => window.tonyakitDisabledButtons.push(record.target.textContent.trim())));
+                document.querySelectorAll('button').forEach(button =>
+                    observer.observe(button, { attributeFilter: ['disabled'], attributeOldValue: true }));
+            }
+            """);
+        await SelectCustomerAsync(page, "C0005 居酒屋みなも浜");
+
+        var disabled = await page.EvaluateAsync<string[]>("() => window.tonyakitDisabledButtons");
+        Assert.Contains("登録する", disabled);
+
+        // 読み終わったら、また押せる
+        Assert.True(await RegisterButton(page).IsEnabledAsync());
+    });
+
+    [Fact(DisplayName = "入金の登録の画面で、多く入った分は繰り越しとして記録され、次の入金の登録で、繰り越しの残りを使える(繰り越しを使う額の欄は、繰り越しの残りがあるときだけ出る)。足りない分の記録のしかたを選ばずに登録すると、理由が出て、何も登録されない")]
+    public Task Excess_is_carried_forward_and_used_next_time() => fixture.RunAsync("payment-edit-carry-forward", async page =>
+    {
+        await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
+        await page.SignInAsync(fixture.WarehouseUrl, SampleAccounts.Warehouse);
+
+        // 1枚目の請求書(3,218円)に、4,000円の入金があった。繰り越しの残りは無いので、繰り越しを使う額の欄は出ない
+        var first = await ShipAndInvoiceAsync(page);
+        await OpenAsync(page);
+        await SelectCustomerAsync(page, Customer);
+        Assert.Equal([first], await page.GetByTestId("open-invoice-number").AllInnerTextsAsync());
+        Assert.Equal(0, await page.GetByLabel("繰り越しを使う額").CountAsync());
+        await page.GetByLabel("入金額").FillAsync("4000");
+
+        // 多い分 782円は、繰り越しとして記録する
+        await page.GetByTestId("difference").Filter(new() { HasText = "多い分 782円" }).WaitForAsync();
+        await RegisterButton(page).ClickAsync();
+        await page.WaitForURLAsync(PaymentUrl());
+        Assert.Equal("繰り越し 782円", await page.GetByTestId("payment-difference").InnerTextAsync());
+        Assert.Equal(("0円", "782円", "-782円"), await page.ReceivableOfAsync(fixture.OfficeUrl, Customer));
+
+        // 2枚目の請求書(3,218円)に、繰り越しの 782円と、2,400円の入金を当てる。足りない分は 36円
+        var second = await ShipAndInvoiceAsync(page);
+        await OpenAsync(page);
+        await SelectCustomerAsync(page, Customer);
+        Assert.Equal([second], await page.GetByTestId("open-invoice-number").AllInnerTextsAsync());
+        Assert.Equal("繰り越しの残り 782円", await page.GetByTestId("carry-forward-balance").InnerTextAsync());
+        await page.GetByLabel("繰り越しを使う額").FillAsync("782");
+        await page.GetByLabel("入金額").FillAsync("2400");
+        await page.GetByTestId("difference").Filter(new() { HasText = "足りない分 36円" }).WaitForAsync();
+        Assert.Equal("3,182円", await page.GetByTestId("received-total").InnerTextAsync());
+
+        // 足りない分の記録のしかたを選ばずに登録すると、理由が出て、何も登録されない(打った中身は残る)
+        await RegisterButton(page).ClickAsync();
+        Assert.Equal(
+            "差額があるときは、差額の種類(手数料・値引き・繰り越し)を選んでください。",
+            await page.GetByTestId("error").InnerTextAsync());
+        Assert.EndsWith("/payments/new", page.Url);
+        Assert.Equal("2400", await page.GetByLabel("入金額").InputValueAsync());
+
+        // 値引きを選んで登録する(さきの登録は通っていないので、開いたときの最後の連番のままで登録できる)
+        await page.GetByLabel("値引き").CheckAsync();
+        await RegisterButton(page).ClickAsync();
+        await page.WaitForURLAsync(PaymentUrl());
+        Assert.Equal("2,400円", await page.GetByTestId("received-amount").InnerTextAsync());
+        Assert.Equal("782円", await page.GetByTestId("carry-forward-used").InnerTextAsync());
+        Assert.Equal("値引き 36円", await page.GetByTestId("payment-difference").InnerTextAsync());
+        Assert.Equal("3,218円", await page.GetByTestId("applied-amount").InnerTextAsync());
+
+        // 得意先Fの売掛は0(繰り越しの残りも使い切った)
+        Assert.Equal(("0円", "0円", "0円"), await page.ReceivableOfAsync(fixture.OfficeUrl, Customer));
+    });
+
+    /// <summary>得意先Fに即席みそ汁を10個出荷して、都度請求の請求書(3,218円)を出す。請求書の番号を返す。</summary>
+    private async Task<string> ShipAndInvoiceAsync(IPage page)
+    {
+        var (_, shipment) = await page.OrderAndShipAsync(
+            fixture.OfficeUrl, fixture.WarehouseUrl, Customer, ("P0015 即席みそ汁 10食", 10));
+        var invoiceNumber = await page.IssuePerSaleInvoiceAsync(fixture.OfficeUrl, shipment);
+        Assert.Equal("3,218円", await page.GetByTestId("invoice-total").InnerTextAsync());
+        return invoiceNumber;
+    }
+
+    /// <summary>入金の登録の画面を開く(事務にログインしておく)。</summary>
+    private async Task OpenAsync(IPage page)
+    {
+        await page.GotoAsync(fixture.OfficeUrl + "/payments/new");
+        await page.Heading("入金の登録").WaitForAsync();
+    }
+
+    /// <summary>得意先を選び、その得意先の請求書を読み終わるまで待つ(読み終わると、選んだ得意先の名前が、請求書の見出しに出る)。</summary>
+    private static async Task SelectCustomerAsync(IPage page, string customer)
+    {
+        await page.GetByLabel("得意先").SelectOptionAsync(new SelectOptionValue { Label = customer });
+        await page.GetByTestId("target-customer").Filter(new() { HasText = customer }).WaitForAsync();
+    }
+
+    private static ILocator RegisterButton(IPage page) => page.GetByRole(AriaRole.Button, new() { Name = "登録する" });
+
+    private static string Normalize(string text) => string.Join(' ', text.Split(default(char[]), StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>入金の詳しくの場所。</summary>
+    [GeneratedRegex("/payments/[0-9a-f-]{36}$")]
+    private static partial Regex PaymentUrl();
+}

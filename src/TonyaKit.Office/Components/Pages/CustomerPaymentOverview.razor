@@ -1,0 +1,99 @@
+@page "/payments"
+@inject CustomerPaymentService Payments
+
+<PageTitle>入金 - 事務</PageTitle>
+
+<h1>入金</h1>
+
+<p class="d-flex flex-wrap gap-2">
+    <a class="btn btn-primary" href="payments/new">入金を登録する</a>
+    <a class="btn btn-outline-primary" href="invoices">請求書の一覧</a>
+</p>
+
+@if (!loaded)
+{
+    <p>読み込み中…</p>
+}
+else
+{
+    <h2 class="h5 mt-4">得意先ごとの売掛</h2>
+    <p class="text-secondary small">
+        請求の残りは、発行済みの請求書の残り(請求の金額 − 消し込んだ額)の合計です(税込)。まだ請求書を出していない売上と、取り消した請求書は入りません。
+        繰り越しの残りは、多く入って次回に回した額のうち、まだ使っていない額です。売掛の残高 = 請求の残り − 繰り越しの残り(多く入っていれば、マイナス)。
+    </p>
+    <table class="table align-middle">
+        <thead>
+            <tr>
+                <th>得意先</th>
+                <th class="text-end">請求の残り</th>
+                <th class="text-end">繰り越しの残り</th>
+                <th class="text-end">売掛の残高</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var receivable in receivables)
+            {
+                <tr data-testid="receivable">
+                    <td class="text-nowrap" data-testid="receivable-customer">@receivable.CustomerCode @receivable.CustomerName</td>
+                    <td class="text-end" data-testid="open-invoice-amount">@DisplayFormat.Yen(receivable.OpenInvoiceAmount)</td>
+                    <td class="text-end" data-testid="carry-forward-balance">@DisplayFormat.Yen(receivable.CarryForwardBalance)</td>
+                    <td class="text-end" data-testid="receivable-balance">@DisplayFormat.Yen(receivable.ReceivableBalance)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    <h2 class="h5 mt-4">入金の一覧(新しい順)</h2>
+    <p class="text-secondary small">
+        登録した入金は、書き換えも取り消しもしません。番号を押すと、消し込んだ請求書が見られます。
+    </p>
+    @if (payments.Count == 0)
+    {
+        <p>入金は、まだありません。</p>
+    }
+    else
+    {
+        <table class="table table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>番号</th>
+                    <th>入金日</th>
+                    <th>得意先</th>
+                    <th class="text-end">入金額</th>
+                    <th class="text-end">繰り越しを使った額</th>
+                    <th>差額</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var payment in payments)
+                {
+                    <tr data-testid="payment">
+                        <td><a href="payments/@payment.Id">@payment.Number</a></td>
+                        <td>@DisplayFormat.Date(payment.ReceivedOn)</td>
+                        <td>@payment.CustomerName</td>
+                        <td class="text-end">@DisplayFormat.Yen(payment.ReceivedAmount)</td>
+                        <td class="text-end">@DisplayFormat.Yen(payment.CarryForwardUsed)</td>
+                        <td>@DisplayFormat.Difference(payment.DifferenceKind, payment.DifferenceAmount)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+}
+
+<p class="mt-4">
+    <a href="sales-orders">受注の一覧に戻る</a>
+</p>
+
+@code {
+    private IReadOnlyList<CustomerReceivable> receivables = [];
+    private IReadOnlyList<CustomerPaymentSummary> payments = [];
+    private bool loaded;
+
+    protected override async Task OnInitializedAsync()
+    {
+        receivables = await Payments.ListReceivablesAsync();
+        payments = await Payments.ListAsync();
+        loaded = true;
+    }
+}
