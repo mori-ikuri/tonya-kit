@@ -25,6 +25,9 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
 
     private static readonly string[] PaymentTables = ["customer_payments", "customer_payment_applications"];
 
+    private static readonly string[] InvoiceTables =
+        ["invoices", "invoice_lines", "invoice_tax_summaries", "invoice_sales", "invoice_number_counters", "audit_logs"];
+
     private readonly TestApp _app = new();
 
     private DateOnly Today => JapanCalendar.DateOf(_app.Clock.GetUtcNow());
@@ -307,6 +310,31 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
 
         var reopened = await RegisterAsync(await RequestAsync("C0003", 2_319m, (second.Id, 2_319m)));
         Assert.Equal("CP-2601-0002", reopened.Number);
+    }
+
+    [Fact(DisplayName = "入金を消し込んだ請求書は、取り消しも出し直しもできず、何も変わらない(消し込んでいない請求書は、いままでどおり取り消せる)")]
+    public async Task Invoice_with_payments_cannot_be_cancelled_or_reissued()
+    {
+        await _app.ShipNewAsync("C0001", ("P0001", 24));
+        AdvanceTo(January20);
+        var issued = await IssueClosingAsync("C0001");
+        await RegisterAsync(await RequestAsync("C0001", 1_000m, (issued.Id, 1_000m)));
+        var opened = await _app.Invoices.FindAsync(issued.Id);
+        var before = await InvoiceRowsAsync();
+
+        var cancel = await _app.Invoices.CancelAsync(new InvoiceCancelRequest(issued.Id, opened!.Version), TestApp.OfficeClerk);
+        var reissue = await _app.Invoices.ReissueAsync(
+            await _app.ReissueRequestAsync(issued.Id, opened.Version), TestApp.OfficeClerk);
+
+        Assert.Equal(BillingErrors.InvoiceHasPayments, cancel.Error);
+        Assert.Equal(BillingErrors.InvoiceHasPayments, reissue.Error);
+        Assert.Equal("入金を消し込んだ請求書は、取り消せません。", cancel.Error!.Message);
+        Assert.Equal(before, await InvoiceRowsAsync());
+        Assert.True((await _app.Payments.FindInvoicePaymentsAsync(issued.Id))!.HasPayments);
+
+        var (_, other) = await ShipAndInvoicePerSaleAsync();
+        Assert.False((await _app.Payments.FindInvoicePaymentsAsync(other.Id))!.HasPayments);
+        await CancelInvoiceAsync(other.Id);
     }
 
     [Theory(DisplayName = "取り消しと入金の登録が同時に走ると、取り消した請求書に消込が残ることがある(REPEATABLE READ では防げない重なり)。その額は繰り越しの残りに入るので、売掛の数は崩れず、出し直した請求書に当てられる")]
@@ -658,6 +686,9 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
 
     /// <summary>入金の表の、いまの行(表の名前・行の版(xmin)・行の中身)。操作の前とあとで比べて、何も変わっていないことを確かめる。</summary>
     private Task<List<string>> PaymentRowsAsync() => RowsAsync(PaymentTables);
+
+    /// <summary>請求書の表と監査の記録の、いまの行。</summary>
+    private Task<List<string>> InvoiceRowsAsync() => RowsAsync(InvoiceTables);
 
     private async Task<List<string>> RowsAsync(IEnumerable<string> tables)
     {
