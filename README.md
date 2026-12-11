@@ -37,6 +37,23 @@ C# / .NET 10 / Blazor / PostgreSQL / EF Core / xUnit / Playwright / GitHub Actio
 
 要るものは、[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) と、PostgreSQL 16以上です。PostgreSQL は、Docker で起こすか、手元に入れてあるものを使います。
 
+.NET 10 は、10.0.16 以上を使います(それより古い ASP.NET Core ランタイムには、弱点の知らせが出ていて、10.0.16 で直っているためです)。ランタイムは、アプリを動かすための部品で、SDK を入れると、いっしょに入ります。入っている版は、次の2つで確かめます。
+
+```bash
+dotnet --list-sdks
+```
+
+```bash
+dotnet --list-runtimes
+```
+
+1. 入っている SDK が出ます。10.0.1xx の系列なら 10.0.116 以上、10.0.4xx の系列なら 10.0.405 以上があるかを見ます。SDK の番号は、ランタイムと数え方が違い、10.0.16 のランタイムが付いてくるのが、10.0.116 と 10.0.405 です(10.0.2xx と 10.0.3xx の系列には、10.0.16 のランタイムが付いてくるものが無いので、この2つの系列だけでは足りません)。
+   - 10.0 系の SDK が無く、11.0 系などの SDK だけが入っているときも、足りません。このリポジトリの `global.json` が、10.0 系の SDK を求めるためです(`rollForward` が `latestFeature` なので、10.0 系の中からしか選びません)。このときは、`dotnet build` や `dotnet run` が、合う SDK が見つからない(`A compatible .NET SDK was not found.`)と出て止まります。11.0 系の SDK はそのままにして、10.0 系の SDK を、いっしょに入れます。
+   - Windows では、`winget install Microsoft.DotNet.SDK.10` でも入れられます(Microsoft の .NET の入れ方の文書にある方法です)。
+2. 入っているランタイムが出ます。`Microsoft.NETCore.App`(.NET ランタイム)と `Microsoft.AspNetCore.App`(ASP.NET Core ランタイム)の両方に、10.0.16 以上の 10.0 系の行があるかを見ます。ほかの名前の行は、見なくてかまいません。
+
+1と2の両方がそろっていれば、足ります。ほかの版の行(古い 10.0 系や、11.0 系など)がいっしょに出ていても、かまいません(入っている 10.0 系の中で、番号のいちばん大きいものが使われます)。足りないときは、新しい .NET 10 SDK を入れます(上の「.NET 10 SDK」のリンクから。apt などで入れてあるときは、同じ道具で上げます)。
+
 コマンドは、リポジトリを取ってきたフォルダ(このファイルがある場所)で打ちます。Windows・Mac・Linux で同じになるように作ってあります。打って確かめてあるのは、Linux と Windows です(Windows は、手元の PostgreSQL を使う場合の、起動と S00 まで。Docker で起こす場合と、テストは、まだ打っていません)。
 
 ### Docker で PostgreSQL を起こす場合
