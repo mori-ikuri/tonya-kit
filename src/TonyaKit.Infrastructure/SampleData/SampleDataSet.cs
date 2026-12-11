@@ -175,7 +175,10 @@ internal static class SampleDataSet
     ];
 }
 
-/// <summary>見本の得意先。納品先は1つ以上(はじめのものを、得意先を作るときに渡す)。</summary>
+/// <summary>
+/// 見本の得意先。納品先は1つ以上(はじめのものを、得意先を作るときに渡す)。
+/// 請求先の住所は、はじめの納品先(本店)の住所と同じにする(どれも架空の住所)。
+/// </summary>
 internal sealed record SampleCustomer(
     string Code,
     string Name,
@@ -184,7 +187,9 @@ internal sealed record SampleCustomer(
     CollectionDue CollectionDue,
     IReadOnlyList<ShipToInput> ShipTos)
 {
-    public CustomerInput ToInput() => new(Code, Name, BillingMethod, ClosingDay, CollectionDue);
+    public string BillingAddress => ShipTos[0].Address;
+
+    public CustomerInput ToInput() => new(Code, Name, BillingMethod, ClosingDay, CollectionDue, BillingAddress);
 }
 
 /// <summary>見本の商品。置く棚と、初めの在庫(バラの数)も持つ。</summary>

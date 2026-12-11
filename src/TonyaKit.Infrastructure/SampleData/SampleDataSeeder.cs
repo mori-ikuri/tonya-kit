@@ -53,10 +53,23 @@ internal sealed class SampleDataSeeder(
                 AddShipTos(customer, sample.ShipTos.Skip(1));
                 db.Customers.Add(customer);
             }
-            else if (customer.ShipTos.Count == 0)
+            else
             {
-                // 期0で作ったDBの得意先には、納品先が無い(納品先は期1で足した)。見本の納品先を足す
-                AddShipTos(customer, sample.ShipTos);
+                if (customer.ShipTos.Count == 0)
+                {
+                    // 期0で作ったDBの得意先には、納品先が無い(納品先は期1で足した)。見本の納品先を足す
+                    AddShipTos(customer, sample.ShipTos);
+                }
+
+                if (customer.BillingAddress is null)
+                {
+                    // 期1-2までに作ったDBの得意先には、請求先の住所が無い(請求先の住所は1-3で足した)。見本の住所を入れる
+                    var changed = customer.ChangeBillingAddress(sample.BillingAddress);
+                    if (changed.IsFailure)
+                    {
+                        throw new InvalidOperationException($"見本の請求先の住所を入れられません({changed.Error.Code})。");
+                    }
+                }
             }
         }
 

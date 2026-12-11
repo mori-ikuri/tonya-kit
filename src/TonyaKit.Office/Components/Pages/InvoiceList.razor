@@ -1,0 +1,49 @@
+@page "/invoices"
+@inject InvoiceService Invoices
+
+<PageTitle>請求書の一覧 - 事務</PageTitle>
+
+<h1>請求書の一覧</h1>
+
+<p class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-primary" href="billing">請求(締めと請求書の発行)</a>
+</p>
+
+<p class="text-secondary small">
+    発行した請求書は書き換えません。直すときは、取り消して出し直し、どちらも残します(取り消した請求書も、番号と中身を残します)。
+    金額は税込です。
+</p>
+
+@if (invoices is null)
+{
+    <p>読み込み中…</p>
+}
+else if (!invoices.Any())
+{
+    <p>請求書は、まだありません。</p>
+}
+else
+{
+    <QuickGrid Items="invoices" Class="table table-hover align-middle">
+        <TemplateColumn Title="番号">
+            <a href="invoices/@context.Id">@context.Number</a>
+        </TemplateColumn>
+        <TemplateColumn Title="状態">@DisplayFormat.Status(context.Status)</TemplateColumn>
+        <TemplateColumn Title="請求の形">@DisplayFormat.Method(context.BillingMethod)</TemplateColumn>
+        <TemplateColumn Title="請求日">@DisplayFormat.Date(context.IssueDate)</TemplateColumn>
+        <TemplateColumn Title="締めの日">@(context.ClosingDate is { } closingDate ? DisplayFormat.Date(closingDate) : "—")</TemplateColumn>
+        <PropertyColumn Title="得意先" Property="@(invoice => invoice.CustomerName)" />
+        <TemplateColumn Title="金額(税込)" Align="Align.End">@DisplayFormat.Yen(context.TotalAmount)</TemplateColumn>
+    </QuickGrid>
+}
+
+<p class="mt-4">
+    <a href="sales-orders">受注の一覧に戻る</a>
+</p>
+
+@code {
+    private IQueryable<InvoiceSummary>? invoices;
+
+    protected override async Task OnInitializedAsync() =>
+        invoices = (await Invoices.ListAsync()).AsQueryable();
+}

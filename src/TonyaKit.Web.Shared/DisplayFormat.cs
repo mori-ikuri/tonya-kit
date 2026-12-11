@@ -1,5 +1,7 @@
 using System.Globalization;
 using TonyaKit.Domain;
+using TonyaKit.Domain.Billing;
+using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
 
 namespace TonyaKit.Web.Shared;
@@ -9,12 +11,22 @@ public static class DisplayFormat
 {
     private static readonly string[] JapaneseWeekdays = ["日", "月", "火", "水", "木", "金", "土"];
 
+    // 日本には夏時間がないので、時刻はUTCに9時間を足して出す(JapanCalendar と同じ決まり)
+    private static readonly TimeSpan JapanOffset = TimeSpan.FromHours(9);
+
     public static string Date(DateOnly date) =>
         date.ToString("yyyy'/'MM'/'dd", CultureInfo.InvariantCulture);
 
     /// <summary>曜日つきの日付(例:2027/01/04(月))。</summary>
     public static string DateWithWeekday(DateOnly date) =>
         $"{Date(date)}({JapaneseWeekdays[(int)date.DayOfWeek]})";
+
+    /// <summary>日本時間の日付と時刻(例:2027/01/20 10:15)。保存した時刻(UTC)を、画面に出すときに使う。</summary>
+    public static string DateTime(DateTimeOffset instant) =>
+        instant.ToOffset(JapanOffset).ToString("yyyy'/'MM'/'dd HH':'mm", CultureInfo.InvariantCulture);
+
+    /// <summary>期間(例:2026/12/21〜2027/01/20)。</summary>
+    public static string Period(DateOnly start, DateOnly end) => $"{Date(start)}〜{Date(end)}";
 
     /// <summary>単価(税抜)。小数は、あるときだけ2桁まで出す。</summary>
     public static string UnitPrice(decimal unitPrice) =>
@@ -52,4 +64,39 @@ public static class DisplayFormat
         ShipmentStatus.Cancelled => "取消",
         _ => status.ToString(),
     };
+
+    /// <summary>税率(例:8%)。</summary>
+    public static string Percent(decimal percent) =>
+        percent.ToString("0.##", CultureInfo.InvariantCulture) + "%";
+
+    /// <summary>
+    /// 売上の種類。出荷で立つ売上は「出荷」、返品はマイナスの売上、赤黒は、赤(取り消しの伝票)と黒(正しい伝票)。
+    /// </summary>
+    public static string Kind(SaleKind kind) => kind switch
+    {
+        SaleKind.Shipment => "出荷",
+        SaleKind.Return => "返品",
+        SaleKind.Reversal => "赤(取り消し)",
+        SaleKind.Correction => "黒(正しい伝票)",
+        _ => kind.ToString(),
+    };
+
+    /// <summary>請求書の状態。</summary>
+    public static string Status(InvoiceStatus status) => status switch
+    {
+        InvoiceStatus.Issued => "発行済み",
+        InvoiceStatus.Cancelled => "取消",
+        _ => status.ToString(),
+    };
+
+    /// <summary>請求の形。</summary>
+    public static string Method(BillingMethod method) => method switch
+    {
+        BillingMethod.Closing => "締め請求",
+        BillingMethod.PerSale => "都度請求",
+        _ => method.ToString(),
+    };
+
+    /// <summary>締日(例:20日締め・末日締め)。</summary>
+    public static string ClosingDay(DayOfMonth closingDay) => $"{closingDay}締め";
 }

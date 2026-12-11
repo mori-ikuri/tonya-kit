@@ -2,7 +2,7 @@ using TonyaKit.Domain.MasterData;
 
 namespace TonyaKit.Domain.Tests.MasterData;
 
-/// <summary>得意先の、請求の形(締め・都度)・締日・回収の期日・納品先(1つ以上)。</summary>
+/// <summary>得意先の、請求の形(締め・都度)・締日・回収の期日・請求先の住所・納品先(1つ以上)。</summary>
 public class CustomerTests
 {
     internal static readonly ShipToInput MainShipTo = new(" 本店 ", " 〒000-0000 架空県みなも市東町1-1 ", " 000-0000-0000 ");
@@ -142,6 +142,51 @@ public class CustomerTests
         var customer = Create(Input());
         Assert.Equal(expected, customer.AddShipTo(Guid.CreateVersion7(), shipTo).Error);
         Assert.Single(customer.ShipTos);
+    }
+
+    [Theory(DisplayName = "請求先の住所は、無くてもよい。あれば前後の空白を落として持ち、空白だけなら無いものとする")]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
+    [InlineData(" 〒000-0000 架空県みなも市東町1-1 ", "〒000-0000 架空県みなも市東町1-1")]
+    public void Billing_address_is_optional_and_trimmed(string? input, string? expected)
+    {
+        var customer = Create(Input() with { BillingAddress = input });
+
+        Assert.Equal(expected, customer.BillingAddress);
+    }
+
+    [Fact(DisplayName = "請求先の住所は、200文字まで。長すぎれば、得意先を作れない")]
+    public void Too_long_billing_address_is_rejected_on_create()
+    {
+        Assert.Equal(200, Customer.BillingAddressMaxLength);
+        Create(Input() with { BillingAddress = new string('町', Customer.BillingAddressMaxLength) });
+
+        var created = Customer.Create(
+            Guid.CreateVersion7(),
+            Input() with { BillingAddress = new string('町', Customer.BillingAddressMaxLength + 1) },
+            Guid.CreateVersion7(),
+            MainShipTo);
+
+        Assert.True(created.IsFailure);
+        Assert.Equal(MasterDataErrors.BillingAddressTooLong, created.Error);
+    }
+
+    [Fact(DisplayName = "請求先の住所は、あとから変えられ、空にもできる。長すぎれば変わらない")]
+    public void Billing_address_can_be_changed_and_cleared()
+    {
+        var customer = Create(Input());
+        Assert.Null(customer.BillingAddress);
+
+        Assert.True(customer.ChangeBillingAddress(" 〒000-0000 架空県みなも市南町2-2 ").IsSuccess);
+        Assert.Equal("〒000-0000 架空県みなも市南町2-2", customer.BillingAddress);
+
+        var tooLong = customer.ChangeBillingAddress(new string('町', Customer.BillingAddressMaxLength + 1));
+        Assert.Equal(MasterDataErrors.BillingAddressTooLong, tooLong.Error);
+        Assert.Equal("〒000-0000 架空県みなも市南町2-2", customer.BillingAddress);
+
+        Assert.True(customer.ChangeBillingAddress("  ").IsSuccess);
+        Assert.Null(customer.BillingAddress);
     }
 
     /// <summary>決まりに合う得意先の中身(20日締め・翌月の末日)。</summary>

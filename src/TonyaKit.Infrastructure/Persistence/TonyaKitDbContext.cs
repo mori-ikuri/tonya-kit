@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using TonyaKit.Domain.Audit;
+using TonyaKit.Domain.Billing;
 using TonyaKit.Domain.Documents;
 using TonyaKit.Domain.Inventory;
 using TonyaKit.Domain.MasterData;
@@ -18,6 +19,12 @@ namespace TonyaKit.Infrastructure.Persistence;
 internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> options)
     : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>(options)
 {
+    /// <summary>
+    /// 文を、どれもトランザクションの中で走らせる DbContext か(外で走ったら、<see cref="UnitOfWorkTransactionGuard"/> がその場で止める)。
+    /// 作業のまとまりと、いくつもの文に分けて、同じ時点の中身で読む読み出し(請求書の詳細)が、この印を立てる。
+    /// </summary>
+    public bool RequiresTransaction { get; set; }
+
     public DbSet<CompanySettings> CompanySettings => Set<CompanySettings>();
 
     public DbSet<Customer> Customers => Set<Customer>();
@@ -46,6 +53,11 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
     public DbSet<Sale> Sales => Set<Sale>();
 
     public DbSet<TaxRate> TaxRates => Set<TaxRate>();
+
+    public DbSet<Invoice> Invoices => Set<Invoice>();
+
+    /// <summary>請求書の番号の行(1行だけ)。</summary>
+    public DbSet<InvoiceNumberCounter> InvoiceNumberCounters => Set<InvoiceNumberCounter>();
 
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 

@@ -36,31 +36,14 @@ public sealed class StockService(IUnitOfWorkFactory unitOfWorkFactory, IDocument
             return ApplicationErrors.ProductNotFound;
         }
 
-        var warehouse = await unitOfWork.Stock.FindDefaultWarehouseAsync(cancellationToken);
-        if (warehouse is null)
-        {
-            return ApplicationErrors.WarehouseNotFound;
-        }
-
-        // 同じ商品の在庫は、なるべく同じ棚にまとめる(棚のコードの順に見て、在庫のある、いちばんはじめの棚)
-        var locations = warehouse.Locations.OrderBy(location => location.Code, StringComparer.Ordinal).ToList();
-        var levels = await unitOfWork.Stock.ListStockLevelsAsync(productId.Value, warehouse.Id, cancellationToken);
-        var level = locations
-            .Select(location => levels.FirstOrDefault(candidate => candidate.LocationId == location.Id))
-            .FirstOrDefault(candidate => candidate is not null);
-
         var now = clock.GetUtcNow();
-        if (level is null)
+        var placed = await StockPlacement.FindOrOpenAsync(unitOfWork, productId.Value, now, cancellationToken);
+        if (placed.IsFailure)
         {
-            if (locations.Count == 0)
-            {
-                return ApplicationErrors.LocationNotFound;
-            }
-
-            level = StockLevel.Open(Guid.CreateVersion7(now), productId.Value, locations[0]);
-            unitOfWork.Stock.Add(level);
+            return placed.Error;
         }
 
+        var (warehouse, location, level) = placed.Value;
         var recorded = level.Record(Guid.CreateVersion7(now), StockMovementType.Adjustment, quantity, now, note);
         if (recorded.IsFailure)
         {
@@ -78,8 +61,7 @@ public sealed class StockService(IUnitOfWorkFactory unitOfWorkFactory, IDocument
             return saved.Error;
         }
 
-        var locationCode = locations.Single(location => location.Id == level.LocationId).Code;
         return new StockAdded(
-            productCode.Trim(), warehouse.Code, locationCode, level.Quantity, level.AvailableQuantity, reallocated);
+            productCode.Trim(), warehouse.Code, location.Code, level.Quantity, level.AvailableQuantity, reallocated);
     }
 }

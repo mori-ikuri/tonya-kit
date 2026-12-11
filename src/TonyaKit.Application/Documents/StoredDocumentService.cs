@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using TonyaKit.Application.Audit;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Audit;
@@ -36,42 +35,12 @@ public sealed class StoredDocumentService(
         ArgumentNullException.ThrowIfNull(actor);
 
         var now = clock.GetUtcNow();
-        var sha256 = Sha256Of(upload.Content.Span);
-        var stored = StoredDocument.Store(
-            Guid.CreateVersion7(now),
-            upload.DocumentType,
-            Guid.CreateVersion7(now),
-            new StoredDocumentVersionInput(
-                upload.TransactionDate,
-                upload.Amount,
-                upload.CounterpartyName,
-                upload.FileName,
-                upload.ContentType,
-                sha256,
-                upload.Content.Length,
-                actor.UserId,
-                actor.Name,
-                now));
-        if (stored.IsFailure)
-        {
-            return stored.Error;
-        }
-
-        var document = stored.Value;
-
-        // ファイルを先に置いてから、DBに書く。DBの保存に失敗しても、置いたファイルは、どの版からも指されないだけで済む。
-        // 逆の順だと、DBの版が、無いファイルを指すことがある
-        await fileStore.SaveAsync(sha256, upload.Content, cancellationToken);
-
         await using var unitOfWork = unitOfWorkFactory.Begin();
-        unitOfWork.StoredDocuments.Add(document);
-        unitOfWork.AuditLogs.Record(
-            actor,
-            now,
-            TargetOf(document),
-            AuditAction.Store,
-            null,
-            StoredDocumentSnapshot.Of(document, document.Latest));
+        var added = await StoredDocumentWriter.AddAsync(unitOfWork, fileStore, upload, actor, now, cancellationToken);
+        if (added.IsFailure)
+        {
+            return added.Error;
+        }
 
         var saved = await unitOfWork.SaveChangesAsync(cancellationToken);
         if (saved.IsFailure)
@@ -79,6 +48,7 @@ public sealed class StoredDocumentService(
             return saved.Error;
         }
 
+        var document = added.Value;
         return new StoredDocumentSaved(document.Id, document.Latest.Version);
     }
 
@@ -106,7 +76,7 @@ public sealed class StoredDocumentService(
 
         var before = StoredDocumentSnapshot.Of(document, document.Latest);
         var now = clock.GetUtcNow();
-        var sha256 = Sha256Of(replacement.Content.Span);
+        var sha256 = StoredDocumentWriter.Sha256Of(replacement.Content.Span);
         var replaced = document.Replace(
             Guid.CreateVersion7(now),
             new StoredDocumentVersionInput(
@@ -131,7 +101,7 @@ public sealed class StoredDocumentService(
         unitOfWork.AuditLogs.Record(
             actor,
             now,
-            TargetOf(document),
+            StoredDocumentWriter.TargetOf(document),
             AuditAction.Replace,
             before,
             StoredDocumentSnapshot.Of(document, replaced.Value));
@@ -165,7 +135,7 @@ public sealed class StoredDocumentService(
             return ApplicationErrors.StoredFileMissing;
         }
 
-        if (Sha256Of(content) != found.Sha256)
+        if (StoredDocumentWriter.Sha256Of(content) != found.Sha256)
         {
             return ApplicationErrors.StoredFileChanged;
         }
@@ -173,12 +143,6 @@ public sealed class StoredDocumentService(
         return new StoredDocumentFile(found.FileName, found.ContentType, content);
     }
 
-    /// <summary>中身の SHA-256 を、16進の小文字で返す。</summary>
-    private static string Sha256Of(ReadOnlySpan<byte> content) => Convert.ToHexStringLower(SHA256.HashData(content));
-
-    // 保存した書類には、伝票の番号が無い
-    private static AuditTarget TargetOf(StoredDocument document) =>
-        new(AuditTargetType.StoredDocument, document.Id, null);
 }
 
 /// <summary>監査の記録に残す、保存した書類の中身(1つの版)。</summary>

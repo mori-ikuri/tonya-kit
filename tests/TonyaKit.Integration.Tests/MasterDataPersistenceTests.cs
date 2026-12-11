@@ -75,6 +75,55 @@ public sealed class MasterDataPersistenceTests : IAsyncLifetime
         Assert.Null(loaded.ShipTos.Single(shipTo => shipTo.Name == "本店").Phone);
     }
 
+    [Fact(DisplayName = "見本の得意先は、請求先の住所を持つ(本店と同じ、架空の住所)")]
+    public async Task Sample_customers_have_billing_addresses()
+    {
+        await _app.PrepareDatabaseAsync();
+
+        Assert.Equal(
+            [
+                "C0001:〒000-0000 架空県みなも市東町1-1",
+                "C0002:〒000-0000 架空県みなも市港町2-5",
+                "C0003:〒000-0000 架空県みなも市西口3-8",
+            ],
+            await _app.QueryStringsAsync(
+                """
+                SELECT code || ':' || coalesce(billing_address, '-')
+                FROM customers WHERE code IN ('C0001', 'C0002', 'C0003') ORDER BY code
+                """));
+    }
+
+    [Fact(DisplayName = "請求先の住所は、DBに持て、無くてもよい")]
+    public async Task Billing_address_round_trips_and_is_optional()
+    {
+        await _app.PrepareDatabaseAsync();
+        var withAddress = Customer.Create(
+            Guid.CreateVersion7(),
+            new CustomerInput("C9002", "住所のある店", BillingMethod.PerSale, null, CollectionDue.EndOfNextMonth, "〒000-0000 架空県みなも市北町4-4"),
+            Guid.CreateVersion7(),
+            new ShipToInput("本店", "〒000-0000 架空県みなも市北町4-4")).Value;
+        var withoutAddress = Customer.Create(
+            Guid.CreateVersion7(),
+            new CustomerInput("C9003", "住所の無い店", BillingMethod.PerSale, null, CollectionDue.EndOfNextMonth),
+            Guid.CreateVersion7(),
+            new ShipToInput("本店", "〒000-0000 架空県みなも市北町4-5")).Value;
+
+        await using (var db = _app.CreateDbContext())
+        {
+            db.Customers.AddRange(withAddress, withoutAddress);
+            await db.SaveChangesAsync();
+        }
+
+        await using var reader = _app.CreateDbContext();
+        var loaded = await reader.Customers.AsNoTracking()
+            .Where(customer => customer.Code == "C9002" || customer.Code == "C9003")
+            .OrderBy(customer => customer.Code)
+            .Select(customer => customer.BillingAddress)
+            .ToListAsync();
+
+        Assert.Equal(["〒000-0000 架空県みなも市北町4-4", null], loaded);
+    }
+
     [Fact(DisplayName = "締日と回収の日の末日は、31 の数で持つ")]
     public async Task End_of_month_is_stored_as_31()
     {

@@ -1,0 +1,230 @@
+@page "/sales/{Id:guid}/return"
+@inject SaleService Sales
+
+<PageTitle>@Title - 事務</PageTitle>
+
+<h1>@Title</h1>
+
+@if (returned is not null)
+{
+    <div class="alert alert-success" role="status" data-testid="notice">
+        <p class="mb-0">
+            返品 <a href="sales/@returned.SaleId">@returned.Number</a> を立てました。返した商品は、在庫に戻しました。
+        </p>
+        @foreach (var reallocated in returned.Reallocated)
+        {
+            <p class="mb-0 mt-1">
+                戻った在庫で、受注 @reallocated.SalesOrderNumber の受注残に @reallocated.Quantity 引き当てました(出荷待ちの出荷は @reallocated.ShipmentNumber)。
+            </p>
+        }
+    </div>
+}
+
+@if (error is not null)
+{
+    <div class="alert alert-danger" role="alert" data-testid="error">@error</div>
+}
+
+@if (!loaded)
+{
+    <p>読み込み中…</p>
+}
+else if (detail is null)
+{
+    <p>この売上は、見つかりませんでした。</p>
+}
+else
+{
+    <dl class="row">
+        <dt class="col-sm-2">元の売上</dt>
+        <dd class="col-sm-10"><a href="sales/@detail.Id">@detail.Number</a>(@DisplayFormat.Kind(detail.Kind))</dd>
+        <dt class="col-sm-2">売上の日</dt>
+        <dd class="col-sm-10">@DisplayFormat.Date(detail.SalesDate)</dd>
+        <dt class="col-sm-2">得意先</dt>
+        <dd class="col-sm-10">@detail.CustomerName</dd>
+    </dl>
+
+    @if (UnavailableReason is { } reason)
+    {
+        <p data-testid="return-unavailable">@reason</p>
+    }
+    else
+    {
+        <p class="text-secondary small">
+            返す数を、明細ごとに入れます(0の明細は返しません)。返品は、今日の日付で、元の売上を指すマイナスの売上として立ちます。
+            単価は、元の売上の単価です。返した商品は在庫に戻り、戻った在庫で、受注残を古い受注から引き当て直します。
+        </p>
+
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th>商品</th>
+                    <th class="text-end">単価(税抜)</th>
+                    <th class="text-end">売った数</th>
+                    <th class="text-end">返品済み</th>
+                    <th class="text-end">返せる数</th>
+                    <th>単位</th>
+                    <th class="text-end">返す数</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var line in lines)
+                {
+                    <tr @key="line.Source.Id" data-testid="return-line">
+                        <td>@line.Source.ProductCode @line.Source.ProductName</td>
+                        <td class="text-end">@DisplayFormat.UnitPrice(line.Source.UnitPrice)</td>
+                        <td class="text-end">@line.Source.Quantity</td>
+                        <td class="text-end">@line.Source.ReturnedQuantity</td>
+                        <td class="text-end" data-testid="line-returnable">@line.Source.ReturnableQuantity</td>
+                        <td>
+                            <select class="form-select" aria-label="単位" @bind="line.Unit" disabled="@(line.Source.ReturnableQuantity == 0)">
+                                <option value="@QuantityUnit.Piece">バラ</option>
+                                <option value="@QuantityUnit.Case">ケース</option>
+                            </select>
+                            <div class="form-text">入数 @line.Source.UnitsPerCase</div>
+                        </td>
+                        <td>
+                            <input type="number" class="form-control text-end" aria-label="返す数" min="0" step="1"
+                                   @bind="line.Quantity" disabled="@(line.Source.ReturnableQuantity == 0)" />
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        @* 立てた返品は、消したり書き換えたりできない(売上は足すだけ)。確かめてから立てる *@
+        @if (!confirming)
+        {
+            <p>
+                <button type="button" class="btn btn-primary" disabled="@busy" @onclick="() => confirming = true">返品を立てる</button>
+            </p>
+        }
+        else
+        {
+            <div class="alert alert-warning" data-testid="return-confirmation">
+                <p>次の数で、返品を立てます。立てた返品は、消したり書き換えたりできません。数を確かめてください。</p>
+                <ul>
+                    @foreach (var line in lines.Where(line => line.Quantity != 0))
+                    {
+                        <li>@line.Source.ProductCode @line.Source.ProductName × @line.Quantity @UnitName(line.Unit)</li>
+                    }
+                </ul>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-danger" disabled="@busy" @onclick="ReturnAsync">立てる</button>
+                    <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="() => confirming = false">
+                        やめる
+                    </button>
+                </div>
+            </div>
+        }
+    }
+}
+
+<p class="mt-4">
+    <a href="sales/@Id">売上の画面に戻る</a>
+</p>
+
+@code {
+    private SaleDetail? detail;
+    private List<LineInput> lines = [];
+    private bool loaded;
+    private Guid? loadedId;
+    private bool busy;
+    private bool confirming;
+    private SaleReturned? returned;
+    private string? error;
+
+    /// <summary>元の売上(返品する売上)の Id。</summary>
+    [Parameter]
+    public Guid Id { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private string Title => detail is null ? "返品" : $"返品({detail.Number} から)";
+
+    /// <summary>返品できないときの理由(返品の頼みを受けたときに返す理由と同じ言葉)。返品できるときは null。</summary>
+    private string? UnavailableReason => detail switch
+    {
+        null or { CanReturn: true } => null,
+        { Kind: not (SaleKind.Shipment or SaleKind.Correction) } => SalesErrors.NotReturnable.Message,
+        { IsReversed: true } => SalesErrors.ReturnAfterReversal.Message,
+        _ => "この売上は、全部の数を返品済みです。",
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded && loadedId == Id)
+        {
+            return;
+        }
+
+        returned = null;
+        error = null;
+        loaded = false;
+        await LoadAsync();
+    }
+
+    /// <summary>元の売上を読む。返す数は0から入れる(版も、読んだときのものになる)。</summary>
+    private async Task LoadAsync()
+    {
+        confirming = false;
+        detail = await Sales.FindAsync(Id);
+        lines = detail?.Lines.Select(line => new LineInput(line)).ToList() ?? [];
+        loadedId = Id;
+        loaded = true;
+    }
+
+    /// <summary>
+    /// 返品を立てる。画面を開いたときの版(元の受注の版)を付けて送る。
+    /// その後にほかの人が返品や赤黒をしていたら、「ぶつかった」が返り、何も変わらない。
+    /// </summary>
+    private async Task ReturnAsync()
+    {
+        if (busy || detail is null)
+        {
+            return;
+        }
+
+        busy = true;
+        returned = null;
+        error = null;
+        try
+        {
+            var request = new SaleReturnRequest(
+                detail.Id,
+                detail.SalesOrderVersion,
+                lines.Select(line => new SaleReturnRequestLine(line.Source.Id, line.Quantity, line.Unit)).ToList());
+
+            // だれが返品を立てたかを、監査の記録に残す
+            var result = await Sales.ReturnAsync(request, (await AuthenticationState).User.ToActor());
+            if (result.IsFailure)
+            {
+                // 失敗したとき(ほかの人とぶつかったときも)は、理由を出すだけにする。
+                // 打った数は消さず、自動では読み直さない(読み直すかどうかは、使う人が決める)
+                error = result.Error.Message;
+                return;
+            }
+
+            returned = result.Value;
+
+            // 返品済みの数と版が変わったので、読み直す(続けて、残りを返品できる)
+            await LoadAsync();
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private static string UnitName(QuantityUnit unit) => unit == QuantityUnit.Case ? "ケース" : "バラ";
+
+    private sealed class LineInput(SaleDetailLine source)
+    {
+        public SaleDetailLine Source { get; } = source;
+
+        public QuantityUnit Unit { get; set; } = QuantityUnit.Piece;
+
+        public int Quantity { get; set; }
+    }
+}

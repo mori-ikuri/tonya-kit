@@ -1,4 +1,5 @@
 using TonyaKit.Domain.Inventory;
+using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
 
 namespace TonyaKit.Domain.Tests.Sales;
@@ -53,6 +54,35 @@ internal static class SalesTestData
         var (order, stock) = Allocated();
         Assert.True(PendingShipmentFor(order).Confirm(order, [stock], Now).IsSuccess);
         return order;
+    }
+
+    /// <summary>出荷の売上の見本で使う、もう1つの商品(標準の税率)。</summary>
+    public static readonly Guid OtherProductId = Guid.CreateVersion7();
+
+    /// <summary>
+    /// 出荷の売上(番号は、渡さなければ SA-2701-0001)。明細は2行:1行目は軽減の商品 24個 × 89.50円(2,148円)、
+    /// 2行目は標準の商品 6個 × 178円(1,068円)。売上の日は 2027/1/4。
+    /// </summary>
+    public static Sale ShippedSale(string number = "SA-2701-0001")
+    {
+        var order = Draft();
+        Assert.True(order.ChangeShipTo(ShipToId).IsSuccess);
+        Assert.True(order.ReplaceLines(
+        [
+            new SalesOrderLineInput(ProductId, 24, 89.50m),
+            new SalesOrderLineInput(OtherProductId, 6, 178m),
+        ]).IsSuccess);
+        Assert.True(order.Confirm().IsSuccess);
+        var stock = new[] { Stock(ProductId, 240), Stock(OtherProductId, 120, "B-02") };
+        Assert.Equal(30, StockAllocation.AllocateBackorders(order, stock));
+        var shipment = PendingShipmentFor(order);
+        Assert.True(shipment.Confirm(order, stock, Now).IsSuccess);
+        var taxCategories = new Dictionary<Guid, TaxCategory>
+        {
+            [ProductId] = TaxCategory.Reduced,
+            [OtherProductId] = TaxCategory.Standard,
+        };
+        return Sale.CreateFor(shipment, order, taxCategories, Guid.CreateVersion7(), number, RoundingMode.Floor).Value;
     }
 
     /// <summary>商品の、ある棚の在庫(調整の受け払いで、数を入れておく)。</summary>

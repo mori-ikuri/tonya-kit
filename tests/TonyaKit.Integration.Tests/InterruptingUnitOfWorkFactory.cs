@@ -1,5 +1,6 @@
 using TonyaKit.Application;
 using TonyaKit.Application.Audit;
+using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
 using TonyaKit.Application.Inventory;
 using TonyaKit.Application.MasterData;
@@ -17,6 +18,7 @@ namespace TonyaKit.Integration.Tests;
 internal sealed class InterruptingUnitOfWorkFactory(IUnitOfWorkFactory inner) : IUnitOfWorkFactory
 {
     private Func<Task>? _beforeAllocatableStockRead;
+    private Func<Task>? _beforeSave;
 
     /// <summary>
     /// 次に、どれかの作業のまとまりが、引当に使う在庫を読み出す直前に、1回だけ <paramref name="interruption"/> を動かす。
@@ -24,14 +26,24 @@ internal sealed class InterruptingUnitOfWorkFactory(IUnitOfWorkFactory inner) : 
     /// </summary>
     public void BeforeNextAllocatableStockRead(Func<Task> interruption) => _beforeAllocatableStockRead = interruption;
 
+    /// <summary>
+    /// 次に、どれかの作業のまとまりが保存する直前(読み出しを終えたあと)に、1回だけ <paramref name="interruption"/> を動かす。
+    /// 割り込ませた操作は、別の作業のまとまりで、保存まで終える(その中では、もう割り込まない)。
+    /// </summary>
+    public void BeforeNextSave(Func<Task> interruption) => _beforeSave = interruption;
+
     public IUnitOfWork Begin() => new InterruptingUnitOfWork(inner.Begin(), this);
 
-    private Task InterruptAsync()
+    // 先に外してから動かす(割り込ませた操作の中で、もう一度割り込まないように)
+    private static Task RunOnceAsync(ref Func<Task>? slot)
     {
-        // 先に外してから動かす(割り込ませた操作の中で、もう一度割り込まないように)
-        var interruption = Interlocked.Exchange(ref _beforeAllocatableStockRead, null);
+        var interruption = Interlocked.Exchange(ref slot, null);
         return interruption is null ? Task.CompletedTask : interruption();
     }
+
+    private Task InterruptAsync() => RunOnceAsync(ref _beforeAllocatableStockRead);
+
+    private Task InterruptBeforeSaveAsync() => RunOnceAsync(ref _beforeSave);
 
     private sealed class InterruptingUnitOfWork(IUnitOfWork inner, InterruptingUnitOfWorkFactory factory)
         : IUnitOfWork, IStockRepository
@@ -42,6 +54,8 @@ internal sealed class InterruptingUnitOfWorkFactory(IUnitOfWorkFactory inner) : 
 
         public ISaleRepository Sales => inner.Sales;
 
+        public IInvoiceRepository Invoices => inner.Invoices;
+
         public ICompanySettingsRepository CompanySettings => inner.CompanySettings;
 
         public IStockRepository Stock => this;
@@ -50,8 +64,11 @@ internal sealed class InterruptingUnitOfWorkFactory(IUnitOfWorkFactory inner) : 
 
         public IAuditLogRepository AuditLogs => inner.AuditLogs;
 
-        public Task<Result> SaveChangesAsync(CancellationToken cancellationToken = default) =>
-            inner.SaveChangesAsync(cancellationToken);
+        public async Task<Result> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            await factory.InterruptBeforeSaveAsync();
+            return await inner.SaveChangesAsync(cancellationToken);
+        }
 
         public ValueTask DisposeAsync() => inner.DisposeAsync();
 

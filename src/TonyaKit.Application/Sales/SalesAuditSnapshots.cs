@@ -50,7 +50,9 @@ internal sealed record ShipmentLineSnapshot(int LineNumber, Guid SalesOrderLineI
 /// <summary>監査の記録に残す、売上の中身(明細つき)。</summary>
 internal sealed record SaleSnapshot(
     string Number,
-    Guid ShipmentId,
+    SaleKind Kind,
+    Guid? ShipmentId,
+    Guid? OriginalSaleId,
     Guid SalesOrderId,
     Guid CustomerId,
     DateOnly SalesDate,
@@ -58,15 +60,36 @@ internal sealed record SaleSnapshot(
 {
     public static SaleSnapshot Of(Sale sale) => new(
         sale.Number,
+        sale.Kind,
         sale.ShipmentId,
+        sale.OriginalSaleId,
         sale.SalesOrderId,
         sale.CustomerId,
         sale.SalesDate,
         sale.Lines
             .Select(line => new SaleLineSnapshot(
-                line.LineNumber, line.ProductId, line.Quantity, line.UnitPrice, line.Amount, line.TaxCategory))
+                line.LineNumber,
+                line.ProductId,
+                line.Quantity,
+                line.UnitPrice,
+                line.Amount,
+                line.TaxCategory,
+                line.OriginalLineId))
             .ToList());
 }
 
 internal sealed record SaleLineSnapshot(
-    int LineNumber, Guid ProductId, int Quantity, decimal UnitPrice, decimal Amount, TaxCategory TaxCategory);
+    int LineNumber,
+    Guid ProductId,
+    int Quantity,
+    decimal UnitPrice,
+    decimal Amount,
+    TaxCategory TaxCategory,
+    Guid? OriginalLineId);
+
+/// <summary>監査の記録に残す、赤黒で足した2つの売上(赤と黒)。</summary>
+internal sealed record SaleReversalSnapshot(SaleSnapshot Reversal, SaleSnapshot Correction)
+{
+    public static SaleReversalSnapshot Of(SaleReversal reversal) =>
+        new(SaleSnapshot.Of(reversal.Reversal), SaleSnapshot.Of(reversal.Correction));
+}

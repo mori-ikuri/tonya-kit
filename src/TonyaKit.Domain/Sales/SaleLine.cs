@@ -11,7 +11,14 @@ public sealed class SaleLine
     }
 
     internal SaleLine(
-        Guid id, int lineNumber, Guid productId, int quantity, decimal unitPrice, decimal amount, TaxCategory taxCategory)
+        Guid id,
+        int lineNumber,
+        Guid productId,
+        int quantity,
+        decimal unitPrice,
+        decimal amount,
+        TaxCategory taxCategory,
+        Guid? originalLineId)
     {
         Id = id;
         LineNumber = lineNumber;
@@ -20,6 +27,7 @@ public sealed class SaleLine
         UnitPrice = unitPrice;
         Amount = amount;
         TaxCategory = taxCategory;
+        OriginalLineId = originalLineId;
     }
 
     public Guid Id { get; private set; }
@@ -29,13 +37,13 @@ public sealed class SaleLine
 
     public Guid ProductId { get; private set; }
 
-    /// <summary>数量。出荷した数(バラ)。</summary>
+    /// <summary>数量(バラ)。出荷と黒は、出した数。返品と赤は、マイナスの数。</summary>
     public int Quantity { get; private set; }
 
     /// <summary>単価。バラ1つの税抜の値段(受注の単価)。</summary>
     public decimal UnitPrice { get; private set; }
 
-    /// <summary>金額(税抜)。数量 × 単価を、会社の設定の端数処理で、円に丸めたもの。</summary>
+    /// <summary>金額(税抜)。数量 × 単価を、会社の設定の端数処理で、円に丸めたもの。返品と赤は、マイナスの金額。</summary>
     public decimal Amount { get; private set; }
 
     /// <summary>
@@ -43,4 +51,7 @@ public sealed class SaleLine
     /// 消費税額は、売上では計算しない(請求書で、税率の区分ごとにまとめて計算する)。
     /// </summary>
     public TaxCategory TaxCategory { get; private set; }
+
+    /// <summary>元の売上の明細(返品・赤・黒の明細だけが持つ)。</summary>
+    public Guid? OriginalLineId { get; private set; }
 }

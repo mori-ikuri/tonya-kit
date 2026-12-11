@@ -97,7 +97,7 @@ public sealed class ClockTests(ScenarioFixture fixture)
     {
         await page.GetByRole(AriaRole.Link, new() { Name = "受注を登録する" }).ClickAsync();
         await page.Heading("受注の登録").WaitForAsync();
-        await page.GetByLabel("得意先").SelectOptionAsync(new SelectOptionValue { Label = "C0001 みなも東町ストア" });
+        await page.SelectOrderCustomerAsync("C0001 みなも東町ストア");
         var line = page.GetByTestId("order-line").Nth(0);
         await line.GetByLabel("商品").SelectOptionAsync(new SelectOptionValue { Label = "P0002 麦茶 2L" });
         await line.GetByLabel("数量").FillAsync("6");

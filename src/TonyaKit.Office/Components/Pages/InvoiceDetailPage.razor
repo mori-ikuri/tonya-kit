@@ -1,0 +1,392 @@
+@page "/invoices/{Id:guid}"
+@inject InvoiceService Invoices
+@inject NavigationManager Navigation
+
+<PageTitle>@Title - 事務</PageTitle>
+
+<h1>@Title</h1>
+
+@if (notice is not null)
+{
+    <div class="alert alert-success" role="status" data-testid="notice">@notice</div>
+}
+
+@if (error is not null)
+{
+    <div class="alert alert-danger" role="alert" data-testid="error">@error</div>
+}
+
+@if (!loaded)
+{
+    <p>読み込み中…</p>
+}
+else if (detail is null)
+{
+    <p>この請求書は、見つかりませんでした。</p>
+}
+else
+{
+    <dl class="row">
+        <dt class="col-sm-2">番号</dt>
+        <dd class="col-sm-10" data-testid="invoice-number">@detail.Number</dd>
+        <dt class="col-sm-2">状態</dt>
+        <dd class="col-sm-10" data-testid="invoice-status">
+            @DisplayFormat.Status(detail.Status)
+            @if (detail.CancelledAt is { } cancelledAt)
+            {
+                <span>(@DisplayFormat.DateTime(cancelledAt) に取り消し)</span>
+            }
+        </dd>
+        <dt class="col-sm-2">請求の形</dt>
+        <dd class="col-sm-10">@DisplayFormat.Method(detail.BillingMethod)</dd>
+        <dt class="col-sm-2">請求日</dt>
+        <dd class="col-sm-10" data-testid="issue-date">@DisplayFormat.Date(detail.IssueDate)</dd>
+        @if (detail is { PeriodStart: { } periodStart, ClosingDate: { } closingDate })
+        {
+            <dt class="col-sm-2">締めの日</dt>
+            <dd class="col-sm-10" data-testid="closing-date">@DisplayFormat.Date(closingDate)</dd>
+            <dt class="col-sm-2">期間</dt>
+            <dd class="col-sm-10" data-testid="closing-period">@DisplayFormat.Period(periodStart, closingDate)</dd>
+        }
+        <dt class="col-sm-2">お支払いの期日</dt>
+        <dd class="col-sm-10" data-testid="due-date">@DisplayFormat.Date(detail.DueDate)</dd>
+        <dt class="col-sm-2">宛名</dt>
+        <dd class="col-sm-10" data-testid="recipient">
+            @detail.CustomerName 御中
+            @if (detail.BillingAddress is { } billingAddress)
+            {
+                <br />
+                @billingAddress
+            }
+        </dd>
+        <dt class="col-sm-2">発行元</dt>
+        <dd class="col-sm-10" data-testid="issuer">
+            @detail.Issuer.CompanyName
+            @if (detail.Issuer.Address is { } issuerAddress)
+            {
+                <br />
+                @issuerAddress
+            }
+            @if (detail.Issuer.Phone is { } issuerPhone)
+            {
+                <br />
+                @($"電話 {issuerPhone}")
+            }
+        </dd>
+        <dt class="col-sm-2">登録番号</dt>
+        <dd class="col-sm-10" data-testid="registration-number">@detail.Issuer.RegistrationNumber</dd>
+        <dt class="col-sm-2">発行した時刻</dt>
+        <dd class="col-sm-10">@DisplayFormat.DateTime(detail.IssuedAt)</dd>
+        <dt class="col-sm-2">写し</dt>
+        <dd class="col-sm-10">
+            @if (detail.CopyDocumentId is not null)
+            {
+                @* 写しは、書類の保存に入れた、発行した時のファイル。別の画面で開く *@
+                <a href="@InvoiceCopyEndpoint.PathOf(detail.Id)" target="_blank" rel="noopener" data-testid="copy-link">写しを開く(発行した時のファイル)</a>
+            }
+            else
+            {
+                <span class="text-secondary">写しはありません(写しを保存する前の版で出した請求書です)。</span>
+            }
+        </dd>
+    </dl>
+
+    <p class="fs-5">
+        ご請求金額 <strong data-testid="invoice-total">@DisplayFormat.Yen(detail.TotalAmount)</strong>(税込)
+    </p>
+
+    <table class="table align-middle">
+        <thead>
+            <tr>
+                <th>日付</th>
+                <th>伝票</th>
+                <th>内容</th>
+                <th class="text-end">数量</th>
+                <th class="text-end">単価</th>
+                <th class="text-end">金額(税抜)</th>
+                <th class="text-end">税率</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var line in detail.Lines)
+            {
+                <tr data-testid="invoice-line">
+                    <td>@DisplayFormat.Date(line.SalesDate)</td>
+                    <td>
+                        <a href="sales/@line.SaleId">@line.SaleNumber</a> @DisplayFormat.Kind(line.SaleKind)
+                        @if (line.OriginalSaleNumber is { } originalNumber)
+                        {
+                            <br />
+                            <small class="text-secondary">
+                                元の売上 @(line.OriginalSalesDate is { } originalDate ? DisplayFormat.Date(originalDate) : "") @originalNumber
+                            </small>
+                        }
+                    </td>
+                    <td>@($"{line.ProductCode} {line.ProductName}{(line.IsReducedRate ? " ※" : "")}")</td>
+                    <td class="text-end">@line.Quantity</td>
+                    <td class="text-end">@DisplayFormat.UnitPrice(line.UnitPrice)</td>
+                    <td class="text-end">@DisplayFormat.Yen(line.Amount)</td>
+                    <td class="text-end">@DisplayFormat.Percent(line.TaxPercent)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    <h2 class="h5 mt-4">税率ごとの合計と消費税額</h2>
+    <table class="table align-middle w-auto">
+        <thead>
+            <tr>
+                <th>税率</th>
+                <th class="text-end">合計(税抜)</th>
+                <th class="text-end">消費税額</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var tax in detail.TaxSummaries)
+            {
+                <tr data-testid="invoice-tax">
+                    <td>@(DisplayFormat.Percent(tax.TaxPercent) + (tax.TaxCategory == TaxCategory.Reduced ? "(軽減税率)" : ""))</td>
+                    <td class="text-end">@DisplayFormat.Yen(tax.TaxableAmount)</td>
+                    <td class="text-end">@DisplayFormat.Yen(tax.TaxAmount)</td>
+                </tr>
+            }
+        </tbody>
+        <tfoot>
+            <tr>
+                <th>合計</th>
+                <th class="text-end">@DisplayFormat.Yen(detail.TaxableAmount)</th>
+                <th class="text-end">@DisplayFormat.Yen(detail.TaxAmount)</th>
+            </tr>
+        </tfoot>
+    </table>
+    <ul class="text-secondary small">
+        @if (detail.Lines.Any(line => line.IsReducedRate))
+        {
+            <li>※は、軽減税率の対象です。</li>
+        }
+        @if (detail.Lines.Any(line => line.Amount < 0))
+        {
+            <li>返品と赤(取り消し)の行は、マイナスの金額です。税率ごとの合計は、それを差し引いた額です。</li>
+        }
+        <li data-testid="tax-note">消費税額は、税率ごとの合計に1回だけかけて出しています(端数処理:@DisplayFormat.Rounding(detail.RoundingMode))。</li>
+    </ul>
+
+    @* 出し直しの履歴:同じ締めの日(都度請求なら、同じ売上)の請求書。取り消した請求書も残る *@
+    <h2 class="h5 mt-4">出し直しの履歴</h2>
+    <table class="table align-middle">
+        <thead>
+            <tr>
+                <th>番号</th>
+                <th>状態</th>
+                <th>発行した時刻</th>
+                <th>取り消した時刻</th>
+                <th>前の請求書</th>
+                <th class="text-end">金額(税込)</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var entry in detail.History)
+            {
+                <tr data-testid="invoice-history" class="@(entry.Id == detail.Id ? "table-active" : null)">
+                    <td>
+                        @if (entry.Id == detail.Id)
+                        {
+                            <strong>@entry.Number</strong><span>(この請求書)</span>
+                        }
+                        else
+                        {
+                            <a href="invoices/@entry.Id">@entry.Number</a>
+                        }
+                    </td>
+                    <td>@DisplayFormat.Status(entry.Status)</td>
+                    <td>@DisplayFormat.DateTime(entry.IssuedAt)</td>
+                    <td>@(entry.CancelledAt is { } entryCancelledAt ? DisplayFormat.DateTime(entryCancelledAt) : "—")</td>
+                    <td>@(entry.ReplacesNumber ?? "—")</td>
+                    <td class="text-end">@DisplayFormat.Yen(entry.TotalAmount)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    @if (detail.CanCancel)
+    {
+        @* 取り消すと元に戻せない(取り消した請求書も残る)ので、確かめてから取り消す *@
+        @if (confirming == Confirming.None)
+        {
+            <p class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-outline-primary" disabled="@busy" @onclick="() => confirming = Confirming.Reissue">
+                    取り消して出し直す
+                </button>
+                <button type="button" class="btn btn-outline-danger" disabled="@busy" @onclick="() => confirming = Confirming.Cancel">
+                    取り消す(出し直さない)
+                </button>
+            </p>
+        }
+        else if (confirming == Confirming.Reissue)
+        {
+            <div class="alert alert-warning" data-testid="reissue-confirmation">
+                <p>
+                    この請求書を取り消し、いまの中身で出し直します(@ReissueScope)。
+                    取り消した請求書も、番号と中身を残します。出し直した請求書には、新しい番号が付きます。
+                </p>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-primary" disabled="@busy" @onclick="ReissueAsync">出し直す</button>
+                    <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="() => confirming = Confirming.None">
+                        やめる
+                    </button>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="alert alert-warning" data-testid="cancel-confirmation">
+                <p>
+                    この請求書を取り消します。取り消した請求書も、番号と中身を残します。
+                    入れていた売上は、まだ請求していない売上に戻り、次に出す請求書に入ります。
+                </p>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-danger" disabled="@busy" @onclick="CancelAsync">取り消す</button>
+                    <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="() => confirming = Confirming.None">
+                        やめる
+                    </button>
+                </div>
+            </div>
+        }
+    }
+}
+
+<p class="mt-4 d-flex flex-wrap gap-3">
+    <a href="invoices">請求書の一覧に戻る</a>
+    <a href="billing">請求(締めと請求書の発行)</a>
+</p>
+
+@code {
+    private InvoiceDetail? detail;
+    private bool loaded;
+    private Guid? loadedId;
+    private bool keepMessages;
+    private bool busy;
+    private Confirming confirming;
+    private string? notice;
+    private string? error;
+
+    private enum Confirming
+    {
+        None,
+        Reissue,
+        Cancel,
+    }
+
+    [Parameter]
+    public Guid Id { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private string Title => detail is null ? "請求書" : $"請求書 {detail.Number}";
+
+    /// <summary>出し直しの中身の範囲(締め請求なら同じ締めの日まで、都度請求なら同じ売上)。</summary>
+    private string ReissueScope => detail is { ClosingDate: { } closingDate }
+        ? $"{DisplayFormat.Date(closingDate)} 締めまでの、まだ請求していない売上を入れます"
+        : "同じ売上を入れます";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded && loadedId == Id)
+        {
+            return;
+        }
+
+        // 出し直しのあとに、新しい請求書の場所へ移ったときは、「出し直しました」を残す
+        if (!keepMessages)
+        {
+            notice = null;
+            error = null;
+        }
+
+        keepMessages = false;
+
+        // 別の請求書に移ったので、読み終わるまでは「読み込み中…」を出す(前の請求書の中身を、一瞬でも見せない)
+        loaded = false;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        confirming = Confirming.None;
+        detail = await Invoices.FindAsync(Id);
+        loadedId = Id;
+        loaded = true;
+    }
+
+    /// <summary>
+    /// 取り消して出し直す。画面で読み出したときの版を付けて送る。
+    /// その後にほかの人が取り消していたら、「ぶつかった」が返り、何も変わらない。出し直したら、新しい請求書の場所へ移る。
+    /// </summary>
+    private async Task ReissueAsync()
+    {
+        if (busy || detail is null)
+        {
+            return;
+        }
+
+        busy = true;
+        notice = null;
+        error = null;
+        try
+        {
+            // だれが取り消して出し直したかを、監査の記録に残す
+            var result = await Invoices.ReissueAsync(
+                new InvoiceReissueRequest(detail.Id, detail.Version), (await AuthenticationState).User.ToActor());
+            if (result.IsFailure)
+            {
+                // 失敗したとき(ほかの人とぶつかったときも)は、理由を出すだけにする(自動では読み直さない)
+                error = result.Error.Message;
+                return;
+            }
+
+            notice = $"請求書 {result.Value.Cancelled.Number} を取り消し、{result.Value.Issued.Number} を出し直しました。写しを、書類の保存に入れました。";
+            keepMessages = true;
+            Navigation.NavigateTo($"invoices/{result.Value.Issued.Id}");
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    /// <summary>
+    /// 取り消す(出し直さない)。画面で読み出したときの版を付けて送る。
+    /// その後にほかの人が取り消していたら、「ぶつかった」が返り、何も変わらない。
+    /// </summary>
+    private async Task CancelAsync()
+    {
+        if (busy || detail is null)
+        {
+            return;
+        }
+
+        busy = true;
+        notice = null;
+        error = null;
+        try
+        {
+            // だれが取り消したかを、監査の記録に残す
+            var result = await Invoices.CancelAsync(
+                new InvoiceCancelRequest(detail.Id, detail.Version), (await AuthenticationState).User.ToActor());
+            if (result.IsFailure)
+            {
+                // 失敗したとき(ほかの人とぶつかったときも)は、理由を出すだけにする(自動では読み直さない)
+                error = result.Error.Message;
+                return;
+            }
+
+            notice = "取り消しました。入れていた売上は、まだ請求していない売上に戻りました。";
+            await LoadAsync();
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

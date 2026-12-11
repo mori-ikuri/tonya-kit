@@ -30,6 +30,9 @@ public static class MasterDataErrors
     public static readonly Error CollectionDueNotAfterClosing =
         new("customer.collection_due_not_after_closing", "締めの日の月のうちに回収するときは、回収の日を、締日より後にしてください。");
 
+    public static readonly Error BillingAddressTooLong =
+        new("customer.billing_address_too_long", $"請求先の住所は、{Customer.BillingAddressMaxLength}文字までです。");
+
     public static readonly Error ShipToNameRequired =
         new("ship_to.name_required", "納品先の名前を入れてください。");
 

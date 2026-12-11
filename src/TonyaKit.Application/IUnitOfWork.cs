@@ -1,4 +1,5 @@
 using TonyaKit.Application.Audit;
+using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
 using TonyaKit.Application.Inventory;
 using TonyaKit.Application.MasterData;
@@ -20,6 +21,9 @@ public interface IUnitOfWork : IAsyncDisposable
 
     /// <summary>売上(出荷の確定で足すだけ)。</summary>
     ISaleRepository Sales { get; }
+
+    /// <summary>請求書(発行と取り消しだけ。書き換えと削除は無い)。</summary>
+    IInvoiceRepository Invoices { get; }
 
     ICompanySettingsRepository CompanySettings { get; }
 

@@ -1,10 +1,13 @@
 namespace TonyaKit.Domain.MasterData;
 
 /// <summary>
-/// 得意先。売る相手の会社。請求の形(締め・都度)・締日・回収の期日と、納品先(1つ以上)を持つ。
+/// 得意先。売る相手の会社。請求の形(締め・都度)・締日・回収の期日・請求先の住所と、納品先(1つ以上)を持つ。
 /// </summary>
 public sealed class Customer
 {
+    /// <summary>請求先の住所の、いちばん長い文字数(納品先の住所と同じ)。</summary>
+    public const int BillingAddressMaxLength = ShipTo.AddressMaxLength;
+
     private readonly List<ShipTo> _shipTos = [];
 
     // 保存の仕組みが読み出すときに使う
@@ -15,7 +18,14 @@ public sealed class Customer
         CollectionDue = null!;
     }
 
-    private Customer(Guid id, string code, string name, BillingMethod billingMethod, DayOfMonth? closingDay, CollectionDue collectionDue)
+    private Customer(
+        Guid id,
+        string code,
+        string name,
+        BillingMethod billingMethod,
+        DayOfMonth? closingDay,
+        CollectionDue collectionDue,
+        string? billingAddress)
     {
         Id = id;
         Code = code;
@@ -23,6 +33,7 @@ public sealed class Customer
         BillingMethod = billingMethod;
         ClosingDay = closingDay;
         CollectionDue = collectionDue;
+        BillingAddress = billingAddress;
     }
 
     public Guid Id { get; private set; }
@@ -39,6 +50,9 @@ public sealed class Customer
 
     /// <summary>回収の期日(例:翌月の末日)。</summary>
     public CollectionDue CollectionDue { get; private set; }
+
+    /// <summary>請求先の住所(請求書の宛名に載せる)。無くてもよい(無ければ、宛名は名前だけ)。</summary>
+    public string? BillingAddress { get; private set; }
 
     /// <summary>納品先(1つ以上)。</summary>
     public IReadOnlyList<ShipTo> ShipTos => _shipTos;
@@ -65,8 +79,20 @@ public sealed class Customer
             return billing.Error;
         }
 
+        var billingAddress = NormalizeBillingAddress(input.BillingAddress);
+        if (billingAddress.IsFailure)
+        {
+            return billingAddress.Error;
+        }
+
         var customer = new Customer(
-            id, input.Code.Trim(), input.Name.Trim(), input.BillingMethod, input.ClosingDay, input.CollectionDue);
+            id,
+            input.Code.Trim(),
+            input.Name.Trim(),
+            input.BillingMethod,
+            input.ClosingDay,
+            input.CollectionDue,
+            billingAddress.Value);
         var added = customer.AddShipTo(shipToId, shipTo);
         if (added.IsFailure)
         {
@@ -87,6 +113,36 @@ public sealed class Customer
 
         _shipTos.Add(shipTo.Value);
         return shipTo.Value;
+    }
+
+    /// <summary>請求先の住所を変える(空にもできる。空なら、請求書の宛名は名前だけ)。</summary>
+    public Result ChangeBillingAddress(string? billingAddress)
+    {
+        var normalized = NormalizeBillingAddress(billingAddress);
+        if (normalized.IsFailure)
+        {
+            return normalized.Error;
+        }
+
+        BillingAddress = normalized.Value;
+        return Result.Success();
+    }
+
+    /// <summary>請求先の住所の前後の空白を除く。空白だけなら、無いものとする。長すぎれば失敗。</summary>
+    private static Result<string?> NormalizeBillingAddress(string? billingAddress)
+    {
+        if (string.IsNullOrWhiteSpace(billingAddress))
+        {
+            return (string?)null;
+        }
+
+        var trimmed = billingAddress.Trim();
+        if (trimmed.Length > BillingAddressMaxLength)
+        {
+            return MasterDataErrors.BillingAddressTooLong;
+        }
+
+        return trimmed;
     }
 
     private static Result ValidateBilling(CustomerInput input)
@@ -139,10 +195,11 @@ public sealed class Customer
     }
 }
 
-/// <summary>得意先に入れる中身。締日は、締め請求のときだけ入れる(都度請求は null)。</summary>
+/// <summary>得意先に入れる中身。締日は、締め請求のときだけ入れる(都度請求は null)。請求先の住所は、無くてもよい。</summary>
 public sealed record CustomerInput(
     string Code,
     string Name,
     BillingMethod BillingMethod,
     DayOfMonth? ClosingDay,
-    CollectionDue CollectionDue);
+    CollectionDue CollectionDue,
+    string? BillingAddress = null);

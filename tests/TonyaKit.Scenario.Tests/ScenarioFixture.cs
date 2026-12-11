@@ -180,6 +180,30 @@ public sealed class ScenarioFixture : IAsyncLifetime
     }
 
     /// <summary>
+    /// その番号の伝票(売上・請求書など)を対象にした監査の記録を、古い順に、テストのDBから読む。筋書きの確かめだけに使う
+    /// (監査の記録を探す画面は期1-4で入るので、それまでは、監査の記録に残ったことを、DBで確かめる)。
+    /// </summary>
+    public async Task<IReadOnlyList<AuditRecord>> AuditRecordsOfAsync(string targetNumber)
+    {
+        await using var connection = new NpgsqlConnection(_database.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT action, actor_name, after::text FROM audit_logs WHERE target_number = @number ORDER BY occurred_at, id";
+        command.Parameters.AddWithValue("number", targetNumber);
+
+        var records = new List<AuditRecord>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            records.Add(new AuditRecord(
+                reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+        }
+
+        return records;
+    }
+
+    /// <summary>
     /// 開発の道具を、手順書と同じ命令で1回走らせ、道具が出した文を返す。
     /// DB・時計・書類の置き場所は、3つのアプリと同じものを渡す。失敗したら、記録をつけて例外にする。
     /// </summary>
@@ -250,6 +274,9 @@ public sealed class ScenarioFixture : IAsyncLifetime
         return app;
     }
 }
+
+/// <summary>監査の記録の1件(何をしたか・だれがしたか・したあとの中身のJSON)。</summary>
+public sealed record AuditRecord(string Action, string ActorName, string? After);
 
 /// <summary>筋書きのテストは、同じ舞台(3つのアプリとDB)を使い、1本ずつ順番に走らせる。</summary>
 [CollectionDefinition(Name)]
