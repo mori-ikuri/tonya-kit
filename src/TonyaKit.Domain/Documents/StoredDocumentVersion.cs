@@ -95,8 +95,7 @@ public sealed class StoredDocumentVersion
     public DateTimeOffset StoredAt { get; private set; }
 
     /// <summary>
-    /// 差し替えの理由(1行。前後の空白を除いたもの)。版1は差し替えではないので null、版2からは必ずある
-    /// (期1-4より前に差し替えた版だけは、理由が無い。DBは、理由の無い版も読めるように、空を許している)。
+    /// 差し替えの理由(1行。前後の空白を除いたもの)。版1は差し替えではないので null、版2からは必ずある(DBの側でも守る)。
     /// </summary>
     public string? ReplaceReason { get; private set; }
 

@@ -35,6 +35,9 @@ internal sealed class StoredDocumentVersionConfiguration : IEntityTypeConfigurat
     /// </summary>
     public const string VersionIndexName = "ix_stored_document_versions_stored_document_id_version";
 
+    /// <summary>差し替えの理由は、版1には無く、版2からは必ずある(空の文字も断る)。この CHECK の名前。</summary>
+    public const string ReplaceReasonCheckName = "ck_stored_document_versions_replace_reason";
+
     public void Configure(EntityTypeBuilder<StoredDocumentVersion> builder)
     {
         builder.HasKey(version => version.Id);
@@ -46,9 +49,14 @@ internal sealed class StoredDocumentVersionConfiguration : IEntityTypeConfigurat
         builder.Property(version => version.Sha256).HasMaxLength(StoredDocumentVersion.Sha256Length).IsFixedLength();
         builder.Property(version => version.StoredByName).HasMaxLength(AuditLog.ActorNameMaxLength);
 
-        // 差し替えの理由(期1-4)。版1は空。版2からは必ずあるが、その決まりは Domain で確かめ、DBの CHECK にはしない
-        // (期1-4より前に差し替えた版は、理由が無い。前からある開発のDBでも、マイグレーションが止まらないように)
+        // 差し替えの理由(期1-4)。版1(初めての保存)には無く、版2から(差し替え)には必ずある。Domain で確かめ、DBの側でも守る
+        // (足すだけの表なので、足すときに確かめれば、あとから崩れない)。前後の空白と改行の決まりは、Domain だけで確かめる。
+        // 理由が空のときの「<> ''」は、真でも偽でもなく空になり、CHECK は空を通すので、空でないことも書く
         builder.Property(version => version.ReplaceReason).HasMaxLength(StoredDocumentVersion.ReplaceReasonMaxLength);
+        builder.ToTable(table => table.HasCheckConstraint(
+            ReplaceReasonCheckName,
+            "(version = 1 AND replace_reason IS NULL)"
+            + " OR (version > 1 AND replace_reason IS NOT NULL AND replace_reason <> '')"));
 
         builder.HasIndex(version => new { version.StoredDocumentId, version.Version })
             .IsUnique()

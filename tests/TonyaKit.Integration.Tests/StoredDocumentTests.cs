@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql;
 using TonyaKit.Application;
 using TonyaKit.Application.Billing;
@@ -12,6 +14,7 @@ using TonyaKit.Domain.Audit;
 using TonyaKit.Domain.Auth;
 using TonyaKit.Domain.Documents;
 using TonyaKit.Infrastructure.Persistence;
+using TonyaKit.Infrastructure.Persistence.Configurations;
 
 namespace TonyaKit.Integration.Tests;
 
@@ -292,37 +295,63 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         await AssertNothingReplacedAsync(saved.Id);
     }
 
-    [Fact(DisplayName = "理由の無い版2(期1-4より前に差し替えたもの)があっても、読み出せて、次の差し替えもできる")]
-    public async Task Version_without_reason_from_before_still_works()
+    [Theory(DisplayName = "DBの側でも、差し替えの理由は、版1には無く、版2からは必ずある(空の文字も断る)")]
+    [InlineData(2, "NULL")]
+    [InlineData(2, "''")]
+    [InlineData(1, "'取引先から、書類が届き直したため'")]
+    public async Task Database_keeps_replace_reason_with_replaced_versions_only(int version, string reason)
     {
         var saved = await StoreAsync(Upload());
+        var before = await Documents.FindAsync(saved.Id);
 
-        // 期1-4より前の開発のDBで差し替えた版は、理由の列が空(DBは、理由の無い版を断らない)
-        await _app.ExecuteAsync(
-            $"""
-            INSERT INTO stored_document_versions (
-                id, stored_document_id, version, transaction_date, amount, counterparty_name, file_name, content_type,
-                sha256, size, stored_by_user_id, stored_by_name, stored_at)
-            SELECT gen_random_uuid(), stored_document_id, 2, transaction_date, 12000, counterparty_name, 'chumonsho-old.pdf',
-                content_type, sha256, size, stored_by_user_id, stored_by_name, stored_at + interval '1 minute'
-            FROM stored_document_versions
-            WHERE stored_document_id = '{saved.Id}' AND version = 1
-            """);
-        _app.Clock.Advance(TimeSpan.FromMinutes(2));
+        // 版1に理由を付けた行は、同じ版の番号の索引より先に、CHECK が断る
+        var exception = await Assert.ThrowsAsync<PostgresException>(
+            () => _app.ExecuteAsync(InsertVersionSql(saved.Id, version, reason)));
 
-        var detail = await Documents.FindAsync(saved.Id);
-        Assert.Equal([1, 2], detail!.Versions.Select(version => version.Version));
-        Assert.Null(detail.Latest.ReplaceReason);
+        Assert.Equal(StoredDocumentVersionConfiguration.ReplaceReasonCheckName, exception.ConstraintName);
+        Assert.Equal(before!.Versions, (await Documents.FindAsync(saved.Id))!.Versions);
+    }
 
-        var replaced = await Documents.ReplaceAsync(Replacement(saved.Id, expectedVersion: 2), Accountant);
-
+    [Fact(DisplayName = "差し替えの理由をDBでも守るマイグレーションは、差し替えた版のあるDBにも当たる。戻すと CHECK が消え、当て直すと戻り、そのあとも差し替えられる")]
+    public async Task Replace_reason_check_migration_can_be_rolled_back_and_reapplied()
+    {
+        var saved = await StoreAsync(Upload());
+        var replaced = await Documents.ReplaceAsync(Replacement(saved.Id, expectedVersion: 1), Accountant);
         Assert.True(replaced.IsSuccess, replaced.Error?.Message);
+
+        await MigrateToBeforeAsync("_RequireStoredDocumentReplaceReason");
+
+        Assert.Empty(await ReplaceReasonChecksAsync());
+
+        var prepared = await _app.PrepareDatabaseAsync();
+
+        Assert.Contains(
+            prepared.AppliedMigrations, name => name.EndsWith("_RequireStoredDocumentReplaceReason", StringComparison.Ordinal));
+        Assert.Equal([StoredDocumentVersionConfiguration.ReplaceReasonCheckName], await ReplaceReasonChecksAsync());
+        var again = await Documents.ReplaceAsync(Replacement(saved.Id, expectedVersion: 2), Admin);
+        Assert.True(again.IsSuccess, again.Error?.Message);
         Assert.Equal(
-            [null, null, Reason],
+            [null, Reason, Reason],
             (await Documents.FindAsync(saved.Id))!.Versions.Select(version => version.ReplaceReason));
-        var replace = (await AuditLogsAsync())[^1];
-        Assert.Equal(JsonValueKind.Null, Json(replace.Before).GetProperty("ReplaceReason").ValueKind);
-        Assert.Equal(Reason, Json(replace.After).GetProperty("ReplaceReason").GetString());
+    }
+
+    [Fact(DisplayName = "理由の無い版2が残るDB(手で SQL を打ったもの)では、差し替えの理由をDBでも守るマイグレーションが止まり、当たらない")]
+    public async Task Replace_reason_check_migration_stops_on_a_version_without_reason()
+    {
+        var saved = await StoreAsync(Upload());
+        await MigrateToBeforeAsync("_RequireStoredDocumentReplaceReason");
+        await _app.ExecuteAsync(InsertVersionSql(saved.Id, version: 2, reason: "NULL"));
+
+        var exception = await Assert.ThrowsAsync<PostgresException>(() => _app.PrepareDatabaseAsync());
+
+        Assert.Equal(
+            (PostgresErrorCodes.CheckViolation, StoredDocumentVersionConfiguration.ReplaceReasonCheckName),
+            (exception.SqlState, exception.ConstraintName));
+        Assert.Empty(await ReplaceReasonChecksAsync());
+        await using var db = _app.CreateDbContext();
+        Assert.Contains(
+            await db.Database.GetPendingMigrationsAsync(),
+            name => name.EndsWith("_RequireStoredDocumentReplaceReason", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "入力のまちがいでは、書類も、監査の記録も、ファイルも残さない")]
@@ -642,6 +671,35 @@ public sealed class StoredDocumentTests : IAsyncLifetime
             TestApp.OfficeClerk.Name,
             TestApp.StartTime);
     }
+
+    /// <summary>
+    /// 書類の版1の行を写して、版の番号と差し替えの理由(SQL の値。例:<c>NULL</c>・<c>''</c>)だけを変えて足す SQL
+    /// (Domain を通らずに版を足すときに使う)。
+    /// </summary>
+    private static string InsertVersionSql(Guid documentId, int version, string reason) =>
+        $"""
+        INSERT INTO stored_document_versions (
+            id, stored_document_id, version, transaction_date, amount, counterparty_name, file_name, content_type,
+            sha256, size, stored_by_user_id, stored_by_name, stored_at, replace_reason)
+        SELECT gen_random_uuid(), stored_document_id, {version}, transaction_date, amount, counterparty_name, file_name,
+            content_type, sha256, size, stored_by_user_id, stored_by_name, stored_at + interval '1 minute', {reason}
+        FROM stored_document_versions
+        WHERE stored_document_id = '{documentId}' AND version = 1
+        """;
+
+    /// <summary>名前がこれで終わるマイグレーションの、1つ前まで戻す。</summary>
+    private async Task MigrateToBeforeAsync(string migrationSuffix)
+    {
+        await using var db = _app.CreateDbContext();
+        var migrations = db.Database.GetMigrations().ToList();
+        var previous = migrations[migrations.FindIndex(name => name.EndsWith(migrationSuffix, StringComparison.Ordinal)) - 1];
+        await db.GetService<IMigrator>().MigrateAsync(previous);
+    }
+
+    /// <summary>DBにある、差し替えの理由の CHECK(あれば、その名前)。</summary>
+    private Task<List<string>> ReplaceReasonChecksAsync() => _app.QueryStringsAsync(
+        "SELECT conname::text FROM pg_constraint"
+        + $" WHERE conrelid = 'stored_document_versions'::regclass AND conname = '{StoredDocumentVersionConfiguration.ReplaceReasonCheckName}'");
 
     private static byte[] Content(string text) => Encoding.UTF8.GetBytes(text);
 

@@ -597,7 +597,10 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_stored_document_versions_stored_document_id_version");
 
-                    b.ToTable("stored_document_versions", (string)null);
+                    b.ToTable("stored_document_versions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_stored_document_versions_replace_reason", "(version = 1 AND replace_reason IS NULL) OR (version > 1 AND replace_reason IS NOT NULL AND replace_reason <> '')");
+                        });
                 });
 
             modelBuilder.Entity("TonyaKit.Domain.Inventory.Location", b =>
