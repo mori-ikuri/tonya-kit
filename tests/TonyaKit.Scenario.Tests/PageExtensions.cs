@@ -41,7 +41,8 @@ internal static class PageExtensions
     /// <summary>
     /// 受注の画面で、得意先を選び、納品先が入るまで待つ(納品先が1つだけの得意先で使う。見本の C0001〜C0003 は1つだけ)。
     /// 画面は、得意先を選ぶと、その得意先の納品先と単価を読みにいき、読み終わってから納品先を選ぶ。
-    /// 読み終わる前に保存や確定を押すと、納品先が空のまま送られることがあるので、人と同じく、納品先が入るのを見てから進む。
+    /// 読み終わるまでは、保存と確定を押せない(待たずに押したときは、<see cref="SalesOrderEditTests"/> で確かめる)。
+    /// 筋書きでは、人と同じく、納品先が入るのを見てから進む。
     /// </summary>
     public static async Task SelectOrderCustomerAsync(this IPage page, string customer)
     {
