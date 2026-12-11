@@ -57,7 +57,8 @@
 | 在庫を足す(開発の環境だけ) | `dotnet run --project tools/TonyaKit.DevTools -- add-stock <商品コード> <数量>` |
 | マイグレーションを足す | `dotnet tool restore` のあとに `dotnet ef migrations add <名前> --project src/TonyaKit.Infrastructure` |
 
-- ビルドと単体のテストのほかは、PostgreSQL が要る。クラウドの作業場は、始めるたびに新しくなるので、最初に次の2つを打つ(2つめは、開発用の利用者を作る。見本の値)。
+- ビルドと単体のテストのほかは、PostgreSQL が要る。クラウドの作業場は、始めるたびに新しくなるので、最初に次の3つを打つ(1つめは、.NET を、README の「動かし方」にある下限まで上げる。作業場に入っている .NET が、下限より古いことがあるため。3つめは、開発用の利用者を作る。見本の値)。
+  - `apt-get update && apt-get install -y dotnet-sdk-10.0`
   - `service postgresql start`
   - `sudo -u postgres psql -c "CREATE ROLE tonyakit LOGIN CREATEDB PASSWORD 'tonyakit_dev_only'"`
 - CIと同じ確かめ方にするときは、`dotnet build --configuration Release -warnaserror` でビルドし、テストにも `--configuration Release` を付ける。

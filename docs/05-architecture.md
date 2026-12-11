@@ -174,8 +174,8 @@ tonya-kit/
 
 | 場所 | .NET | PostgreSQL |
 | --- | --- | --- |
-| 手元(Windows・Mac・Linux) | .NET 10 SDK を入れる | 入れてあるものを使うか、`docker compose up -d` で起こす |
-| クラウドの作業場(Claude Code) | 環境の Setup script で入れる | 入っているものを `service postgresql start` で起こす |
+| 手元(Windows・Mac・Linux) | .NET 10 SDK を入れる(10.0.16 以上。下限と確かめ方は、README の「動かし方」) | 入れてあるものを使うか、`docker compose up -d` で起こす |
+| クラウドの作業場(Claude Code) | 環境の Setup script で入れる。始めるたびに、CLAUDE.md の最初の命令(`apt-get update && apt-get install -y dotnet-sdk-10.0`)で上げる | 入っているものを `service postgresql start` で起こす |
 | CI | setup-dotnet | サービスコンテナ |
 
 - アプリの接続先は、構成の `ConnectionStrings:Default` で渡す。
