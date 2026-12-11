@@ -21,7 +21,8 @@ namespace TonyaKit.Integration.Tests;
 /// 請求書の詳細の読み出しも、作業のまとまりの読み出し(取り消し・出し直しで使う)も、集まりごとに文を分けて読む。
 /// 分けて読んでも、読み出しは同じ時点にそろえる(docs/05-architecture.md の5):どちらも、REPEATABLE READ のトランザクションの中で
 /// 読むので、読んでいる途中の、ほかの人の取り消しは混ざらない。
-/// 確かめ方:アプリがDBに打った文を記録して、文ごとに返る行を数える。文と文のあいだに、ほかの人の取り消しを割り込ませる。
+/// 出し直しで入る売上の読み出し(請求書と売上の2つの文で読む)も、同じく REPEATABLE READ のトランザクションの中で読む(1-4。確かめ役の指摘から)。
+/// 確かめ方:アプリがDBに打った文を記録して、文ごとに返る行を数える。文と文のあいだに、ほかの人の取り消しや売上を割り込ませる。
 /// 分けて読むと、入れた売上の並びが、DBの読み方しだいになるので、請求書は、入れた売上を売上の Id の順にそろえて返す(1-4。1-3のレビューから)。
 /// 分けるのを忘れた読み出しは、テストのとき(DBつき・筋書き)には、EF Core の知らせ(MultipleCollectionIncludeWarning)を例外にして見つける
 /// (1-4。1-3のレビューから)。製品のアプリは、いままでどおり知らせのまま。
@@ -213,6 +214,32 @@ public sealed class InvoiceReadTests : IAsyncLifetime
         Assert.Null(detail);
         Assert.NotEmpty(statements);
         AssertWatchedRepeatableRead(statements);
+    }
+
+    [Fact(DisplayName = "出し直しで入る売上を読み出している途中(請求書を読んだあと)に、ほかの人がその期間の売上を立てても、並ぶ売上は、はじめの文の時点にそろう(どちらの文も、見張りの対象のまま、REPEATABLE READ のトランザクションの中で読む)")]
+    public async Task Reissue_sales_read_sees_one_point_in_time()
+    {
+        var issued = await IssueSmallClosingInvoiceAsync();
+        var listed = await _app.Invoices.ListReissueSalesAsync(issued.Id);
+
+        // はじめの文(請求書)を読んだあと、2番めの文(売上)を打つ前に、ほかの人が、同じ締めの日(1/20)までの売上を立てる
+        var interrupted = false;
+        _app.Sql.BeforeStatement(2, async () =>
+        {
+            await _app.ShipNewAsync("C0001", ("P0008", 24));
+            interrupted = true;
+        });
+        var (sales, statements) = await _app.Sql.RecordAsync(() => _app.Invoices.ListReissueSalesAsync(issued.Id));
+
+        Assert.True(interrupted, "2番めの文の直前に、割り込めていません(請求書と売上を、2つの文で読んでいない)。");
+        Assert.Equal(listed.Select(sale => sale.SaleId), sales.Select(sale => sale.SaleId));
+        Assert.Equal(2, statements.Count);
+        AssertWatchedRepeatableRead(statements);
+
+        // 割り込ませた売上は、立っている(読み直すと、並ぶ)
+        Assert.Equal(
+            ["SA-2601-0001", "SA-2601-0002"],
+            (await _app.Invoices.ListReissueSalesAsync(issued.Id)).Select(sale => sale.Number));
     }
 
     [Fact(DisplayName = "DBつきのテストでは、いくつもの集まりを、集まりごとに文を分けずに1つの文で読むと、例外になる(分けるのを忘れた読み出しを見つける。分けて読めば読める)")]

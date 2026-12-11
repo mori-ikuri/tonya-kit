@@ -162,8 +162,13 @@ internal sealed class InvoiceQueries(IDbContextFactory<TonyaKitDbContext> contex
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
 
-        // 請求書の得意先・請求の形・締めの日は、発行したあとは変わらない(取り消しのほかは書き換えない)ので、
-        // 売上とは別の文で、先に読んでよい
+        // はじめに請求書(得意先・請求の形・締めの日)を読んで、売上の選び方を決め、次の文で売上を読む。
+        // 2つの文に分けて読むので、請求書の詳細(FindAsync)と同じく、作業のまとまりと同じ形で読む
+        // (REPEATABLE READ のトランザクション。docs/05-architecture.md の5)。どちらの文も、はじめの文の時点の中身で読むので、
+        // 読んでいる途中の、ほかの人の保存(売上・発行・取り消し)は混ざらない。読むだけなので、コミットはしない(閉じると終わる)。
+        db.RequiresTransaction = true;
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
+
         var invoice = await db.Invoices.AsNoTracking()
             .Where(candidate => candidate.Id == invoiceId)
             .Select(candidate => new { candidate.CustomerId, candidate.BillingMethod, candidate.ClosingDate })
