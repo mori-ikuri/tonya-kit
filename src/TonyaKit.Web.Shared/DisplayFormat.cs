@@ -1,6 +1,7 @@
 using System.Globalization;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Billing;
+using TonyaKit.Domain.Documents;
 using TonyaKit.Domain.MasterData;
 using TonyaKit.Domain.Sales;
 
@@ -112,4 +113,18 @@ public static class DisplayFormat
     /// <summary>入金の差額(例:手数料 660円)。差額が無ければ「なし」。</summary>
     public static string Difference(PaymentDifferenceKind? kind, decimal amount) =>
         kind is { } value ? $"{DifferenceKind(value)} {Yen(amount)}" : "なし";
+
+    /// <summary>保存した書類の種類(用語集の言葉)。</summary>
+    public static string DocumentType(StoredDocumentType documentType) => documentType switch
+    {
+        StoredDocumentType.OrderDocument => "注文書",
+        StoredDocumentType.Invoice => "請求書",
+        StoredDocumentType.DeliveryNote => "納品書",
+        StoredDocumentType.SupplierInvoice => "仕入先の請求書",
+        _ => documentType.ToString(),
+    };
+
+    /// <summary>ファイルの大きさ(例:12,345バイト)。</summary>
+    public static string Bytes(long size) =>
+        size.ToString("#,0", CultureInfo.InvariantCulture) + "バイト";
 }

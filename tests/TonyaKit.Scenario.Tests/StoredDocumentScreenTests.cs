@@ -7,8 +7,8 @@ using TonyaKit.Infrastructure.SampleData;
 namespace TonyaKit.Scenario.Tests;
 
 /// <summary>
-/// 保存した書類のうち、受け取った書類(注文書)で確かめるもの(期1-4の手順5)。ファイルを開く口の、中身の種類ごとの返し方。
-/// いまは画面から注文書を保存する入口が無い(手順8の取り込みから入る)ので、
+/// 保存した書類の画面のうち、受け取った書類(注文書)で確かめるもの(期1-4の手順5)。ファイルを開く口の、中身の種類ごとの返し方と、
+/// 差し替えの欄の出し分け・差し替え・ぶつかり。いまは画面から注文書を保存する入口が無い(手順8の取り込みから入る)ので、
 /// 書類は、書類の保存のユースケースで置く(<see cref="ScenarioFixture.StoreDocumentAsync"/>)。
 /// 書類の取引の年月日は、ほかの筋書きが使っていない 2027年5月、取引先は、ほかの筋書きが探さない「みなも北町マート」。
 /// 時計は決めない(本物の時計のまま)。
@@ -21,6 +21,15 @@ public sealed class StoredDocumentScreenTests(ScenarioFixture fixture)
     /// <summary>HTML を開くときの CSP(スクリプトも外の読み込みも動かさない。請求書の写しを開く口と同じ)。</summary>
     private const string HtmlContentSecurityPolicy =
         "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+
+    /// <summary>1×1 の白い PNG の画像(このテストのために作ったもの)。</summary>
+    private static readonly byte[] Png =
+    [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41,
+        0x54, 0x78, 0xDA, 0x63, 0xF8, 0xFF, 0xFF, 0x3F, 0x00, 0x05, 0xFE, 0x02, 0xFE, 0x33, 0x12, 0x95, 0x14, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
 
     [Fact(DisplayName = "保存した書類のファイルを開く口:PDF・HTML はそのまま開き、HTML には書類の種類によらず CSP が付く(スクリプトは動かない)。許していない種類(文字・SVG)は application/octet-stream の添付になる。どれも nosniff・no-store。無い書類・無い版は 404、ログインしていなければログインへ")]
     public async Task File_endpoint_returns_files_by_content_type()
@@ -88,9 +97,110 @@ public sealed class StoredDocumentScreenTests(ScenarioFixture fixture)
         });
     }
 
+    [Fact(DisplayName = "受け取った書類(注文書)の差し替え:事務には欄が無く一言が出る。管理者には欄が出て、今の版の値が入っている。PDF でも画像でもないファイル(名前と種類を画像と偽った HTML)は断られる。差し替えると、同じ画面に版2と理由が出る。開いたあとに、ほかの人が差し替えていたら、ぶつかったと出る")]
+    public async Task Order_document_can_be_replaced_by_admin()
+    {
+        var first = Pdf("注文書 5/10(見本)");
+        var documentId = await fixture.StoreDocumentAsync(new StoredDocumentUpload(
+            StoredDocumentType.OrderDocument, new DateOnly(2027, 5, 10), 54_000m, Counterparty, "chumonsho-0510.pdf", "application/pdf", first));
+        var documentPath = $"{fixture.OfficeUrl}/documents/{documentId}";
+
+        await fixture.RunAsync("保存した書類の差し替え", async (page, other) =>
+        {
+            // 事務には、差し替えの欄を出さず、だれができるかを一言出す
+            await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
+            await page.GotoAsync(documentPath);
+            // (画面は、書類を読み終えてから全部を一度に出す。見出しを待ってあれば、欄の有る無しも決まっている)
+            await page.Heading("保存した書類 chumonsho-0510.pdf").WaitForAsync();
+            Assert.Equal("注文書", await page.GetByTestId("document-type").InnerTextAsync());
+            Assert.Equal(0, await page.GetByTestId("replace-form").CountAsync());
+            Assert.Equal(0, await page.Locator("input[type=file]").CountAsync());
+            Assert.Equal(0, await page.GetByTestId("own-copy-note").CountAsync());
+            Assert.Equal("差し替えは、経理と管理者だけができます。", await page.GetByTestId("replace-not-allowed").InnerTextAsync());
+
+            // 管理者には、差し替えの欄が出る。取引の年月日・金額・取引先は、今の版の値。開いたときの版は1
+            await page.SignOutAsync();
+            await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Admin);
+            await page.GotoAsync(documentPath);
+            await page.GetByTestId("replace-form").WaitForAsync();
+            Assert.Equal("2027-05-10", await page.GetByLabel("取引の年月日", new() { Exact = true }).InputValueAsync());
+            Assert.Equal("54000", await page.GetByLabel("金額(円)").InputValueAsync());
+            Assert.Equal(Counterparty, await page.GetByLabel("取引先", new() { Exact = true }).InputValueAsync());
+            Assert.Equal("", await page.GetByLabel("差し替えの理由(1行)").InputValueAsync());
+            Assert.Equal("200", await page.GetByLabel("差し替えの理由(1行)").GetAttributeAsync("maxlength"));
+            Assert.Equal("1", await page.GetByTestId("expected-version").InnerTextAsync());
+
+            // もう1人の管理者も、同じ書類(版1)を開いておく
+            await other.SignInAsync(fixture.OfficeUrl, SampleAccounts.Admin);
+            await other.GotoAsync(documentPath);
+            await other.GetByTestId("replace-form").WaitForAsync();
+
+            // 名前と種類を画像と偽った HTML は、中身で見分けて断る。版は増えない
+            await ChooseFileAsync(page, "scan.png", "image/png", Encoding.UTF8.GetBytes("<html><body><script>alert(1)</script></body></html>"));
+            await page.GetByLabel("差し替えの理由(1行)").FillAsync("得意先から、数量を直した注文書が届いたため");
+            await page.GetByRole(AriaRole.Button, new() { Name = "差し替える" }).ClickAsync();
+            Assert.Equal("PDFか画像(PNG・JPEG)を選んでください。", await page.GetByTestId("error").InnerTextAsync());
+            Assert.Equal(1, await page.GetByTestId("version-row").CountAsync());
+
+            // 画像(PNG)で差し替える。取引の年月日と金額も直す。同じ画面に、版2と理由が出る(版1も、そのまま残る)
+            await ChooseFileAsync(page, "chumonsho-0512.png", "image/png", Png);
+            await page.GetByLabel("取引の年月日", new() { Exact = true }).FillAsync("2027-05-12");
+            await page.GetByLabel("金額(円)").FillAsync("55000");
+            await page.GetByRole(AriaRole.Button, new() { Name = "差し替える" }).ClickAsync();
+            Assert.Equal("差し替えました(版2)。", await page.GetByTestId("notice").InnerTextAsync());
+            Assert.Equal(0, await page.GetByTestId("error").CountAsync());
+            Assert.Equal("2", await page.GetByTestId("latest-version").InnerTextAsync());
+            Assert.Equal("2027/05/12", await page.GetByTestId("transaction-date").InnerTextAsync());
+            Assert.Equal("55,000円", await page.GetByTestId("amount").InnerTextAsync());
+            var versions = page.GetByTestId("version-row");
+            Assert.Equal(["1", "2"], await versions.GetByTestId("version-number").AllInnerTextsAsync());
+            Assert.Equal(["2027/05/10", "2027/05/12"], await versions.GetByTestId("version-transaction-date").AllInnerTextsAsync());
+            Assert.Equal(["54,000円", "55,000円"], await versions.GetByTestId("version-amount").AllInnerTextsAsync());
+            Assert.Equal(["chumonsho-0510.pdf", "chumonsho-0512.png"], await versions.GetByTestId("version-file-name").AllInnerTextsAsync());
+            Assert.Equal(["事務(見本)", "管理者(見本)"], await versions.GetByTestId("version-stored-by").AllInnerTextsAsync());
+            Assert.Equal(
+                ["—", "得意先から、数量を直した注文書が届いたため"],
+                await versions.GetByTestId("version-reason").AllInnerTextsAsync());
+
+            // 差し替えの欄は、新しい版の値に戻る(理由は空)。開いたときの版は2
+            Assert.Equal("2", await page.GetByTestId("expected-version").InnerTextAsync());
+            Assert.Equal("55000", await page.GetByLabel("金額(円)").InputValueAsync());
+            Assert.Equal("", await page.GetByLabel("差し替えの理由(1行)").InputValueAsync());
+
+            // 版2のファイルは、中身で決めた種類(PNG)で開く。版1(PDF)も、そのまま開ける
+            var opened = await GetAsync(page, documentId, 2);
+            Assert.Equal("image/png", opened.Headers["content-type"]);
+            AssertNoSniffAndNoStore(opened);
+            Assert.Equal(("inline", "chumonsho-0512.png"), Disposition(opened));
+            Assert.Equal(Png, await opened.BodyAsync());
+            opened = await GetAsync(page, documentId, 1);
+            Assert.Equal("application/pdf", opened.Headers["content-type"]);
+            Assert.Equal(first, await opened.BodyAsync());
+
+            // 版1を開いたままの、もう1人の管理者が差し替えると、ぶつかったと出て、何も足さない。読み込み直すと、版2が出る
+            await ChooseFileAsync(other, "chumonsho-0513.pdf", "application/pdf", Pdf("注文書 5/13(見本)"));
+            await other.GetByLabel("差し替えの理由(1行)").FillAsync("得意先から、もう一度直した注文書が届いたため");
+            await other.GetByRole(AriaRole.Button, new() { Name = "差し替える" }).ClickAsync();
+            Assert.Equal(
+                "ほかの人が先に更新しました。画面を読み込み直して、もう一度試してください。",
+                await other.GetByTestId("error").InnerTextAsync());
+            await other.ReloadAsync();
+            await other.GetByTestId("replace-form").WaitForAsync();
+            Assert.Equal(["1", "2"], await other.GetByTestId("version-row").GetByTestId("version-number").AllInnerTextsAsync());
+            Assert.Equal("2", await other.GetByTestId("expected-version").InnerTextAsync());
+        });
+    }
+
     private Task<Guid> StoreAsync(string fileName, string contentType, byte[] content) =>
         fixture.StoreDocumentAsync(new StoredDocumentUpload(
             StoredDocumentType.OrderDocument, new DateOnly(2027, 5, 6), 32_400m, Counterparty, fileName, contentType, content));
+
+    /// <summary>差し替えの欄で、ファイルを選ぶ(名前と、ブラウザが言う種類も渡す)。読み終わって、選んだファイルの名前が出るまで待つ。</summary>
+    private static async Task ChooseFileAsync(IPage page, string fileName, string mimeType, byte[] content)
+    {
+        await page.GetByTestId("replace-file").SetInputFilesAsync(new FilePayload { Name = fileName, MimeType = mimeType, Buffer = content });
+        await page.GetByTestId("replace-file-info").Filter(new() { HasText = fileName }).WaitForAsync();
+    }
 
     private Task<IAPIResponse> GetAsync(IPage page, Guid documentId, int version) =>
         page.Context.APIRequest.GetAsync($"{fixture.OfficeUrl}/{FilePath(documentId, version)}");
