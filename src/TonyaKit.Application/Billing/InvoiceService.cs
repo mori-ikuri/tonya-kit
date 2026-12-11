@@ -39,6 +39,12 @@ public sealed class InvoiceService(
         queries.FindAsync(id, cancellationToken);
 
     /// <summary>
+    /// 請求書を取り消して出し直したら、出し直した請求書に入る売上(出し直しの確かめの欄に並べ、出し直すときに、そのまま渡す)。
+    /// </summary>
+    public Task<IReadOnlyList<UninvoicedSale>> ListReissueSalesAsync(Guid invoiceId, CancellationToken cancellationToken = default) =>
+        queries.ListReissueSalesAsync(invoiceId, cancellationToken);
+
+    /// <summary>
     /// 締めの請求書を出す。締めの日までの、まだ請求していない売上(前の期間の残りも含む)を、まとめて1枚にする。
     /// 画面で見ていた売上と、いまの売上が違えば、何も出さずに「ぶつかった」を返す。
     /// </summary>
@@ -174,6 +180,7 @@ public sealed class InvoiceService(
     /// 請求書を取り消して、出し直す(1つの作業のまとまりで。どちらも残る)。
     /// 出し直した請求書は、前の請求書を指し、締め請求なら同じ締めの日までの、都度請求なら同じ売上の、いまの中身で出す。
     /// 画面で読み出したあとに、ほかの人が取り消していたら、何も変えずに「ぶつかった」を返す。
+    /// 確かめの欄で見ていた売上と、いまの売上が違っても(確かめを開いたあとに、その期間の売上が立った)、「ぶつかった」を返す。
     /// </summary>
     public async Task<Result<InvoiceReissued>> ReissueAsync(
         InvoiceReissueRequest request, Actor actor, CancellationToken cancellationToken = default)
@@ -220,6 +227,12 @@ public sealed class InvoiceService(
             }
 
             sales = await unitOfWork.Sales.ListAsync(previous.Sales.Select(sale => sale.SaleId).ToList(), cancellationToken);
+        }
+
+        // 最初の発行と同じく、画面で見ていた売上のまま出す(請求書の版は、売上が立っても進まないので、売上も比べる)
+        if (!sales.Select(sale => sale.Id).ToHashSet().SetEquals(request.ExpectedSaleIds))
+        {
+            return ApplicationErrors.Conflict;
         }
 
         var now = clock.GetUtcNow();

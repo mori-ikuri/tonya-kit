@@ -224,6 +224,13 @@ internal sealed class TestApp : IAsyncDisposable
         return await Sales.ReverseAsync(new SaleReversalRequest(sale.Id, sale.SalesOrderVersion, requestLines), OfficeClerk);
     }
 
+    /// <summary>
+    /// 請求書の画面で「取り消して出し直す」の確かめを開いたときと同じ頼み方を作る:
+    /// 請求書を読み出したときの版と、確かめの欄に並ぶ売上(いま出し直したら、出し直した請求書に入る売上)。
+    /// </summary>
+    public async Task<InvoiceReissueRequest> ReissueRequestAsync(Guid invoiceId, RowVersion version) =>
+        new(invoiceId, version, (await Invoices.ListReissueSalesAsync(invoiceId)).Select(sale => sale.SaleId).ToList());
+
     /// <summary>入力の明細を1行作る(商品は、見本のコードで選ぶ)。</summary>
     public async Task<SalesOrderDraftLine> LineAsync(string productCode, int quantity) =>
         new((await ProductAsync(productCode)).Id, quantity);

@@ -157,6 +157,47 @@ internal sealed class InvoiceQueries(IDbContextFactory<TonyaKitDbContext> contex
             await HistoryOfAsync(db, invoice, cancellationToken));
     }
 
+    public async Task<IReadOnlyList<UninvoicedSale>> ListReissueSalesAsync(
+        Guid invoiceId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+
+        // 請求書の得意先・請求の形・締めの日は、発行したあとは変わらない(取り消しのほかは書き換えない)ので、
+        // 売上とは別の文で、先に読んでよい
+        var invoice = await db.Invoices.AsNoTracking()
+            .Where(candidate => candidate.Id == invoiceId)
+            .Select(candidate => new { candidate.CustomerId, candidate.BillingMethod, candidate.ClosingDate })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (invoice is null)
+        {
+            return [];
+        }
+
+        // 出し直し(InvoiceService.ReissueAsync)が入れる売上と、同じ選び方にする。
+        // 締め請求:同じ締めの日までの、この請求書のほかの(取り消していない)請求書に入っていない売上。
+        // 都度請求:この請求書に入れた売上
+        var included = invoice is { BillingMethod: BillingMethod.Closing, ClosingDate: { } closingDate }
+            ? db.Sales.AsNoTracking().Where(sale => sale.CustomerId == invoice.CustomerId
+                && sale.SalesDate <= closingDate
+                && !db.Invoices.Any(other => other.Id != invoiceId
+                    && other.Sales.Any(link => link.SaleId == sale.Id && !link.IsCancelled)))
+            : db.Sales.AsNoTracking().Where(sale => db.Invoices.Any(self => self.Id == invoiceId
+                && self.Sales.Any(link => link.SaleId == sale.Id)));
+        var sales = await (
+                from sale in included
+                join customer in db.Customers.AsNoTracking() on sale.CustomerId equals customer.Id
+                select new UninvoicedSale(
+                    sale.Id,
+                    sale.Number,
+                    sale.Kind,
+                    sale.SalesDate,
+                    sale.CustomerId,
+                    customer.Name,
+                    sale.Lines.Sum(line => line.Amount)))
+            .ToListAsync(cancellationToken);
+        return InOrder(sales);
+    }
+
     /// <summary>
     /// 出し直しの履歴。締め請求は、同じ得意先・同じ締めの日の請求書。都度請求は、同じ売上を入れた請求書。発行した順。
     /// </summary>

@@ -146,7 +146,7 @@ public sealed class InvoiceReadTests : IAsyncLifetime
         var opened = await _app.Invoices.FindAsync(first.Id);
 
         var reissued = await _app.Invoices.ReissueAsync(
-            new InvoiceReissueRequest(first.Id, opened!.Version), TestApp.OfficeClerk);
+            await _app.ReissueRequestAsync(first.Id, opened!.Version), TestApp.OfficeClerk);
 
         Assert.True(reissued.IsSuccess, reissued.Error?.Message);
         Assert.Equal(("IV-2601-0001", "IV-2601-0002"), (reissued.Value.Cancelled.Number, reissued.Value.Issued.Number));

@@ -183,7 +183,7 @@ public sealed class InvoiceCopyTests : IAsyncLifetime
         var opened = await _app.Invoices.FindAsync(first.Id);
 
         var reissued = await _app.Invoices.ReissueAsync(
-            new InvoiceReissueRequest(first.Id, opened!.Version), TestApp.OfficeClerk);
+            await _app.ReissueRequestAsync(first.Id, opened!.Version), TestApp.OfficeClerk);
 
         Assert.True(reissued.IsSuccess, reissued.Error?.Message);
         var cancelled = await _app.Invoices.FindAsync(first.Id);
@@ -381,11 +381,14 @@ public sealed class InvoiceCopyTests : IAsyncLifetime
             """;
     }
 
-    /// <summary>請求書の画面の「取り消して出し直す」と同じことをする:請求書を開き、その版のまま、取り消して出し直す。</summary>
+    /// <summary>
+    /// 請求書の画面の「取り消して出し直す」と同じことをする:請求書を開き、その版と、確かめの欄に並ぶ売上のまま、取り消して出し直す。
+    /// </summary>
     private async Task<InvoiceIssued> ReissueAsync(Guid invoiceId)
     {
         var opened = await _app.Invoices.FindAsync(invoiceId);
-        var reissued = await _app.Invoices.ReissueAsync(new InvoiceReissueRequest(invoiceId, opened!.Version), TestApp.OfficeClerk);
+        var reissued = await _app.Invoices.ReissueAsync(
+            await _app.ReissueRequestAsync(invoiceId, opened!.Version), TestApp.OfficeClerk);
         Assert.True(reissued.IsSuccess, reissued.Error?.Message);
         return reissued.Value.Issued;
     }

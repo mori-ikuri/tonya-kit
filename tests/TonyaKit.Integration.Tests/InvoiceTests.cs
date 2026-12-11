@@ -256,7 +256,7 @@ public sealed class InvoiceTests : IAsyncLifetime
         var opened = await _app.Invoices.FindAsync(first.Id);
 
         var reissued = await _app.Invoices.ReissueAsync(
-            new InvoiceReissueRequest(first.Id, opened!.Version), TestApp.OfficeClerk);
+            await _app.ReissueRequestAsync(first.Id, opened!.Version), TestApp.OfficeClerk);
 
         Assert.True(reissued.IsSuccess, reissued.Error?.Message);
         Assert.Equal(("IV-2601-0001", "IV-2601-0002"), (reissued.Value.Cancelled.Number, reissued.Value.Issued.Number));
@@ -306,7 +306,7 @@ public sealed class InvoiceTests : IAsyncLifetime
         var opened = await _app.Invoices.FindAsync(first.Id);
 
         var reissued = await _app.Invoices.ReissueAsync(
-            new InvoiceReissueRequest(first.Id, opened!.Version), TestApp.OfficeClerk);
+            await _app.ReissueRequestAsync(first.Id, opened!.Version), TestApp.OfficeClerk);
 
         Assert.True(reissued.IsSuccess, reissued.Error?.Message);
         var cancelled = await _app.Invoices.FindAsync(first.Id);
@@ -317,6 +317,90 @@ public sealed class InvoiceTests : IAsyncLifetime
         Assert.Equal(cancelled.TotalAmount, invoice.TotalAmount);
         Assert.Equal(["IV-2601-0001:Cancelled:", "IV-2601-0002:Issued:IV-2601-0001"], invoice.History.Select(DescribeHistory));
         Assert.Empty(await _app.Invoices.ListPerSaleTargetsAsync());
+    }
+
+    [Fact(DisplayName = "締めの請求書の出し直しの確かめには、出し直した請求書に入る売上(前の請求書の売上と、発行のあとに立った、その期間の売上)が並ぶ。確かめを開いたあとに、その期間の売上が立つと「ぶつかった」になり、何も変わらない。並べ直した売上で頼めば通り、新しい売上も入る")]
+    public async Task Closing_reissue_conflicts_with_a_sale_added_after_the_confirmation_opened()
+    {
+        // 1/5 に緑茶を出荷し、1/20 に締めの請求書を出す。そのあとで、緑茶の単価を赤黒で直す(赤と黒は、元の売上の日 1/5 に立つ)
+        var saleId = await _app.ShipNewAsync("C0001", ("P0001", 24));
+        AdvanceTo(January20);
+        var first = await IssueClosingAsync("C0001", January20);
+        Assert.True((await _app.ReverseAsync(saleId, ("P0001", 85m))).IsSuccess);
+        _app.Clock.Advance(TimeSpan.FromHours(1));
+
+        // 請求書を開き、出し直しの確かめを開く
+        var opened = await _app.Invoices.FindAsync(first.Id);
+        var confirmed = await _app.ReissueRequestAsync(first.Id, opened!.Version);
+        Assert.Equal(
+            ["SA-2601-0001:Shipment:2026-01-05:2148", "SA-2601-0002:Reversal:2026-01-05:-2148", "SA-2601-0003:Correction:2026-01-05:2040"],
+            (await _app.Invoices.ListReissueSalesAsync(first.Id)).Select(DescribeSale));
+
+        // 確かめを開いたあとに、ほかの人が、同じ期間(1/20 まで)の売上を立てる。請求書の版は進まない
+        await _app.ShipNewAsync("C0001", ("P0008", 24));
+        Assert.Equal(opened.Version, (await _app.Invoices.FindAsync(first.Id))!.Version);
+        var before = await InvoiceRowsAsync();
+
+        var stale = await _app.Invoices.ReissueAsync(confirmed, TestApp.OfficeClerk);
+
+        // 確かめで見ていた売上と違うので「ぶつかった」。取り消しも発行も、番号も写しも、何も変わらない
+        Assert.Equal(ApplicationErrors.Conflict, stale.Error);
+        Assert.Equal(before, await InvoiceRowsAsync());
+        Assert.Equal(["1"], await _app.QueryStringsAsync("SELECT count(*)::text FROM stored_documents"));
+        Assert.Equal(["Issue:IV-2601-0001"], await InvoiceAuditAsync());
+
+        // 確かめを開き直すと、立った売上も並ぶ。並べ直した売上で頼めば通り、出し直した請求書に入る
+        var reopened = await _app.ReissueRequestAsync(first.Id, opened.Version);
+        Assert.Equal(
+            ["SA-2601-0001", "SA-2601-0002", "SA-2601-0003", "SA-2601-0004"],
+            (await _app.Invoices.ListReissueSalesAsync(first.Id)).Select(sale => sale.Number));
+
+        var reissued = await _app.Invoices.ReissueAsync(reopened, TestApp.OfficeClerk);
+
+        Assert.True(reissued.IsSuccess, reissued.Error?.Message);
+        var invoice = await _app.Invoices.FindAsync(reissued.Value.Issued.Id);
+        Assert.Equal(
+            ["SA-2601-0001", "SA-2601-0002", "SA-2601-0003", "SA-2601-0004"],
+            invoice!.Lines.Select(line => line.SaleNumber));
+
+        // 締めの日のあとの売上は並ばない。取り消した請求書には、もう並ぶ売上が無い(どれも出し直した請求書に入っている)
+        AdvanceTo(January20.AddDays(1));
+        await _app.ShipNewAsync("C0001", ("P0001", 24));
+        Assert.Equal(
+            ["SA-2601-0001", "SA-2601-0002", "SA-2601-0003", "SA-2601-0004"],
+            (await _app.Invoices.ListReissueSalesAsync(invoice.Id)).Select(sale => sale.Number));
+        Assert.Empty(await _app.Invoices.ListReissueSalesAsync(first.Id));
+    }
+
+    [Fact(DisplayName = "都度請求の請求書の出し直しの確かめに並ぶのは、その請求書の売上(同じ1件)だけ。並ぶ売上と違う売上で頼むと「ぶつかった」になる")]
+    public async Task Per_sale_reissue_lists_only_its_own_sale()
+    {
+        var saleId = await _app.ShipNewAsync("C0003", ("P0001", 24));
+        var first = await IssuePerSaleAsync(saleId);
+        var otherSaleId = await _app.ShipNewAsync("C0003", ("P0008", 24));
+        var opened = await _app.Invoices.FindAsync(first.Id);
+
+        // 同じ得意先の、まだ請求していない売上は並ばない(都度請求は、売上1件につき1枚)
+        Assert.Equal([saleId], (await _app.Invoices.ListReissueSalesAsync(first.Id)).Select(sale => sale.SaleId));
+
+        var withOther = await _app.Invoices.ReissueAsync(
+            new InvoiceReissueRequest(first.Id, opened!.Version, [saleId, otherSaleId]), TestApp.OfficeClerk);
+        var withNone = await _app.Invoices.ReissueAsync(
+            new InvoiceReissueRequest(first.Id, opened.Version, []), TestApp.OfficeClerk);
+
+        Assert.Equal(ApplicationErrors.Conflict, withOther.Error);
+        Assert.Equal(ApplicationErrors.Conflict, withNone.Error);
+        Assert.Equal(["IV-2601-0001:Issued"], (await _app.Invoices.ListAsync()).Select(summary => $"{summary.Number}:{summary.Status}"));
+
+        var reissued = await _app.Invoices.ReissueAsync(
+            await _app.ReissueRequestAsync(first.Id, opened.Version), TestApp.OfficeClerk);
+
+        Assert.True(reissued.IsSuccess, reissued.Error?.Message);
+        Assert.Equal([saleId], (await _app.Invoices.FindAsync(reissued.Value.Issued.Id))!.Lines.Select(line => line.SaleId));
+        Assert.Equal([otherSaleId], (await _app.Invoices.ListPerSaleTargetsAsync()).Select(sale => sale.SaleId));
+
+        // 無い請求書には、並ぶ売上も無い
+        Assert.Empty(await _app.Invoices.ListReissueSalesAsync(Guid.NewGuid()));
     }
 
     [Fact(DisplayName = "請求書を取り消すと、入れていた売上は、まだ請求していない売上に戻り、次の番号で出せる(取り消した請求書と番号は残る)")]
@@ -447,7 +531,7 @@ public sealed class InvoiceTests : IAsyncLifetime
         var cancelAgain = await _app.Invoices.CancelAsync(
             new InvoiceCancelRequest(issued.Id, opened.Version), TestApp.OfficeClerk);
         var reissue = await _app.Invoices.ReissueAsync(
-            new InvoiceReissueRequest(issued.Id, opened.Version), TestApp.OfficeClerk);
+            await _app.ReissueRequestAsync(issued.Id, opened.Version), TestApp.OfficeClerk);
 
         Assert.Equal(ApplicationErrors.Conflict, cancelAgain.Error);
         Assert.Equal(ApplicationErrors.Conflict, reissue.Error);
@@ -458,7 +542,7 @@ public sealed class InvoiceTests : IAsyncLifetime
         var cancelCurrent = await _app.Invoices.CancelAsync(
             new InvoiceCancelRequest(issued.Id, current.Version), TestApp.OfficeClerk);
         var reissueCurrent = await _app.Invoices.ReissueAsync(
-            new InvoiceReissueRequest(issued.Id, current.Version), TestApp.OfficeClerk);
+            await _app.ReissueRequestAsync(issued.Id, current.Version), TestApp.OfficeClerk);
         Assert.Equal(BillingErrors.AlreadyCancelled, cancelCurrent.Error);
         Assert.Equal(BillingErrors.AlreadyCancelled, reissueCurrent.Error);
 
@@ -481,7 +565,7 @@ public sealed class InvoiceTests : IAsyncLifetime
         _app.Interruptions.BeforeNextSave(async () =>
         {
             var other = await _app.Invoices.ReissueAsync(
-                new InvoiceReissueRequest(issued.Id, opened!.Version), TestApp.OfficeClerk);
+                await _app.ReissueRequestAsync(issued.Id, opened!.Version), TestApp.OfficeClerk);
             Assert.True(other.IsSuccess, other.Error?.Message);
         });
 
@@ -694,6 +778,9 @@ public sealed class InvoiceTests : IAsyncLifetime
         + $"{line.Quantity}:{line.UnitPrice:0.00}:{line.Amount:0}:{line.TaxCategory}:{line.TaxPercent:0}");
 
     private static string DescribeHistory(InvoiceHistoryEntry entry) => $"{entry.Number}:{entry.Status}:{entry.ReplacesNumber}";
+
+    private static string DescribeSale(UninvoicedSale sale) => string.Create(
+        CultureInfo.InvariantCulture, $"{sale.Number}:{sale.Kind}:{sale.SalesDate:yyyy-MM-dd}:{sale.TotalAmount:0}");
 
     /// <summary>テストの時計を、日本時間のその日(時刻はそのまま)まで進める。</summary>
     private void AdvanceTo(DateOnly date)

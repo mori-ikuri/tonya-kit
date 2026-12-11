@@ -93,7 +93,20 @@ public sealed partial class S16Tests(ScenarioFixture fixture)
         await target.GetByRole(AriaRole.Link, new() { Name = invoiceNumber }).ClickAsync();
         await page.GetByTestId("invoice-number").Filter(new() { HasText = invoiceNumber }).WaitForAsync();
         await page.GetByRole(AriaRole.Button, new() { Name = "取り消して出し直す" }).ClickAsync();
-        await page.GetByTestId("reissue-confirmation").GetByRole(AriaRole.Button, new() { Name = "出し直す", Exact = true }).ClickAsync();
+
+        // 確かめの欄に、出し直した請求書に入る売上が並ぶ(前の請求書の1月の2件と、発行のあとに立った赤と黒)
+        var reissueConfirmation = page.GetByTestId("reissue-confirmation");
+        await reissueConfirmation.WaitForAsync();
+        Assert.Equal(
+            [
+                $"{january5} 出荷 2027/01/05 4,768円",
+                $"{january29} 出荷 2027/01/29 2,280円",
+                $"{reversal} 赤(取り消し) 2027/01/29 -2,280円",
+                $"{correction} 黒(正しい伝票) 2027/01/29 2,180円",
+            ],
+            await RowsAsync(reissueConfirmation.GetByTestId("reissue-sale")));
+        Assert.Contains("入れる売上は 4 件、合計 6,948円(税抜)です。", Normalize(await reissueConfirmation.InnerTextAsync()));
+        await reissueConfirmation.GetByRole(AriaRole.Button, new() { Name = "出し直す", Exact = true }).ClickAsync();
         var notice = page.GetByTestId("notice");
         await notice.WaitForAsync();
         var match = ReissuedNotice().Match(await notice.InnerTextAsync());

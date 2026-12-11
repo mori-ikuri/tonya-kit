@@ -213,7 +213,7 @@ else
         @if (confirming == Confirming.None)
         {
             <p class="d-flex flex-wrap gap-2">
-                <button type="button" class="btn btn-outline-primary" disabled="@busy" @onclick="() => confirming = Confirming.Reissue">
+                <button type="button" class="btn btn-outline-primary" disabled="@busy" @onclick="ConfirmReissueAsync">
                     取り消して出し直す
                 </button>
                 <button type="button" class="btn btn-outline-danger" disabled="@busy" @onclick="() => confirming = Confirming.Cancel">
@@ -223,11 +223,34 @@ else
         }
         else if (confirming == Confirming.Reissue)
         {
+            @* 確かめの欄に並べた売上を、そのまま入れる。出し直すまでの間に売上が変わったら、何も変えずに「ぶつかった」が返る *@
             <div class="alert alert-warning" data-testid="reissue-confirmation">
                 <p>
                     この請求書を取り消し、いまの中身で出し直します(@ReissueScope)。
+                    入れる売上は @reissueSales.Count 件、合計 @(DisplayFormat.Yen(reissueSales.Sum(sale => sale.TotalAmount)))(税抜)です。
                     取り消した請求書も、番号と中身を残します。出し直した請求書には、新しい番号が付きます。
                 </p>
+                <table class="table table-sm align-middle">
+                    <thead>
+                        <tr>
+                            <th>売上番号</th>
+                            <th>種類</th>
+                            <th>売上の日</th>
+                            <th class="text-end">金額(税抜)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var sale in reissueSales)
+                        {
+                            <tr data-testid="reissue-sale">
+                                <td>@sale.Number</td>
+                                <td>@DisplayFormat.Kind(sale.Kind)</td>
+                                <td>@DisplayFormat.Date(sale.SalesDate)</td>
+                                <td class="text-end">@DisplayFormat.Yen(sale.TotalAmount)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
                 <div class="d-flex gap-2">
                     <button type="button" class="btn btn-primary" disabled="@busy" @onclick="ReissueAsync">出し直す</button>
                     <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="() => confirming = Confirming.None">
@@ -261,6 +284,7 @@ else
 
 @code {
     private InvoiceDetail? detail;
+    private IReadOnlyList<UninvoicedSale> reissueSales = [];
     private bool loaded;
     private Guid? loadedId;
     private bool keepMessages;
@@ -319,8 +343,33 @@ else
     }
 
     /// <summary>
-    /// 取り消して出し直す。画面で読み出したときの版を付けて送る。
-    /// その後にほかの人が取り消していたら、「ぶつかった」が返り、何も変わらない。出し直したら、新しい請求書の場所へ移る。
+    /// 出し直しの確かめを開く。出し直した請求書に入る売上を読み、確かめの欄に並べる(開き直すと、いまの売上で並べ直す)。
+    /// </summary>
+    private async Task ConfirmReissueAsync()
+    {
+        if (busy || detail is null)
+        {
+            return;
+        }
+
+        busy = true;
+        notice = null;
+        error = null;
+        try
+        {
+            reissueSales = await Invoices.ListReissueSalesAsync(detail.Id);
+            confirming = Confirming.Reissue;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    /// <summary>
+    /// 取り消して出し直す。画面で読み出したときの版と、確かめの欄に並べた売上を付けて送る。
+    /// その後にほかの人が取り消していたら、また、その期間の売上が立っていたら、「ぶつかった」が返り、何も変わらない。
+    /// 出し直したら、新しい請求書の場所へ移る。
     /// </summary>
     private async Task ReissueAsync()
     {
@@ -335,8 +384,8 @@ else
         try
         {
             // だれが取り消して出し直したかを、監査の記録に残す
-            var result = await Invoices.ReissueAsync(
-                new InvoiceReissueRequest(detail.Id, detail.Version), (await AuthenticationState).User.ToActor());
+            var request = new InvoiceReissueRequest(detail.Id, detail.Version, reissueSales.Select(sale => sale.SaleId).ToList());
+            var result = await Invoices.ReissueAsync(request, (await AuthenticationState).User.ToActor());
             if (result.IsFailure)
             {
                 // 失敗したとき(ほかの人とぶつかったときも)は、理由を出すだけにする(自動では読み直さない)
