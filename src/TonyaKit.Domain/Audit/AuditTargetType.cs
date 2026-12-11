@@ -20,4 +20,7 @@ public enum AuditTargetType
 
     /// <summary>請求書。</summary>
     Invoice = 6,
+
+    /// <summary>入金(消込の行を含む)。</summary>
+    CustomerPayment = 7,
 }
