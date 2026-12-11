@@ -51,7 +51,8 @@ public sealed class InvoiceCopyTests : IAsyncLifetime
         // 取引先・金額・取引の年月日で探せる(電子取引データの保存の決まり)
         var found = await _app.Documents.SearchAsync(
             new StoredDocumentSearch(TransactionDateFrom: January20, TransactionDateTo: January20, AmountFrom: 7018m, AmountTo: 7018m, Counterparty: "東町"));
-        Assert.Equal([document.Id], found.Select(summary => summary.Id));
+        Assert.True(found.IsSuccess, found.Error?.Message);
+        Assert.Equal([document.Id], found.Value.Select(summary => summary.Id));
 
         // 保存は、監査の記録に「保存」として残る。請求書の発行の記録には、写しの書類の Id が残る
         await using var db = _app.CreateDbContext();

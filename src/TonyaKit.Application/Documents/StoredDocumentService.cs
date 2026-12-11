@@ -17,12 +17,26 @@ public sealed class StoredDocumentService(
     IFileStore fileStore,
     TimeProvider clock)
 {
-    /// <summary>条件に合う書類を探す(取引の年月日・金額・取引先。組み合わせられる)。</summary>
-    public Task<IReadOnlyList<StoredDocumentSummary>> SearchAsync(
+    /// <summary>
+    /// 条件に合う書類を探す(取引の年月日の範囲・金額の範囲・取引先・種類。組み合わせられる)。
+    /// 範囲の始まりが終わりより後なら、探さずに失敗を返す(何も当たらないのではなく、入力のまちがいとして知らせる)。
+    /// </summary>
+    public async Task<Result<IReadOnlyList<StoredDocumentSummary>>> SearchAsync(
         StoredDocumentSearch search, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(search);
-        return queries.SearchAsync(search, cancellationToken);
+
+        if (search is { TransactionDateFrom: { } dateFrom, TransactionDateTo: { } dateTo } && dateFrom > dateTo)
+        {
+            return ApplicationErrors.StoredDocumentSearchDateRangeReversed;
+        }
+
+        if (search is { AmountFrom: { } amountFrom, AmountTo: { } amountTo } && amountFrom > amountTo)
+        {
+            return ApplicationErrors.StoredDocumentSearchAmountRangeReversed;
+        }
+
+        return Result<IReadOnlyList<StoredDocumentSummary>>.Success(await queries.SearchAsync(search, cancellationToken));
     }
 
     /// <summary>書類と、版の履歴(古い順)。無ければ null。</summary>

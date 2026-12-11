@@ -59,6 +59,12 @@ public static class ApplicationErrors
     public static readonly Error StoredDocumentReplaceNotAllowed =
         new("stored_document.replace_not_allowed", "差し替えは、経理と管理者だけができます。");
 
+    public static readonly Error StoredDocumentSearchDateRangeReversed =
+        new("stored_document.search_date_range_reversed", "取引の年月日の範囲は、始まりの日を、終わりの日より後にはできません。");
+
+    public static readonly Error StoredDocumentSearchAmountRangeReversed =
+        new("stored_document.search_amount_range_reversed", "金額の範囲は、下限を、上限より大きくはできません。");
+
     public static readonly Error StoredDocumentOwnCopyNotReplaceable =
         new(
             "stored_document.own_copy_not_replaceable",

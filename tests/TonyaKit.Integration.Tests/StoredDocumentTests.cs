@@ -251,7 +251,7 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         Assert.Equal([null, "得意先から、日付を直した注文書が届いたため"], detail!.Versions.Select(version => version.ReplaceReason));
 
         // 探した結果(いちばん新しい版)にも出る
-        var found = Assert.Single(await Documents.SearchAsync(new StoredDocumentSearch()));
+        var found = Assert.Single(await SearchAsync(new StoredDocumentSearch()));
         Assert.Equal("得意先から、日付を直した注文書が届いたため", found.Latest.ReplaceReason);
 
         // DBの列にも、前後の空白を除いた理由が入る(版1は空)
@@ -361,7 +361,7 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         var failed = await Documents.StoreAsync(Upload(counterparty: "  "), TestApp.OfficeClerk);
 
         Assert.Equal(DocumentErrors.CounterpartyRequired, failed.Error);
-        Assert.Empty(await Documents.SearchAsync(new StoredDocumentSearch()));
+        Assert.Empty(await SearchAsync(new StoredDocumentSearch()));
         Assert.Empty(await AuditLogsAsync());
         Assert.Empty(StoredFiles());
     }
@@ -500,18 +500,63 @@ public sealed class StoredDocumentTests : IAsyncLifetime
     [InlineData("2027-01-01", "2027-02-28", 1, 9_000, "商店", "C")]
     [InlineData(null, null, null, null, null, "A,B,C,D")]
     [InlineData("2027-03-01", null, null, null, null, "")]
-    [InlineData("2027-01-31", "2027-01-01", null, null, null, "")]
+    [InlineData("2027-01-20", "2027-01-20", null, null, null, "B")]
+    [InlineData(null, null, 8_800, 8_800, null, "C")]
     public async Task Search_by_date_amount_and_counterparty(
         string? dateFrom, string? dateTo, int? amountFrom, int? amountTo, string? counterparty, string expected)
     {
         var samples = await StoreSearchSamplesAsync();
 
-        var found = await Documents.SearchAsync(new StoredDocumentSearch(
+        var found = await SearchAsync(new StoredDocumentSearch(
             Date(dateFrom), Date(dateTo), amountFrom, amountTo, counterparty));
 
         // 取引の年月日の順に出る
         var names = expected.Split(',', StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(names.Select(name => samples[name]), found.Select(document => document.Id));
+    }
+
+    [Theory(DisplayName = "書類の種類でも探せ、ほかの条件と組み合わせられる")]
+    [InlineData(StoredDocumentType.OrderDocument, null, null, null, "A,D")]
+    [InlineData(StoredDocumentType.SupplierInvoice, null, null, null, "B")]
+    [InlineData(StoredDocumentType.Invoice, null, null, null, "C")]
+    [InlineData(StoredDocumentType.DeliveryNote, null, null, null, "")]
+    [InlineData(StoredDocumentType.OrderDocument, "2027-01-01", "2027-01-31", null, "A")]
+    [InlineData(StoredDocumentType.OrderDocument, null, null, "架空商店", "A")]
+    [InlineData(StoredDocumentType.Invoice, null, null, "架空商店", "C")]
+    [InlineData(StoredDocumentType.SupplierInvoice, "2027-02-01", "2027-02-28", null, "")]
+    public async Task Search_by_document_type(
+        StoredDocumentType documentType, string? dateFrom, string? dateTo, string? counterparty, string expected)
+    {
+        var samples = await StoreSearchSamplesAsync();
+
+        var found = await SearchAsync(new StoredDocumentSearch(
+            Date(dateFrom), Date(dateTo), Counterparty: counterparty, DocumentType: documentType));
+
+        var names = expected.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(names.Select(name => samples[name]), found.Select(document => document.Id));
+        Assert.All(found, document => Assert.Equal(documentType, document.DocumentType));
+    }
+
+    [Theory(DisplayName = "範囲の始まりが終わりより後(取引の年月日・金額)なら、探さずに、入力のまちがいを返す(両方なら、取引の年月日のほう)")]
+    [InlineData("2027-01-31", "2027-01-01", null, null, "取引の年月日")]
+    [InlineData("2027-01-11", "2027-01-10", null, null, "取引の年月日")]
+    [InlineData(null, null, 10_000, 9_999, "金額")]
+    [InlineData(null, null, 0, -1, "金額")]
+    [InlineData("2027-01-31", "2027-01-01", 10_000, 9_999, "取引の年月日")]
+    public async Task Reversed_ranges_are_refused(
+        string? dateFrom, string? dateTo, int? amountFrom, int? amountTo, string reversed)
+    {
+        await StoreSearchSamplesAsync();
+
+        var refused = await Documents.SearchAsync(new StoredDocumentSearch(
+            Date(dateFrom), Date(dateTo), amountFrom, amountTo));
+
+        Assert.Equal(
+            reversed == "金額"
+                ? ApplicationErrors.StoredDocumentSearchAmountRangeReversed
+                : ApplicationErrors.StoredDocumentSearchDateRangeReversed,
+            refused.Error);
+        Assert.StartsWith($"{reversed}の範囲は、", refused.Error!.Message);
     }
 
     [Fact(DisplayName = "探すときは、それぞれの書類の、いちばん新しい版の項目と比べる")]
@@ -522,14 +567,14 @@ public sealed class StoredDocumentTests : IAsyncLifetime
             Replacement(saved.Id, expectedVersion: 1, amount: 30_000m), Accountant);
         Assert.True(replaced.IsSuccess, replaced.Error?.Message);
 
-        Assert.Empty(await Documents.SearchAsync(new StoredDocumentSearch(AmountFrom: 10_000m, AmountTo: 10_000m)));
-        var found = Assert.Single(await Documents.SearchAsync(new StoredDocumentSearch(AmountFrom: 30_000m, AmountTo: 30_000m)));
+        Assert.Empty(await SearchAsync(new StoredDocumentSearch(AmountFrom: 10_000m, AmountTo: 10_000m)));
+        var found = Assert.Single(await SearchAsync(new StoredDocumentSearch(AmountFrom: 30_000m, AmountTo: 30_000m)));
         Assert.Equal(saved.Id, found.Id);
         Assert.Equal(2, found.Latest.Version);
         Assert.Equal(30_000m, found.Latest.Amount);
 
         // 版が2つあっても、1つの書類として1回だけ出る
-        Assert.Single(await Documents.SearchAsync(new StoredDocumentSearch()));
+        Assert.Single(await SearchAsync(new StoredDocumentSearch()));
     }
 
     [Fact(DisplayName = "取引先の % と _ は、ふつうの文字として探す")]
@@ -538,9 +583,9 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         var percent = await StoreAsync(Upload(counterparty: "100%商店"));
         await StoreAsync(Upload(counterparty: "架空商店"));
 
-        var found = Assert.Single(await Documents.SearchAsync(new StoredDocumentSearch(Counterparty: "%")));
+        var found = Assert.Single(await SearchAsync(new StoredDocumentSearch(Counterparty: "%")));
         Assert.Equal(percent.Id, found.Id);
-        Assert.Empty(await Documents.SearchAsync(new StoredDocumentSearch(Counterparty: "_")));
+        Assert.Empty(await SearchAsync(new StoredDocumentSearch(Counterparty: "_")));
     }
 
     [Fact(DisplayName = "保存と差し替えが、監査の記録に、だれが・いつ・前と後つきで残る")]
@@ -660,13 +705,23 @@ public sealed class StoredDocumentTests : IAsyncLifetime
     /// </summary>
     private async Task<Dictionary<string, Guid>> StoreSearchSamplesAsync()
     {
-        // 保存の順と、取引の年月日の順を、わざと変えておく
+        // 保存の順と、取引の年月日の順を、わざと変えておく。種類は、注文書(A・D)・仕入先の請求書(B)・請求書(C)
         var d = await StoreAsync(Upload(transactionDate: new(2027, 2, 15), amount: 120_000m, counterparty: "そらいろ食品"));
-        var b = await StoreAsync(Upload(transactionDate: new(2027, 1, 20), amount: 55_000m, counterparty: "みなも物産"));
-        var c = await StoreAsync(Upload(transactionDate: new(2027, 2, 5), amount: 8_800m, counterparty: "架空商店 本店"));
+        var b = await StoreAsync(Upload(
+            StoredDocumentType.SupplierInvoice, transactionDate: new(2027, 1, 20), amount: 55_000m, counterparty: "みなも物産"));
+        var c = await StoreAsync(Upload(
+            StoredDocumentType.Invoice, transactionDate: new(2027, 2, 5), amount: 8_800m, counterparty: "架空商店 本店"));
         var a = await StoreAsync(Upload(transactionDate: new(2027, 1, 10), amount: 10_000m, counterparty: "架空商店"));
 
         return new Dictionary<string, Guid> { ["A"] = a.Id, ["B"] = b.Id, ["C"] = c.Id, ["D"] = d.Id };
+    }
+
+    /// <summary>探して、探せたこと(入力のまちがいでないこと)を確かめ、当たった書類を返す。</summary>
+    private async Task<IReadOnlyList<StoredDocumentSummary>> SearchAsync(StoredDocumentSearch search)
+    {
+        var found = await Documents.SearchAsync(search);
+        Assert.True(found.IsSuccess, found.Error?.Message);
+        return found.Value;
     }
 
     private async Task<StoredDocumentSaved> StoreAsync(StoredDocumentUpload upload)

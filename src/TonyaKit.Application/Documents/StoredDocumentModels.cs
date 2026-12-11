@@ -33,14 +33,15 @@ public sealed record StoredDocumentSaved(Guid Id, int Version);
 
 /// <summary>
 /// 書類を探す条件。どれも省ける。2つ以上を入れると、全部に合うものを探す。
-/// 範囲は、両端を含む。取引先は、名前の一部で探す。
+/// 範囲は、両端を含む(始まりが終わりより後の範囲は、探さずに断る)。取引先は、名前の一部で探す。種類は、その種類だけを探す。
 /// </summary>
 public sealed record StoredDocumentSearch(
     DateOnly? TransactionDateFrom = null,
     DateOnly? TransactionDateTo = null,
     decimal? AmountFrom = null,
     decimal? AmountTo = null,
-    string? Counterparty = null);
+    string? Counterparty = null,
+    StoredDocumentType? DocumentType = null);
 
 /// <summary>探した結果の1行。いちばん新しい版の中身を持つ。</summary>
 public sealed record StoredDocumentSummary(Guid Id, StoredDocumentType DocumentType, StoredDocumentVersionDetail Latest);
