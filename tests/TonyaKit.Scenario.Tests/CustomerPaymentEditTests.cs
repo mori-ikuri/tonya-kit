@@ -120,6 +120,55 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
         Assert.True(await RegisterButton(page).IsEnabledAsync());
     });
 
+    [Fact(DisplayName = "入金の登録の画面で、読み込みの途中に得意先を続けて選び直すと、前の得意先を読み終わったところでは「登録する」を押せず、最後に選んだ得意先を読み終わってから押せる")]
+    public Task Register_button_stays_disabled_until_the_last_customer_loads() => fixture.RunAsync("payment-edit-reselect", async page =>
+    {
+        await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
+        await OpenAsync(page);
+        await SelectCustomerAsync(page, "C0004 みなも北町マート");
+        Assert.True(await RegisterButton(page).IsEnabledAsync());
+
+        // 「登録する」が押せるようになるたびに、そのときに画面に出ている、読み終わった得意先(請求書の見出し。読み込みの途中は無い)を
+        // 書き留める(読み込みの途中に、ボタンだけ押せるようになっていないかを見る)
+        await page.EvaluateAsync(
+            """
+            () => {
+                window.tonyakitEnabledWith = [];
+                const button = [...document.querySelectorAll('button')].find(candidate => candidate.textContent.trim() === '登録する');
+                new MutationObserver(records => records
+                    .filter(record => record.oldValue !== null && !button.disabled)
+                    .forEach(() => window.tonyakitEnabledWith.push(
+                        document.querySelector('[data-testid=target-customer]')?.textContent ?? '(読み込みの途中)')))
+                    .observe(button, { attributeFilter: ['disabled'], attributeOldValue: true });
+            }
+            """);
+
+        // ブラウザの同じひと続きの処理で、C0005 を選び、続けて C0004 に選び直す。2回めの選び直しは、C0005 の読み込みの途中のサーバーに届く。
+        // C0005 を読み終わっても、まだ C0004 の読み込みの途中なので、押せないまま(前の得意先の中身では押せない)
+        await page.EvaluateAsync(
+            """
+            customers => {
+                const select = document.getElementById('payment-customer');
+                for (const customer of customers) {
+                    select.value = [...select.options].find(option => option.text === customer).value;
+                    select.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            }
+            """,
+            new[] { "C0005 居酒屋みなも浜", "C0004 みなも北町マート" });
+
+        // 押せるようになるのを待ち、最後に選んだ C0004 を読み終わったのを待つ
+        await page.WaitForFunctionAsync("() => window.tonyakitEnabledWith.length > 0");
+        await page.GetByTestId("target-customer").Filter(new() { HasText = "C0004 みなも北町マート" }).WaitForAsync();
+        Assert.True(await RegisterButton(page).IsEnabledAsync());
+
+        // 読み込みの途中には、一度も押せるようにならず、最後に押せるようになったのは、C0004 を読み終わったとき
+        // (ふつうは、その1回だけ。2回めの選び直しがサーバーに届く前に C0005 を読み終わったときは、C0005 のときも入る)
+        var enabledWith = await page.EvaluateAsync<string[]>("() => window.tonyakitEnabledWith");
+        Assert.DoesNotContain("(読み込みの途中)", enabledWith);
+        Assert.Equal("C0004 みなも北町マート", enabledWith[^1]);
+    });
+
     [Fact(DisplayName = "入金の登録の画面で、多く入った分は繰り越しとして記録され、次の入金の登録で、繰り越しの残りを使える(繰り越しを使う額の欄は、繰り越しの残りがあるときだけ出る)。足りない分の記録のしかたを選ばずに登録すると、理由が出て、何も登録されない")]
     public Task Excess_is_carried_forward_and_used_next_time() => fixture.RunAsync("payment-edit-carry-forward", async page =>
     {
