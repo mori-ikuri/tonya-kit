@@ -2,6 +2,7 @@ using TonyaKit.Application;
 using TonyaKit.Application.Auth;
 using TonyaKit.Domain.Auth;
 using TonyaKit.Infrastructure;
+using TonyaKit.Infrastructure.Auth;
 using TonyaKit.Infrastructure.SampleData;
 
 namespace TonyaKit.Integration.Tests;
@@ -10,6 +11,8 @@ namespace TonyaKit.Integration.Tests;
 /// ログインの入口(SignInService)。画面とログインのクッキーは、筋書きのテスト(SignInTests)で確かめる。
 /// ここでは、Identity に名前を渡す前の守り(長すぎる利用者名。docs/phase-1.md 1-4 の「1-3のレビューから」)を、入口をじかに呼んで確かめる。
 /// ランタイム 10.0.16 から、ASCII でない文字を含む、256 文字より長い名前は、Identity の名前の正規化で例外になる。
+/// 境目(前後の空白を除いて 256 文字ちょうど)の名前が Identity に渡ることは、倉庫の役だけを持つ 256 文字の名前の利用者で、
+/// 結果(このアプリを使えない)の違いで確かめる(1-4。確かめ役の指摘から)。
 /// </summary>
 public sealed class SignInServiceTests : IAsyncLifetime
 {
@@ -39,8 +42,24 @@ public sealed class SignInServiceTests : IAsyncLifetime
         Assert.Equal(ApplicationErrors.InvalidCredentials, result.Error);
     }
 
-    [Fact(DisplayName = "前後の空白を除いて 256 文字ちょうどの利用者名(境目)は、Identity に渡る。その利用者はいないので、同じ失敗になる")]
+    [Fact(DisplayName = "前後の空白を除いて 256 文字ちょうどの利用者名(境目)は、Identity に渡る:倉庫の役だけを持つ、256 文字の英字の名前の利用者が、正しいパスワードで事務のアプリに入ろうとすると、「利用者名かパスワードが違います。」ではなく「この利用者は、このアプリを使えません。」になる")]
     public async Task User_name_of_the_maximum_length_reaches_identity()
+    {
+        // 「このアプリを使えません」になるのは、Identity で利用者を見つけ、パスワードと役まで見たときだけ
+        // (Identity に渡す前に断ると、「利用者名かパスワードが違います。」になる)
+        var userName = new string('a', 256);
+        await CreateWarehouseUserAsync(userName);
+
+        foreach (var input in new[] { userName, " " + userName + " " })
+        {
+            var result = await SignIn.SignInAsync(input, SampleAccounts.Password, AppKind.Office);
+
+            Assert.Equal(ApplicationErrors.AppNotAllowed, result.Error);
+        }
+    }
+
+    [Fact(DisplayName = "ASCII でない文字の、前後の空白を除いて 256 文字ちょうどの利用者名も、例外にならない(ランタイムの名前の正規化が断るのは、256 文字より長い名前。その利用者はいないので、「利用者名かパスワードが違います。」になる)")]
+    public async Task Non_ascii_user_name_of_the_maximum_length_does_not_throw()
     {
         foreach (var userName in new[] { new string('あ', 256), " " + new string('あ', 256) + " " })
         {
@@ -59,5 +78,16 @@ public sealed class SignInServiceTests : IAsyncLifetime
 
         Assert.Equal(ApplicationErrors.AppNotAllowed, wrongApp.Error);
         Assert.Equal(ApplicationErrors.InvalidCredentials, wrongPassword.Error);
+    }
+
+    /// <summary>倉庫の役だけを持つ利用者を作る(パスワードは、見本の利用者と同じ)。</summary>
+    private async Task CreateWarehouseUserAsync(string userName)
+    {
+        var user = new AppUser { Id = Guid.CreateVersion7(), UserName = userName, DisplayName = "倉庫(長い名前)" };
+
+        var created = await _app.Users.CreateAsync(user, SampleAccounts.Password);
+        Assert.True(created.Succeeded, created.ToString());
+        var added = await _app.Users.AddToRoleAsync(user, UserRole.Warehouse);
+        Assert.True(added.Succeeded, added.ToString());
     }
 }
