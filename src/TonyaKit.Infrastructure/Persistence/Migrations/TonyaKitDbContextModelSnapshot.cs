@@ -542,6 +542,11 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(255)")
                         .HasColumnName("file_name");
 
+                    b.Property<string>("ReplaceReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("replace_reason");
+
                     b.Property<string>("Sha256")
                         .IsRequired()
                         .HasMaxLength(64)

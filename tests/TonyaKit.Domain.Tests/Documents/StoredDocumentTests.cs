@@ -2,9 +2,11 @@ using TonyaKit.Domain.Documents;
 
 namespace TonyaKit.Domain.Tests.Documents;
 
-/// <summary>保存した書類。差し替えは新しい版として足し、前の版は残す。消す操作は無い。</summary>
+/// <summary>保存した書類。差し替えは新しい版として足し、前の版は残す。差し替えた版は、差し替えの理由を持つ。消す操作は無い。</summary>
 public class StoredDocumentTests
 {
+    private const string Reason = "取引先から、金額を直した書類が届いたため";
+
     private static readonly DateTimeOffset StoredAt = new(2027, 1, 4, 0, 30, 0, TimeSpan.Zero);
 
     private static readonly string Sha256OfSample = new('a', StoredDocumentVersion.Sha256Length);
@@ -39,24 +41,67 @@ public class StoredDocumentTests
         Assert.Equal(1234, version.Size);
         Assert.Equal("事務(見本)", version.StoredByName);
         Assert.Equal(StoredAt, version.StoredAt);
+
+        // 版1は差し替えではないので、理由を持たない
+        Assert.Null(version.ReplaceReason);
     }
 
-    [Fact(DisplayName = "差し替えると、次の版が増え、前の版はそのまま残る")]
+    [Fact(DisplayName = "差し替えると、次の版が理由つきで増え、前の版はそのまま残る")]
     public void Replacing_adds_the_next_version_and_keeps_the_previous_ones()
     {
         var document = Store();
         var first = document.Latest;
 
-        var second = document.Replace(Guid.CreateVersion7(), Input() with { Amount = 12_000m });
-        var third = document.Replace(Guid.CreateVersion7(), Input() with { Amount = 13_000m });
+        var second = document.Replace(Guid.CreateVersion7(), Input() with { Amount = 12_000m }, Reason);
+        var third = document.Replace(Guid.CreateVersion7(), Input() with { Amount = 13_000m }, "もう一度、直した書類が届いたため");
 
         Assert.True(second.IsSuccess, second.Error?.Message);
         Assert.True(third.IsSuccess, third.Error?.Message);
         Assert.Equal([1, 2, 3], document.Versions.Select(version => version.Version));
         Assert.Equal([10_000m, 12_000m, 13_000m], document.Versions.Select(version => version.Amount));
+        Assert.Equal([null, Reason, "もう一度、直した書類が届いたため"], document.Versions.Select(version => version.ReplaceReason));
         Assert.Same(first, document.Versions[0]);
         Assert.Same(third.Value, document.Latest);
         Assert.All(document.Versions, version => Assert.Equal(document.Id, version.StoredDocumentId));
+    }
+
+    [Fact(DisplayName = "差し替えの理由は、前後の空白(と前後の改行)を除いて残す。除いたあとの200文字ちょうどは通る")]
+    public void Reason_is_trimmed_and_200_characters_are_accepted()
+    {
+        var document = Store();
+        var longest = new string('理', StoredDocumentVersion.ReplaceReasonMaxLength);
+
+        var replaced = document.Replace(Guid.CreateVersion7(), Input(), $" \t{longest}\u3000\r\n");
+
+        Assert.True(replaced.IsSuccess, replaced.Error?.Message);
+        Assert.Equal(longest, replaced.Value.ReplaceReason);
+    }
+
+    public static TheoryData<string, string?, Error> InvalidReasons => new()
+    {
+        { "理由が無い", null, DocumentErrors.ReplaceReasonRequired },
+        { "理由が空", "", DocumentErrors.ReplaceReasonRequired },
+        { "空白だけ(全角の空白とタブを含む)", " \u3000\t ", DocumentErrors.ReplaceReasonRequired },
+        { "改行だけ", "\r\n", DocumentErrors.ReplaceReasonRequired },
+        { "201文字", new string('理', StoredDocumentVersion.ReplaceReasonMaxLength + 1), DocumentErrors.ReplaceReasonTooLong },
+        { "前後の空白を除いても201文字", $" {new string('理', StoredDocumentVersion.ReplaceReasonMaxLength + 1)} ", DocumentErrors.ReplaceReasonTooLong },
+        { "途中に改行(LF)", "1行目\n2行目", DocumentErrors.ReplaceReasonHasLineBreak },
+        { "途中に改行(CR)", "1行目\r2行目", DocumentErrors.ReplaceReasonHasLineBreak },
+        { "途中に改行(CRLF)", "1行目\r\n2行目", DocumentErrors.ReplaceReasonHasLineBreak },
+        { "途中に行の区切り(U+2028)", "1行目\u20282行目", DocumentErrors.ReplaceReasonHasLineBreak },
+    };
+
+    [Theory(DisplayName = "差し替えの理由が無い・空白だけ・201文字以上・改行を含むと、理由つきの失敗になり、版は増えない")]
+    [MemberData(nameof(InvalidReasons))]
+    public void Invalid_reason_is_rejected(string because, string? reason, Error expected)
+    {
+        var document = Store();
+
+        var replaced = document.Replace(Guid.CreateVersion7(), Input(), reason);
+
+        Assert.True(replaced.IsFailure, because);
+        Assert.Equal(expected, replaced.Error);
+        Assert.Single(document.Versions);
     }
 
     [Theory(DisplayName = "自社の写し(請求書・納品書)を差し替えようとするのは、プログラムのまちがい(例外)。版は増えない")]
@@ -67,7 +112,7 @@ public class StoredDocumentTests
         var stored = StoredDocument.Store(Guid.CreateVersion7(), documentType, Guid.CreateVersion7(), Input());
         Assert.True(stored.IsSuccess, stored.Error?.Message);
 
-        Assert.Throws<InvalidOperationException>(() => stored.Value.Replace(Guid.CreateVersion7(), Input()));
+        Assert.Throws<InvalidOperationException>(() => stored.Value.Replace(Guid.CreateVersion7(), Input(), Reason));
         Assert.Single(stored.Value.Versions);
     }
 
@@ -76,7 +121,7 @@ public class StoredDocumentTests
     {
         var document = Store();
 
-        var replaced = document.Replace(Guid.CreateVersion7(), Input() with { CounterpartyName = "" });
+        var replaced = document.Replace(Guid.CreateVersion7(), Input() with { CounterpartyName = "" }, Reason);
 
         Assert.Equal(DocumentErrors.CounterpartyRequired, replaced.Error);
         Assert.Single(document.Versions);

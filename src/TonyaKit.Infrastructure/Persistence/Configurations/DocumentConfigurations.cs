@@ -46,6 +46,10 @@ internal sealed class StoredDocumentVersionConfiguration : IEntityTypeConfigurat
         builder.Property(version => version.Sha256).HasMaxLength(StoredDocumentVersion.Sha256Length).IsFixedLength();
         builder.Property(version => version.StoredByName).HasMaxLength(AuditLog.ActorNameMaxLength);
 
+        // 差し替えの理由(期1-4)。版1は空。版2からは必ずあるが、その決まりは Domain で確かめ、DBの CHECK にはしない
+        // (期1-4より前に差し替えた版は、理由が無い。前からある開発のDBでも、マイグレーションが止まらないように)
+        builder.Property(version => version.ReplaceReason).HasMaxLength(StoredDocumentVersion.ReplaceReasonMaxLength);
+
         builder.HasIndex(version => new { version.StoredDocumentId, version.Version })
             .IsUnique()
             .HasDatabaseName(VersionIndexName);

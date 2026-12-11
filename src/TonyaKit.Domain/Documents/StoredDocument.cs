@@ -39,7 +39,7 @@ public sealed class StoredDocument
             return DocumentErrors.InvalidDocumentType;
         }
 
-        var first = StoredDocumentVersion.Create(versionId, id, 1, input);
+        var first = StoredDocumentVersion.Create(versionId, id, 1, input, null);
         if (first.IsFailure)
         {
             return first.Error;
@@ -51,10 +51,11 @@ public sealed class StoredDocument
     }
 
     /// <summary>
-    /// 差し替える:いちばん新しい版の次の版を足す。前の版は、そのまま残る。
+    /// 差し替える:いちばん新しい版の次の版を、差し替えの理由(1行)といっしょに足す。前の版は、そのまま残る。
     /// 自社の写し(請求書・納品書)は差し替えない(<see cref="StoredDocumentPolicy"/>)。
     /// </summary>
-    public Result<StoredDocumentVersion> Replace(Guid versionId, StoredDocumentVersionInput input)
+    /// <param name="reason">差し替えの理由。前後の空白を除いて、1文字以上・200文字以下で、改行を含まないもの。</param>
+    public Result<StoredDocumentVersion> Replace(Guid versionId, StoredDocumentVersionInput input, string? reason)
     {
         // 自社の写しは、ユースケースが先に理由つきで断る。ここに来るのは、プログラムのまちがい
         if (!StoredDocumentPolicy.CanBeReplaced(DocumentType))
@@ -62,7 +63,7 @@ public sealed class StoredDocument
             throw new InvalidOperationException("自社の写し(請求書・納品書)は、差し替えません。");
         }
 
-        var next = StoredDocumentVersion.Create(versionId, Id, Latest.Version + 1, input);
+        var next = StoredDocumentVersion.Create(versionId, Id, Latest.Version + 1, input, reason);
         if (next.IsFailure)
         {
             return next.Error;

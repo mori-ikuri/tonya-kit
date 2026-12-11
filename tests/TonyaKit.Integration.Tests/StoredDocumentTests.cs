@@ -7,6 +7,7 @@ using Npgsql;
 using TonyaKit.Application;
 using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
+using TonyaKit.Domain;
 using TonyaKit.Domain.Audit;
 using TonyaKit.Domain.Auth;
 using TonyaKit.Domain.Documents;
@@ -22,6 +23,9 @@ namespace TonyaKit.Integration.Tests;
 /// </summary>
 public sealed class StoredDocumentTests : IAsyncLifetime
 {
+    /// <summary>差し替えの理由(見本)。差し替えるときは、理由を1行書く。</summary>
+    private const string Reason = "取引先から、金額を直した書類が届いたため";
+
     /// <summary>差し替えができる人(経理)。</summary>
     private static readonly Actor Accountant = new(Guid.CreateVersion7(), "経理(見本)", [UserRole.Accounting]);
 
@@ -144,8 +148,8 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         var secondDocument = await second.StoredDocuments.FindAsync(saved.Id);
         Assert.NotNull(firstDocument);
         Assert.NotNull(secondDocument);
-        Assert.True(firstDocument.Replace(Guid.CreateVersion7(), VersionInput("1人目の取引先")).IsSuccess);
-        Assert.True(secondDocument.Replace(Guid.CreateVersion7(), VersionInput("2人目の取引先")).IsSuccess);
+        Assert.True(firstDocument.Replace(Guid.CreateVersion7(), VersionInput("1人目の取引先"), Reason).IsSuccess);
+        Assert.True(secondDocument.Replace(Guid.CreateVersion7(), VersionInput("2人目の取引先"), Reason).IsSuccess);
 
         Assert.True((await first.SaveChangesAsync()).IsSuccess);
         var late = await second.SaveChangesAsync();
@@ -223,6 +227,98 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         Assert.Equal(ApplicationErrors.StoredDocumentOwnCopyNotReplaceable, refused.Error);
         Assert.Equal(before.Versions, (await Documents.FindAsync(copyId))!.Versions);
         await AssertNothingReplacedAsync(copyId);
+    }
+
+    [Fact(DisplayName = "差し替えの理由は、前後の空白を除いて、版といっしょに残る(DBの列 replace_reason)。版1の理由は空")]
+    public async Task Replace_reason_is_kept_with_the_version()
+    {
+        var saved = await StoreAsync(Upload());
+        _app.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        var replaced = await Documents.ReplaceAsync(
+            Replacement(saved.Id, expectedVersion: 1, reason: "  得意先から、日付を直した注文書が届いたため\u3000"), Admin);
+
+        Assert.True(replaced.IsSuccess, replaced.Error?.Message);
+        var detail = await Documents.FindAsync(saved.Id);
+        Assert.Equal([null, "得意先から、日付を直した注文書が届いたため"], detail!.Versions.Select(version => version.ReplaceReason));
+
+        // 探した結果(いちばん新しい版)にも出る
+        var found = Assert.Single(await Documents.SearchAsync(new StoredDocumentSearch()));
+        Assert.Equal("得意先から、日付を直した注文書が届いたため", found.Latest.ReplaceReason);
+
+        // DBの列にも、前後の空白を除いた理由が入る(版1は空)
+        Assert.Equal(
+            ["1 null", "2 得意先から、日付を直した注文書が届いたため"],
+            await _app.QueryStringsAsync(
+                "SELECT version::text || ' ' || coalesce(replace_reason, 'null') FROM stored_document_versions ORDER BY version"));
+    }
+
+    [Fact(DisplayName = "差し替えの理由は、200文字ちょうどまで残せる")]
+    public async Task Replace_reason_of_200_characters_is_kept()
+    {
+        var saved = await StoreAsync(Upload());
+        var longest = new string('理', StoredDocumentVersion.ReplaceReasonMaxLength);
+
+        var replaced = await Documents.ReplaceAsync(Replacement(saved.Id, expectedVersion: 1, reason: longest), Accountant);
+
+        Assert.True(replaced.IsSuccess, replaced.Error?.Message);
+        Assert.Equal(longest, (await Documents.FindAsync(saved.Id))!.Latest.ReplaceReason);
+    }
+
+    public static TheoryData<string, string?, Error> InvalidReasons => new()
+    {
+        { "理由が無い", null, DocumentErrors.ReplaceReasonRequired },
+        { "理由が空", "", DocumentErrors.ReplaceReasonRequired },
+        { "空白だけ", " \u3000 ", DocumentErrors.ReplaceReasonRequired },
+        { "201文字", new string('理', StoredDocumentVersion.ReplaceReasonMaxLength + 1), DocumentErrors.ReplaceReasonTooLong },
+        { "改行(LF)を含む", "日付を直した\n注文書が届いたため", DocumentErrors.ReplaceReasonHasLineBreak },
+        { "改行(CR)を含む", "日付を直した\r注文書が届いたため", DocumentErrors.ReplaceReasonHasLineBreak },
+    };
+
+    [Theory(DisplayName = "差し替えの理由が無い・空白だけ・201文字・改行を含むと、管理者でも断られ、何も足さない")]
+    [MemberData(nameof(InvalidReasons))]
+    public async Task Invalid_reason_is_rejected(string because, string? reason, Error expected)
+    {
+        var saved = await StoreAsync(Upload());
+
+        var refused = await Documents.ReplaceAsync(Replacement(saved.Id, expectedVersion: 1, reason: reason), Admin);
+
+        Assert.True(refused.IsFailure, because);
+        Assert.Equal(expected, refused.Error);
+        await AssertNothingReplacedAsync(saved.Id);
+    }
+
+    [Fact(DisplayName = "理由の無い版2(期1-4より前に差し替えたもの)があっても、読み出せて、次の差し替えもできる")]
+    public async Task Version_without_reason_from_before_still_works()
+    {
+        var saved = await StoreAsync(Upload());
+
+        // 期1-4より前の開発のDBで差し替えた版は、理由の列が空(DBは、理由の無い版を断らない)
+        await _app.ExecuteAsync(
+            $"""
+            INSERT INTO stored_document_versions (
+                id, stored_document_id, version, transaction_date, amount, counterparty_name, file_name, content_type,
+                sha256, size, stored_by_user_id, stored_by_name, stored_at)
+            SELECT gen_random_uuid(), stored_document_id, 2, transaction_date, 12000, counterparty_name, 'chumonsho-old.pdf',
+                content_type, sha256, size, stored_by_user_id, stored_by_name, stored_at + interval '1 minute'
+            FROM stored_document_versions
+            WHERE stored_document_id = '{saved.Id}' AND version = 1
+            """);
+        _app.Clock.Advance(TimeSpan.FromMinutes(2));
+
+        var detail = await Documents.FindAsync(saved.Id);
+        Assert.Equal([1, 2], detail!.Versions.Select(version => version.Version));
+        Assert.Null(detail.Latest.ReplaceReason);
+
+        var replaced = await Documents.ReplaceAsync(Replacement(saved.Id, expectedVersion: 2), Accountant);
+
+        Assert.True(replaced.IsSuccess, replaced.Error?.Message);
+        Assert.Equal(
+            [null, null, Reason],
+            (await Documents.FindAsync(saved.Id))!.Versions.Select(version => version.ReplaceReason));
+        var replace = (await AuditLogsAsync())[^1];
+        Assert.Equal(JsonValueKind.Null, Json(replace.Before).GetProperty("ReplaceReason").ValueKind);
+        Assert.Equal(Reason, Json(replace.After).GetProperty("ReplaceReason").GetString());
     }
 
     [Fact(DisplayName = "入力のまちがいでは、書類も、監査の記録も、ファイルも残さない")]
@@ -396,7 +492,9 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         Assert.Equal(1, stored.GetProperty("Version").GetInt32());
         Assert.Equal(10_000m, stored.GetProperty("Amount").GetDecimal());
         Assert.Equal(Sha256Hex(first), stored.GetProperty("Sha256").GetString());
+        Assert.Equal(JsonValueKind.Null, stored.GetProperty("ReplaceReason").ValueKind);
 
+        // 差し替えの理由は、後(新しい版)の中身に入る。前(版1)は、差し替えではないので空
         var replace = logs[1];
         Assert.Equal(AuditAction.Replace, replace.Action);
         Assert.Equal(TestApp.StartTime.AddMinutes(10), replace.OccurredAt);
@@ -405,9 +503,11 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         Assert.Equal(1, before.GetProperty("Version").GetInt32());
         Assert.Equal(10_000m, before.GetProperty("Amount").GetDecimal());
         Assert.Equal(Sha256Hex(first), before.GetProperty("Sha256").GetString());
+        Assert.Equal(JsonValueKind.Null, before.GetProperty("ReplaceReason").ValueKind);
         Assert.Equal(2, after.GetProperty("Version").GetInt32());
         Assert.Equal(11_000m, after.GetProperty("Amount").GetDecimal());
         Assert.Equal(Sha256Hex(second), after.GetProperty("Sha256").GetString());
+        Assert.Equal(Reason, after.GetProperty("ReplaceReason").GetString());
     }
 
     [Theory(DisplayName = "DBに直接つないでも、保存した書類と版は、書き換えられない・消せない")]
@@ -510,7 +610,8 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         int expectedVersion,
         decimal amount = 10_000m,
         string fileName = "chumonsho-2.pdf",
-        byte[]? content = null) => new(
+        byte[]? content = null,
+        string? reason = Reason) => new(
         documentId,
         expectedVersion,
         new DateOnly(2027, 1, 10),
@@ -518,7 +619,8 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         "架空商店",
         fileName,
         "application/pdf",
-        content ?? Content($"差し替えた書類 {Guid.NewGuid()}"));
+        content ?? Content($"差し替えた書類 {Guid.NewGuid()}"),
+        reason);
 
     /// <summary>ファイルの置き場所を通さずに、版の中身だけを作る(DBの守りを確かめるときに使う)。</summary>
     private static StoredDocumentVersionInput VersionInput(string counterparty)

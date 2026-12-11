@@ -4,7 +4,7 @@ namespace TonyaKit.Domain.Documents;
 
 /// <summary>
 /// 保存した書類の、1つの版。版ごとに、探すための項目(取引の年月日・金額・取引先)と、ファイルの情報を持つ。
-/// 差し替えると、新しい版が増える。前の版は、そのまま残る(書き換えない・消さない)。
+/// 差し替えると、新しい版が増える。前の版は、そのまま残る(書き換えない・消さない)。差し替えた版は、差し替えの理由も持つ。
 /// </summary>
 public sealed class StoredDocumentVersion
 {
@@ -23,6 +23,12 @@ public sealed class StoredDocumentVersion
     /// <summary>金額の上限(12桁)。</summary>
     public const decimal MaxAmount = 999_999_999_999m;
 
+    /// <summary>差し替えの理由の長さの上限(前後の空白を除いた長さ)。</summary>
+    public const int ReplaceReasonMaxLength = 200;
+
+    // 差し替えの理由で、改行とみなす文字(string.ReplaceLineEndings が改行とみなすもの:CR・LF・FF・NEL・LS・PS)
+    private const string LineBreakCharacters = "\r\n\f\u0085\u2028\u2029";
+
     // 保存の仕組みが読み出すときに使う
     private StoredDocumentVersion()
     {
@@ -33,7 +39,8 @@ public sealed class StoredDocumentVersion
         StoredByName = null!;
     }
 
-    private StoredDocumentVersion(Guid id, Guid storedDocumentId, int version, StoredDocumentVersionInput input)
+    private StoredDocumentVersion(
+        Guid id, Guid storedDocumentId, int version, StoredDocumentVersionInput input, string? replaceReason)
     {
         Id = id;
         StoredDocumentId = storedDocumentId;
@@ -48,6 +55,7 @@ public sealed class StoredDocumentVersion
         StoredByUserId = input.StoredByUserId;
         StoredByName = input.StoredByName;
         StoredAt = input.StoredAt.ToUniversalTime();
+        ReplaceReason = replaceReason;
     }
 
     public Guid Id { get; private set; }
@@ -86,16 +94,29 @@ public sealed class StoredDocumentVersion
     /// <summary>保存した時刻(UTC)。</summary>
     public DateTimeOffset StoredAt { get; private set; }
 
+    /// <summary>
+    /// 差し替えの理由(1行。前後の空白を除いたもの)。版1は差し替えではないので null、版2からは必ずある
+    /// (期1-4より前に差し替えた版だけは、理由が無い。DBは、理由の無い版も読めるように、空を許している)。
+    /// </summary>
+    public string? ReplaceReason { get; private set; }
+
     /// <summary>SHA-256 の16進(小文字64文字)か。</summary>
     public static bool IsSha256Hex(string? value) =>
         value is { Length: Sha256Length }
         && value.AsSpan().IndexOfAnyExcept("0123456789abcdef") < 0;
 
+    /// <param name="replaceReason">差し替えの理由。版1(初めての保存)は null を渡し、版2からは、使う人が書いた理由を渡す。</param>
     internal static Result<StoredDocumentVersion> Create(
-        Guid id, Guid storedDocumentId, int version, StoredDocumentVersionInput input)
+        Guid id, Guid storedDocumentId, int version, StoredDocumentVersionInput input, string? replaceReason)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentOutOfRangeException.ThrowIfLessThan(version, 1);
+
+        // 版1は差し替えではないので、理由を持たない。渡すのは、プログラムのまちがい
+        if (version == 1 && replaceReason is not null)
+        {
+            throw new ArgumentException("版1は差し替えではないので、差し替えの理由は渡せません。", nameof(replaceReason));
+        }
 
         // ハッシュ値と保存した人は、使う人が入れるものではなく、プログラムが入れるもの。まちがいは例外にする
         if (!IsSha256Hex(input.Sha256))
@@ -115,7 +136,43 @@ public sealed class StoredDocumentVersion
             return validated.Error;
         }
 
-        return new StoredDocumentVersion(id, storedDocumentId, version, input);
+        if (version == 1)
+        {
+            return new StoredDocumentVersion(id, storedDocumentId, version, input, null);
+        }
+
+        var reason = NormalizeReplaceReason(replaceReason);
+        if (reason.IsFailure)
+        {
+            return reason.Error;
+        }
+
+        return new StoredDocumentVersion(id, storedDocumentId, version, input, reason.Value);
+    }
+
+    /// <summary>
+    /// 差し替えの理由の決まり:前後の空白を除いて、1文字以上・200文字以下で、改行を含まない(1行)。
+    /// 通れば、前後の空白を除いた理由を返す(前後の改行も、空白として除く)。
+    /// </summary>
+    private static Result<string> NormalizeReplaceReason(string? replaceReason)
+    {
+        var reason = replaceReason?.Trim();
+        if (string.IsNullOrEmpty(reason))
+        {
+            return DocumentErrors.ReplaceReasonRequired;
+        }
+
+        if (reason.Length > ReplaceReasonMaxLength)
+        {
+            return DocumentErrors.ReplaceReasonTooLong;
+        }
+
+        if (reason.AsSpan().IndexOfAny(LineBreakCharacters) >= 0)
+        {
+            return DocumentErrors.ReplaceReasonHasLineBreak;
+        }
+
+        return reason;
     }
 
     private static Result Validate(StoredDocumentVersionInput input)

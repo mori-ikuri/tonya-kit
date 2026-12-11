@@ -35,4 +35,15 @@ public static class DocumentErrors
 
     public static readonly Error ContentTooLarge =
         new("stored_document.content_too_large", $"ファイルが大きすぎます({StoredDocumentVersion.MaxContentLength / 1024 / 1024}MBまで)。");
+
+    public static readonly Error ReplaceReasonRequired =
+        new("stored_document.replace_reason_required", "差し替えの理由を入れてください。");
+
+    public static readonly Error ReplaceReasonTooLong =
+        new(
+            "stored_document.replace_reason_too_long",
+            $"差し替えの理由は{StoredDocumentVersion.ReplaceReasonMaxLength}文字までです。");
+
+    public static readonly Error ReplaceReasonHasLineBreak =
+        new("stored_document.replace_reason_has_line_break", "差し替えの理由は、改行を入れずに1行で書いてください。");
 }

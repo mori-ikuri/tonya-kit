@@ -105,7 +105,8 @@ public sealed class StoredDocumentService(
                 replacement.Content.Length,
                 actor.UserId,
                 actor.Name,
-                now));
+                now),
+            replacement.Reason);
         if (replaced.IsFailure)
         {
             return replaced.Error;
@@ -113,6 +114,7 @@ public sealed class StoredDocumentService(
 
         await fileStore.SaveAsync(sha256, replacement.Content, cancellationToken);
 
+        // 差し替えの理由は、後(新しい版)の中身に入る。
         // 同じ時に、ほかの人も同じ版の次を足そうとしていたら、版の番号が重なるので、DBが断る(「ぶつかった」になる)
         unitOfWork.AuditLogs.Record(
             actor,
@@ -161,7 +163,7 @@ public sealed class StoredDocumentService(
 
 }
 
-/// <summary>監査の記録に残す、保存した書類の中身(1つの版)。</summary>
+/// <summary>監査の記録に残す、保存した書類の中身(1つの版)。ReplaceReason は、その版の差し替えの理由(版1は null)。</summary>
 internal sealed record StoredDocumentSnapshot(
     StoredDocumentType DocumentType,
     int Version,
@@ -171,7 +173,8 @@ internal sealed record StoredDocumentSnapshot(
     string FileName,
     string ContentType,
     string Sha256,
-    long Size)
+    long Size,
+    string? ReplaceReason)
 {
     public static StoredDocumentSnapshot Of(StoredDocument document, StoredDocumentVersion version) => new(
         document.DocumentType,
@@ -182,5 +185,6 @@ internal sealed record StoredDocumentSnapshot(
         version.FileName,
         version.ContentType,
         version.Sha256,
-        version.Size);
+        version.Size,
+        version.ReplaceReason);
 }
