@@ -34,10 +34,15 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
         var (openAmount, _, _) = await page.ReceivableOfAsync(fixture.OfficeUrl, Customer);
         Assert.Equal("3,218円", openAmount);
 
-        // はじめに、請求書の無い得意先(C0004)を選んで読み終え、入金額 5,000円を入れておく(登録を押せる)
+        // はじめに、請求書の無い得意先(C0004)を選んで読み終え、入金額 5,000円を入れておく(登録を押せる)。
+        // 消し込む請求書が無いので、差額(多い分の繰り越し)ではなく、請求書に当てない入金は登録できないことが出る
         await OpenAsync(page);
         await SelectCustomerAsync(page, "C0004 みなも北町マート");
         await page.GetByLabel("入金額").FillAsync("5000");
+        Assert.Equal(
+            "消し込む請求書がありません(請求書に当てない入金は、登録できません)。",
+            await page.GetByTestId("no-applications").InnerTextAsync());
+        Assert.Equal(0, await page.GetByTestId("difference").CountAsync());
         Assert.True(await RegisterButton(page).IsEnabledAsync());
 
         // 得意先を選び直すのと、登録を押すのを、ブラウザの同じひと続きの処理で行う。押し下げは、ボタンが押せなくなる前
@@ -128,6 +133,17 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
         Assert.Equal([first], await page.GetByTestId("open-invoice-number").AllInnerTextsAsync());
         Assert.Equal(0, await page.GetByLabel("繰り越しを使う額").CountAsync());
         await page.GetByLabel("入金額").FillAsync("4000");
+
+        // 「当てる」を外すと、消し込む請求書が無いので、差額(多い分の繰り越し)ではなく、登録できないことが出る。
+        // 押しても、理由が出て、何も登録されない。「当てる」に戻すと、差額が出る
+        var apply = page.GetByLabel("当てる", new() { Exact = true });
+        await apply.UncheckAsync();
+        await page.GetByTestId("no-applications").WaitForAsync();
+        Assert.Equal(0, await page.GetByTestId("difference").CountAsync());
+        await RegisterButton(page).ClickAsync();
+        Assert.Equal("消し込む請求書を、1つ以上選んでください。", await page.GetByTestId("error").InnerTextAsync());
+        Assert.EndsWith("/payments/new", page.Url);
+        await apply.CheckAsync();
 
         // 多い分 782円は、繰り越しとして記録する
         await page.GetByTestId("difference").Filter(new() { HasText = "多い分 782円" }).WaitForAsync();

@@ -132,7 +132,12 @@ else
             <dd class="col-sm-9" data-testid="received-total">@DisplayFormat.Yen(ReceivedTotal)</dd>
             <dt class="col-sm-3">差額</dt>
             <dd class="col-sm-9">
-                @if (Difference > 0)
+                @if (!HasApplications)
+                {
+                    @* 消込の行は1行以上(請求書に当てない入金は、登録すると断られる)。多い分を繰り越すとは出さない *@
+                    <span data-testid="no-applications">消し込む請求書がありません(請求書に当てない入金は、登録できません)。</span>
+                }
+                else if (Difference > 0)
                 {
                     <span data-testid="difference">足りない分 @DisplayFormat.Yen(Difference)</span>
                     <fieldset class="mt-1" data-testid="shortfall-kind">
@@ -206,6 +211,9 @@ else
 
     /// <summary>得意先を選んだあとの読み込みの途中か。</summary>
     private bool CustomerLoading => !customerChange.IsCompleted;
+
+    /// <summary>「当てる」にした請求書があるか(無ければ、消込の行が無いので、登録できない)。</summary>
+    private bool HasApplications => lines.Any(line => line.Apply);
 
     /// <summary>当てる額の合計(「当てる」にした請求書の分だけ)。</summary>
     private decimal AppliedTotal => lines.Where(line => line.Apply).Sum(line => line.Amount ?? 0m);
