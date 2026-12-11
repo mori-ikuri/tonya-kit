@@ -90,6 +90,30 @@ public sealed class SignInTests(ScenarioFixture fixture)
         Assert.Equal(0, await page.SignOutButton().CountAsync());
     });
 
+    [Fact(DisplayName = "長すぎる利用者名(ひらがな257文字・英字300文字)でも、3つのアプリのログインの画面は、エラーの画面にならず「利用者名かパスワードが違います。」を出す")]
+    public Task Too_long_user_name_shows_the_usual_message() => fixture.RunAsync("sign-in-too-long", async page =>
+    {
+        // ランタイム 10.0.16 から、ASCII でない文字を含む、256 文字より長い名前は、Identity の名前の正規化で例外になる。
+        // ログインの入口で、Identity に渡す前に断る。256 文字ちょうど(境目)は Identity に渡り、その利用者はいないので、同じ失敗になる
+        string[] userNames = [new string('あ', 257), new string('あ', 256), new string('a', 300)];
+        foreach (var baseUrl in new[] { fixture.OfficeUrl, fixture.WarehouseUrl, fixture.PortalUrl })
+        {
+            foreach (var userName in userNames)
+            {
+                await page.GotoAsync(baseUrl + "/login");
+                var response = await page.RunAndWaitForResponseAsync(
+                    () => page.SubmitSignInAsync(userName),
+                    response => response.Request.Method == "POST");
+
+                // エラーの画面(500)ではなく、ログインの画面に、いつもの失敗の文が出る
+                Assert.Equal(200, response.Status);
+                await page.Heading("ログイン").WaitForAsync();
+                await page.GetByText("利用者名かパスワードが違います。").WaitForAsync();
+                Assert.Equal(0, await page.SignOutButton().CountAsync());
+            }
+        }
+    });
+
     [Fact(DisplayName = "ログアウトすると、画面は見えなくなる")]
     public Task Signed_out_user_cannot_see_pages() => fixture.RunAsync("sign-out", async page =>
     {

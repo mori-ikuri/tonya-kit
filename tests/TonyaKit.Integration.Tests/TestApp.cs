@@ -39,7 +39,9 @@ internal sealed class TestApp : IAsyncDisposable
     private readonly ServiceProvider _provider;
     private readonly AsyncServiceScope _scope;
 
-    public TestApp(string environmentName = "Development")
+    /// <param name="environmentName">アプリの環境の名前(見本データは、開発の環境のときだけ入る)。</param>
+    /// <param name="configureServices">そのテストだけで足す登録(ログインの口など)。渡さなければ、何も足さない。</param>
+    public TestApp(string environmentName = "Development", Action<IServiceCollection>? configureServices = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -57,6 +59,8 @@ internal sealed class TestApp : IAsyncDisposable
 
         // テストのしかけ:アプリがDBに打った文を記録できるようにする(何も頼まなければ、そのまま動く)
         services.ConfigureDbContext<TonyaKitDbContext>(options => options.AddInterceptors(Sql), ServiceLifetime.Singleton);
+
+        configureServices?.Invoke(services);
 
         _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
         _scope = _provider.CreateAsyncScope();
