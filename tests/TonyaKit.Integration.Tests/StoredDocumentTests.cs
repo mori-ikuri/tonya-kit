@@ -5,8 +5,10 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using TonyaKit.Application;
+using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
 using TonyaKit.Domain.Audit;
+using TonyaKit.Domain.Auth;
 using TonyaKit.Domain.Documents;
 using TonyaKit.Infrastructure.Persistence;
 
@@ -15,9 +17,17 @@ namespace TonyaKit.Integration.Tests;
 /// <summary>
 /// 書類の保存(docs/phase-1.md 1-1 の手順6)。
 /// 版とハッシュ値・差し替え・探す口(取引の年月日・金額・取引先)・消せないこと・監査の記録。
+/// 差し替えは、経理と管理者だけで、自社の写し(請求書・納品書)は差し替えない(1-4 の受け入れの線5)。
+/// 保存は、事務のアプリに入れる役ならだれでもできるので、事務(TestApp.OfficeClerk)で保存する。
 /// </summary>
 public sealed class StoredDocumentTests : IAsyncLifetime
 {
+    /// <summary>差し替えができる人(経理)。</summary>
+    private static readonly Actor Accountant = new(Guid.CreateVersion7(), "経理(見本)", [UserRole.Accounting]);
+
+    /// <summary>差し替えができる人(管理者)。</summary>
+    private static readonly Actor Admin = new(Guid.CreateVersion7(), "管理者(見本)", [UserRole.Admin]);
+
     private readonly TestApp _app = new();
 
     private StoredDocumentService Documents => _app.Documents;
@@ -67,7 +77,7 @@ public sealed class StoredDocumentTests : IAsyncLifetime
 
         var replaced = await Documents.ReplaceAsync(
             Replacement(saved.Id, expectedVersion: 1, amount: 12_000m, fileName: "seikyusho-2.pdf", content: second),
-            TestApp.OfficeClerk);
+            Accountant);
 
         Assert.True(replaced.IsSuccess, replaced.Error?.Message);
         Assert.Equal(new StoredDocumentSaved(saved.Id, 2), replaced.Value);
@@ -77,17 +87,20 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         Assert.Equal(StoredDocumentType.SupplierInvoice, detail.DocumentType);
         Assert.Equal([1, 2], detail.Versions.Select(version => version.Version));
 
-        // 前の版は、そのまま
+        // 前の版は、そのまま(保存した人も、事務のまま)
         var previous = detail.Versions[0];
         Assert.Equal(10_000m, previous.Amount);
         Assert.Equal("chumonsho.pdf", previous.FileName);
         Assert.Equal(Sha256Hex(first), previous.Sha256);
         Assert.Equal(TestApp.StartTime, previous.StoredAt);
+        Assert.Equal((TestApp.OfficeClerk.UserId, TestApp.OfficeClerk.Name), (previous.StoredByUserId, previous.StoredByName));
 
+        // 新しい版の保存した人は、差し替えた人(経理)
         Assert.Equal(12_000m, detail.Latest.Amount);
         Assert.Equal("seikyusho-2.pdf", detail.Latest.FileName);
         Assert.Equal(Sha256Hex(second), detail.Latest.Sha256);
         Assert.Equal(TestApp.StartTime.AddHours(1), detail.Latest.StoredAt);
+        Assert.Equal((Accountant.UserId, Accountant.Name), (detail.Latest.StoredByUserId, detail.Latest.StoredByName));
 
         // どちらの版のファイルも開ける
         Assert.Equal(first, (await Documents.OpenAsync(saved.Id, 1)).Value.Content);
@@ -102,12 +115,12 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         // 監査の記録を、時刻の順に並べて確かめるので、保存と差し替えの時刻をずらす
         // (同じ時刻だと、並びが Id の乱数の部分で決まり、テストがゆらぐ)
         _app.Clock.Advance(TimeSpan.FromMinutes(1));
-        var replaced = await Documents.ReplaceAsync(Replacement(saved.Id, expectedVersion: 1), TestApp.OfficeClerk);
+        var replaced = await Documents.ReplaceAsync(Replacement(saved.Id, expectedVersion: 1), Accountant);
         Assert.True(replaced.IsSuccess, replaced.Error?.Message);
 
         // 版1を見ていた画面から、差し替えを頼む
         var stale = await Documents.ReplaceAsync(
-            Replacement(saved.Id, expectedVersion: 1, amount: 99_999m), TestApp.OfficeClerk);
+            Replacement(saved.Id, expectedVersion: 1, amount: 99_999m), Admin);
 
         Assert.Equal(ApplicationErrors.Conflict, stale.Error);
         var detail = await Documents.FindAsync(saved.Id);
@@ -143,6 +156,75 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         Assert.Equal("1人目の取引先", detail.Latest.CounterpartyName);
     }
 
+    [Theory(DisplayName = "差し替えは、経理と管理者ができる。新しい版の保存した人と、監査の記録の「だれが」は、差し替えた人")]
+    [InlineData(UserRole.Accounting)]
+    [InlineData(UserRole.Admin)]
+    public async Task Accounting_and_admin_may_replace(string role)
+    {
+        var saved = await StoreAsync(Upload());
+        var actor = new Actor(Guid.CreateVersion7(), "差し替える人(見本)", [role]);
+        _app.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        var replaced = await Documents.ReplaceAsync(Replacement(saved.Id, expectedVersion: 1), actor);
+
+        Assert.True(replaced.IsSuccess, replaced.Error?.Message);
+        var latest = (await Documents.FindAsync(saved.Id))!.Latest;
+        Assert.Equal((2, actor.UserId, actor.Name), (latest.Version, latest.StoredByUserId, latest.StoredByName));
+        var replace = (await AuditLogsAsync())[^1];
+        Assert.Equal((AuditAction.Replace, actor.UserId, actor.Name), (replace.Action, replace.ActorUserId, replace.ActorName));
+    }
+
+    [Theory(DisplayName = "経理と管理者のほかの役(事務・営業・倉庫・取引先)と、役の無い人は、差し替えを断られ、何も足さない")]
+    [InlineData(UserRole.Office)]
+    [InlineData(UserRole.Sales)]
+    [InlineData(UserRole.Warehouse)]
+    [InlineData(UserRole.Partner)]
+    [InlineData(null)]
+    public async Task Other_roles_may_not_replace(string? role)
+    {
+        var saved = await StoreAsync(Upload());
+        var actor = new Actor(Guid.CreateVersion7(), "見本の人", role is null ? [] : [role]);
+
+        var refused = await Documents.ReplaceAsync(Replacement(saved.Id, expectedVersion: 1), actor);
+
+        Assert.Equal(ApplicationErrors.StoredDocumentReplaceNotAllowed, refused.Error);
+        await AssertNothingReplacedAsync(saved.Id);
+    }
+
+    [Theory(DisplayName = "自社の写し(請求書・納品書)は、管理者でも経理でも差し替えを断られ、何も足さない")]
+    [InlineData(StoredDocumentType.Invoice, UserRole.Admin)]
+    [InlineData(StoredDocumentType.DeliveryNote, UserRole.Admin)]
+    [InlineData(StoredDocumentType.Invoice, UserRole.Accounting)]
+    [InlineData(StoredDocumentType.DeliveryNote, UserRole.Accounting)]
+    public async Task Own_copies_cannot_be_replaced(StoredDocumentType documentType, string role)
+    {
+        var saved = await StoreAsync(Upload(documentType));
+        var actor = new Actor(Guid.CreateVersion7(), "差し替える人(見本)", [role]);
+
+        var refused = await Documents.ReplaceAsync(Replacement(saved.Id, expectedVersion: 1), actor);
+
+        Assert.Equal(ApplicationErrors.StoredDocumentOwnCopyNotReplaceable, refused.Error);
+        await AssertNothingReplacedAsync(saved.Id);
+    }
+
+    [Fact(DisplayName = "請求書を出したときに入れた写しも、管理者は差し替えられない")]
+    public async Task Issued_invoice_copy_cannot_be_replaced()
+    {
+        // 得意先C(都度請求)に出荷して、その売上の請求書を出す(写しは、発行と同じ作業のまとまりで入る)
+        var saleId = await _app.ShipNewAsync("C0003", ("P0001", 24));
+        var issued = await _app.Invoices.IssuePerSaleAsync(new PerSaleInvoiceRequest(saleId), TestApp.OfficeClerk);
+        Assert.True(issued.IsSuccess, issued.Error?.Message);
+        var copyId = (await _app.Invoices.FindAsync(issued.Value.Id))!.CopyDocumentId;
+        var before = (await Documents.FindAsync(copyId))!;
+        Assert.Equal(StoredDocumentType.Invoice, before.DocumentType);
+
+        var refused = await Documents.ReplaceAsync(Replacement(copyId, expectedVersion: 1), Admin);
+
+        Assert.Equal(ApplicationErrors.StoredDocumentOwnCopyNotReplaceable, refused.Error);
+        Assert.Equal(before.Versions, (await Documents.FindAsync(copyId))!.Versions);
+        await AssertNothingReplacedAsync(copyId);
+    }
+
     [Fact(DisplayName = "入力のまちがいでは、書類も、監査の記録も、ファイルも残さない")]
     public async Task Invalid_input_leaves_nothing()
     {
@@ -160,7 +242,7 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         var saved = await StoreAsync(Upload());
 
         var failed = await Documents.ReplaceAsync(
-            Replacement(saved.Id, expectedVersion: 1, content: []), TestApp.OfficeClerk);
+            Replacement(saved.Id, expectedVersion: 1, content: []), Accountant);
 
         Assert.Equal(DocumentErrors.EmptyContent, failed.Error);
         Assert.Single((await Documents.FindAsync(saved.Id))!.Versions);
@@ -175,8 +257,13 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         Assert.Null(await Documents.FindAsync(missing));
         Assert.Equal(
             ApplicationErrors.StoredDocumentNotFound,
-            (await Documents.ReplaceAsync(Replacement(missing, expectedVersion: 1), TestApp.OfficeClerk)).Error);
+            (await Documents.ReplaceAsync(Replacement(missing, expectedVersion: 1), Accountant)).Error);
         Assert.Equal(ApplicationErrors.StoredDocumentNotFound, (await Documents.OpenAsync(missing, 1)).Error);
+
+        // 差し替えられない人には、書類があるかどうかより先に、役で断る
+        Assert.Equal(
+            ApplicationErrors.StoredDocumentReplaceNotAllowed,
+            (await Documents.ReplaceAsync(Replacement(missing, expectedVersion: 1), TestApp.OfficeClerk)).Error);
 
         var saved = await StoreAsync(Upload());
         Assert.Equal(ApplicationErrors.StoredDocumentNotFound, (await Documents.OpenAsync(saved.Id, 2)).Error);
@@ -251,7 +338,7 @@ public sealed class StoredDocumentTests : IAsyncLifetime
     {
         var saved = await StoreAsync(Upload(amount: 10_000m));
         var replaced = await Documents.ReplaceAsync(
-            Replacement(saved.Id, expectedVersion: 1, amount: 30_000m), TestApp.OfficeClerk);
+            Replacement(saved.Id, expectedVersion: 1, amount: 30_000m), Accountant);
         Assert.True(replaced.IsSuccess, replaced.Error?.Message);
 
         Assert.Empty(await Documents.SearchAsync(new StoredDocumentSearch(AmountFrom: 10_000m, AmountTo: 10_000m)));
@@ -283,7 +370,7 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         var saved = await StoreAsync(Upload(content: first));
         _app.Clock.Advance(TimeSpan.FromMinutes(10));
         var replaced = await Documents.ReplaceAsync(
-            Replacement(saved.Id, expectedVersion: 1, amount: 11_000m, content: second), TestApp.OfficeClerk);
+            Replacement(saved.Id, expectedVersion: 1, amount: 11_000m, content: second), Admin);
         Assert.True(replaced.IsSuccess, replaced.Error?.Message);
 
         var logs = await AuditLogsAsync();
@@ -293,9 +380,12 @@ public sealed class StoredDocumentTests : IAsyncLifetime
             Assert.Equal(AuditTargetType.StoredDocument, log.TargetType);
             Assert.Equal(saved.Id, log.TargetId);
             Assert.Null(log.TargetNumber);
-            Assert.Equal(TestApp.OfficeClerk.UserId, log.ActorUserId);
-            Assert.Equal(TestApp.OfficeClerk.Name, log.ActorName);
         });
+
+        // 保存したのは事務、差し替えたのは管理者
+        Assert.Equal(
+            [(TestApp.OfficeClerk.UserId, TestApp.OfficeClerk.Name), (Admin.UserId, Admin.Name)],
+            logs.Select(log => (log.ActorUserId, log.ActorName)));
 
         var store = logs[0];
         Assert.Equal(AuditAction.Store, store.Action);
@@ -458,6 +548,14 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         Directory.Exists(_app.FileStoreRoot)
             ? Directory.EnumerateFiles(_app.FileStoreRoot, "*", SearchOption.AllDirectories).ToList()
             : [];
+
+    /// <summary>断られた差し替えのあと:版は1つのまま、監査の記録は保存の1つだけ、置き場所のファイルも保存したときの1つだけ。</summary>
+    private async Task AssertNothingReplacedAsync(Guid documentId)
+    {
+        Assert.Equal([1], (await Documents.FindAsync(documentId))!.Versions.Select(version => version.Version));
+        Assert.Equal([AuditAction.Store], (await AuditLogsAsync()).Select(log => log.Action));
+        Assert.Single(StoredFiles());
+    }
 
     private async Task<List<AuditLog>> AuditLogsAsync()
     {

@@ -59,6 +59,18 @@ public class StoredDocumentTests
         Assert.All(document.Versions, version => Assert.Equal(document.Id, version.StoredDocumentId));
     }
 
+    [Theory(DisplayName = "自社の写し(請求書・納品書)を差し替えようとするのは、プログラムのまちがい(例外)。版は増えない")]
+    [InlineData(StoredDocumentType.Invoice)]
+    [InlineData(StoredDocumentType.DeliveryNote)]
+    public void Replacing_an_own_copy_is_a_programming_error(StoredDocumentType documentType)
+    {
+        var stored = StoredDocument.Store(Guid.CreateVersion7(), documentType, Guid.CreateVersion7(), Input());
+        Assert.True(stored.IsSuccess, stored.Error?.Message);
+
+        Assert.Throws<InvalidOperationException>(() => stored.Value.Replace(Guid.CreateVersion7(), Input()));
+        Assert.Single(stored.Value.Versions);
+    }
+
     [Fact(DisplayName = "差し替えの入力がまちがっていたら、版は増えない")]
     public void Invalid_replacement_adds_no_version()
     {

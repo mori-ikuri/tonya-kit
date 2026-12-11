@@ -55,4 +55,12 @@ public static class ApplicationErrors
 
     public static readonly Error StoredFileChanged =
         new("stored_document.file_changed", "書類のファイルが、保存したときと変わっています(ハッシュ値が合いません)。管理者に知らせてください。");
+
+    public static readonly Error StoredDocumentReplaceNotAllowed =
+        new("stored_document.replace_not_allowed", "差し替えは、経理と管理者だけができます。");
+
+    public static readonly Error StoredDocumentOwnCopyNotReplaceable =
+        new(
+            "stored_document.own_copy_not_replaceable",
+            "自社の写し(請求書・納品書)は差し替えません。直すときは、伝票を取り消して出し直します。");
 }

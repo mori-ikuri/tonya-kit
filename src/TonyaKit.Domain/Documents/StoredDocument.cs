@@ -50,9 +50,18 @@ public sealed class StoredDocument
         return document;
     }
 
-    /// <summary>差し替える:いちばん新しい版の次の版を足す。前の版は、そのまま残る。</summary>
+    /// <summary>
+    /// 差し替える:いちばん新しい版の次の版を足す。前の版は、そのまま残る。
+    /// 自社の写し(請求書・納品書)は差し替えない(<see cref="StoredDocumentPolicy"/>)。
+    /// </summary>
     public Result<StoredDocumentVersion> Replace(Guid versionId, StoredDocumentVersionInput input)
     {
+        // 自社の写しは、ユースケースが先に理由つきで断る。ここに来るのは、プログラムのまちがい
+        if (!StoredDocumentPolicy.CanBeReplaced(DocumentType))
+        {
+            throw new InvalidOperationException("自社の写し(請求書・納品書)は、差し替えません。");
+        }
+
         var next = StoredDocumentVersion.Create(versionId, Id, Latest.Version + 1, input);
         if (next.IsFailure)
         {

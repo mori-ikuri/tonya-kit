@@ -7,6 +7,8 @@ namespace TonyaKit.Application.Documents;
 
 /// <summary>
 /// 書類の保存のユースケース(電子取引データの保存)。保存・差し替え・探す・版の履歴・開く。消す操作は無い。
+/// 保存と、見る・探す・開くは、役を見ない(事務のアプリに入れる役ならだれでも。アプリに入れるかは、ログインと画面が確かめる)。
+/// 差し替えは、経理と管理者だけ(期1-4)。
 /// 保存と差し替えは、監査の記録といっしょに行う。画面は期1-4で作る。
 /// </summary>
 public sealed class StoredDocumentService(
@@ -54,6 +56,7 @@ public sealed class StoredDocumentService(
 
     /// <summary>
     /// 書類を差し替える:新しい版を足す。前の版は、そのまま残る。
+    /// 差し替えは、経理と管理者だけができる。自社の写し(請求書・納品書)は、だれも差し替えない(<see cref="StoredDocumentPolicy"/>)。
     /// 画面で見ていた版(replacement.ExpectedVersion)のあとに、ほかの人が差し替えていたら、何も足さずに「ぶつかった」を返す。
     /// </summary>
     public async Task<Result<StoredDocumentSaved>> ReplaceAsync(
@@ -62,11 +65,24 @@ public sealed class StoredDocumentService(
         ArgumentNullException.ThrowIfNull(replacement);
         ArgumentNullException.ThrowIfNull(actor);
 
+        // 画面でも、経理と管理者のほかには差し替えの欄を出さないが、ユースケースでも確かめる。
+        // 書類を読む前に確かめる(差し替えられない人には、書類があるかどうかも返さない)
+        if (!StoredDocumentPolicy.MayReplace(actor.Roles))
+        {
+            return ApplicationErrors.StoredDocumentReplaceNotAllowed;
+        }
+
         await using var unitOfWork = unitOfWorkFactory.Begin();
         var document = await unitOfWork.StoredDocuments.FindAsync(replacement.DocumentId, cancellationToken);
         if (document is null)
         {
             return ApplicationErrors.StoredDocumentNotFound;
+        }
+
+        // 自社の写しは、画面に差し替えの操作を出さないが、ここでも断る。読み込み直しても通らないので、版を比べる前に断る
+        if (!StoredDocumentPolicy.CanBeReplaced(document.DocumentType))
+        {
+            return ApplicationErrors.StoredDocumentOwnCopyNotReplaceable;
         }
 
         if (document.Latest.Version != replacement.ExpectedVersion)
