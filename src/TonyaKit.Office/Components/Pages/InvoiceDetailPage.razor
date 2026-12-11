@@ -84,6 +84,12 @@ else
         </dd>
     </dl>
 
+    @if (detail.ReplacesInvoiceNumber is { } replacedNumber)
+    {
+        @* 出し直した請求書には、写しに載せたのと同じ1行を出す(どの請求書を取り消して出し直したものか) *@
+        <p data-testid="reissue-note">この請求書は、@replacedNumber を取り消して出し直したものです。</p>
+    }
+
     <p class="fs-5">
         ご請求金額 <strong data-testid="invoice-total">@DisplayFormat.Yen(detail.TotalAmount)</strong>(税込)
     </p>

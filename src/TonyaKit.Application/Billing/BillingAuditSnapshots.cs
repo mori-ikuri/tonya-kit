@@ -24,6 +24,7 @@ internal sealed record InvoiceSnapshot(
     IReadOnlyList<InvoiceTaxSnapshot> TaxSummaries,
     IReadOnlyList<Guid> SaleIds,
     Guid? ReplacesInvoiceId,
+    string? ReplacesInvoiceNumber,
     Guid CopyDocumentId,
     DateTimeOffset? CancelledAt)
 {
@@ -46,6 +47,7 @@ internal sealed record InvoiceSnapshot(
             .ToList(),
         invoice.Sales.Select(sale => sale.SaleId).ToList(),
         invoice.ReplacesInvoiceId,
+        invoice.ReplacesInvoiceNumber,
         invoice.CopyDocumentId,
         invoice.CancelledAt);
 }

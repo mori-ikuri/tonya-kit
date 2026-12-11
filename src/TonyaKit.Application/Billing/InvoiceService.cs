@@ -229,7 +229,8 @@ public sealed class InvoiceService(
             return cancelled.Error;
         }
 
-        var issued = await IssueAsync(unitOfWork, actor, customer, period, sales, previous.Id, now, cancellationToken);
+        var issued = await IssueAsync(
+            unitOfWork, actor, customer, period, sales, new ReplacedInvoice(previous.Id, previous.Number), now, cancellationToken);
         if (issued.IsFailure)
         {
             return issued.Error;
@@ -279,6 +280,7 @@ public sealed class InvoiceService(
     /// <summary>
     /// 請求書を発行して、写しといっしょに、作業のまとまりに足す(保存は呼ぶ側)。
     /// 会社の設定・元の売上・商品・税率を読み、番号の行を進めて番号を採る。
+    /// 出し直しなら、取り消した前の請求書(Id と番号)を渡す(番号は、出し直した請求書に写して、写しに載る)。
     /// 発行が通らなければ、保存しないので、番号も進まない(写しのファイルだけが置かれることはある。どの版からも指されない)。
     /// </summary>
     private async Task<Result<Invoice>> IssueAsync(
@@ -287,7 +289,7 @@ public sealed class InvoiceService(
         Customer customer,
         ClosingPeriod? period,
         IReadOnlyList<Sale> sales,
-        Guid? replacesInvoiceId,
+        ReplacedInvoice? replaces,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -326,7 +328,7 @@ public sealed class InvoiceService(
                 dueDate,
                 settings.RoundingMode,
                 now,
-                replacesInvoiceId),
+                replaces),
             new InvoiceSource(sales, originals, products, taxRates));
         if (issued.IsFailure)
         {

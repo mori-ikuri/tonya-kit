@@ -536,6 +536,7 @@ public sealed class InvoiceTests : IAsyncLifetime
     [InlineData("UPDATE invoices SET status = 'Cancelled', cancelled_at = now(), due_date = due_date + 1", "発行した請求書は")]
     [InlineData("UPDATE invoices SET number = number", "発行した請求書は")]
     [InlineData("UPDATE invoices SET copy_document_id = NULL", "発行した請求書は")]
+    [InlineData("UPDATE invoices SET replaces_invoice_number = 'IV-2601-9999'", "発行した請求書は")]
     [InlineData("DELETE FROM invoices", "発行した請求書は")]
     [InlineData("TRUNCATE invoices CASCADE", "できません")]
     [InlineData("UPDATE invoice_lines SET amount = 0", "足すだけの表")]
@@ -589,6 +590,7 @@ public sealed class InvoiceTests : IAsyncLifetime
     [InlineData("税率ごとの合計を書き換える", "足すだけ")]
     [InlineData("入れた売上を外す", "取り消すほか")]
     [InlineData("写しを付け直す", "取り消すほか")]
+    [InlineData("前の請求書の番号を書き換える", "取り消すほか")]
     [InlineData("請求書を消す", "足すだけ")]
     public async Task Unit_of_work_refuses_to_change_issued_invoices(string change, string message)
     {
@@ -619,6 +621,9 @@ public sealed class InvoiceTests : IAsyncLifetime
                 break;
             case "写しを付け直す":
                 db.Entry(invoice).Property(entry => entry.CopyDocumentId).CurrentValue = Guid.CreateVersion7();
+                break;
+            case "前の請求書の番号を書き換える":
+                db.Entry(invoice).Property(entry => entry.ReplacesInvoiceNumber).CurrentValue = "IV-2601-9999";
                 break;
             default:
                 // 請求書を消すと、行と税率ごとの合計もいっしょに消える(足すだけの守りが先に止める)

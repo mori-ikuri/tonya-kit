@@ -338,6 +338,11 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("replaces_invoice_id");
 
+                    b.Property<string>("ReplacesInvoiceNumber")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("replaces_invoice_number");
+
                     b.Property<string>("RoundingMode")
                         .IsRequired()
                         .HasMaxLength(20)

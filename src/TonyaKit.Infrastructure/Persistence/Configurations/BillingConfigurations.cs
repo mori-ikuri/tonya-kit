@@ -21,11 +21,14 @@ internal sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
     /// <summary>同じ売上は、取り消していない2枚の請求書に入らない(DBの側の守り。docs/phase-1.md 1-3 の「始める前に決めること」の4つめの決定)。この一意の索引の名前。</summary>
     public const string ActiveSaleIndexName = "ix_invoice_sales_active_sale";
 
+    /// <summary>請求書の番号の長さ(取り消した前の請求書の番号を写す列も、同じ長さ)。</summary>
+    private const int NumberMaxLength = 20;
+
     public void Configure(EntityTypeBuilder<Invoice> builder)
     {
         builder.HasKey(invoice => invoice.Id);
         builder.Property(invoice => invoice.Id).ValueGeneratedNever();
-        builder.Property(invoice => invoice.Number).HasMaxLength(20);
+        builder.Property(invoice => invoice.Number).HasMaxLength(NumberMaxLength);
         builder.HasIndex(invoice => invoice.Number).IsUnique().HasDatabaseName(NumberIndexName);
         builder.Property(invoice => invoice.Status).HasConversion<string>().HasMaxLength(20);
         builder.Property(invoice => invoice.BillingMethod).HasConversion<string>().HasMaxLength(20);
@@ -65,6 +68,10 @@ internal sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
             .WithMany()
             .HasForeignKey(invoice => invoice.ReplacesInvoiceId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        // 出し直した請求書は、取り消した前の請求書の番号も写して持つ(写しに載せる。1-4)。
+        // 前からある出し直しの行は、埋めない(その写しにも載っていない)ので、空を許す
+        builder.Property(invoice => invoice.ReplacesInvoiceNumber).HasMaxLength(NumberMaxLength);
 
         // 写しは、書類の保存に入れた書類を指す(写し1つは、請求書1枚だけのもの。書類は消せないので、指す先は無くならない)。
         // どの請求書にも要る(列は必須で、既定の値は持たない。1-4)

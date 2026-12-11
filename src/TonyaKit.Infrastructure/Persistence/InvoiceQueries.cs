@@ -131,6 +131,7 @@ internal sealed class InvoiceQueries(IDbContextFactory<TonyaKitDbContext> contex
             invoice.BillingAddress,
             invoice.IssuedAt,
             invoice.CancelledAt,
+            invoice.ReplacesInvoiceNumber,
             invoice.CopyDocumentId,
             invoice.RoundingMode,
             invoice.Lines

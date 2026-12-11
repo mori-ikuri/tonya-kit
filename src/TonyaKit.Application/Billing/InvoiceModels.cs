@@ -52,6 +52,7 @@ public sealed record InvoiceSummary(
 
 /// <summary>
 /// 請求書の中身。Version は、取り消しと出し直しのときに、そのまま渡す(ぶつかりを見つけるため)。
+/// ReplacesInvoiceNumber は、出し直した請求書なら、取り消した前の請求書の番号(発行した時に写したもの。写しに載せた1行を、画面にも出す)。
 /// CopyDocumentId は、書類の保存に入れた写し(どの請求書にもある)。
 /// RoundingMode は、消費税額の端数処理(発行した時の会社の設定を写したもの)。
 /// </summary>
@@ -70,6 +71,7 @@ public sealed record InvoiceDetail(
     string? BillingAddress,
     DateTimeOffset IssuedAt,
     DateTimeOffset? CancelledAt,
+    string? ReplacesInvoiceNumber,
     Guid CopyDocumentId,
     RoundingMode RoundingMode,
     IReadOnlyList<InvoiceDetailLine> Lines,

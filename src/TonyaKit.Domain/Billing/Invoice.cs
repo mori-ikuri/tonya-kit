@@ -45,7 +45,8 @@ public sealed class Invoice
         BillingAddress = input.Recipient.BillingAddress;
         RoundingMode = input.RoundingMode;
         IssuedAt = input.IssuedAt;
-        ReplacesInvoiceId = input.ReplacesInvoiceId;
+        ReplacesInvoiceId = input.Replaces?.Id;
+        ReplacesInvoiceNumber = input.Replaces?.Number;
     }
 
     public Guid Id { get; private set; }
@@ -99,6 +100,13 @@ public sealed class Invoice
 
     /// <summary>出し直した請求書なら、取り消した前の請求書。</summary>
     public Guid? ReplacesInvoiceId { get; private set; }
+
+    /// <summary>
+    /// 出し直した請求書なら、取り消した前の請求書の番号(発行した時に写して持つ。発行した請求書は書き換えないため)。
+    /// 写しと画面に「この請求書は、IV-2701-0001 を取り消して出し直したものです」と載せる。
+    /// 期1-4 より前に出し直した請求書は、番号を写していないので null(写しにも載っていない。前の請求書は <see cref="ReplacesInvoiceId"/> で分かる)。
+    /// </summary>
+    public string? ReplacesInvoiceNumber { get; private set; }
 
     /// <summary>
     /// 写し(発行した時の請求書のファイル。書類の保存に、種類「請求書」で入れたもの)。発行と同じ作業のまとまりで、保存の前に付ける。
@@ -282,6 +290,11 @@ public sealed class Invoice
             throw new ArgumentException("同じ売上が、2回渡されています。", nameof(source));
         }
 
+        if (input.Replaces is { } replaced && (replaced.Id == Guid.Empty || string.IsNullOrWhiteSpace(replaced.Number)))
+        {
+            throw new ArgumentException("出し直しの、取り消した前の請求書は、Id と番号を渡します。", nameof(input));
+        }
+
         foreach (var sale in source.Sales)
         {
             if (sale.CustomerId != recipient.CustomerId)
@@ -299,7 +312,7 @@ public sealed class Invoice
 
 /// <summary>請求書を発行するときに渡すもの(発行する会社・宛名・日付・端数処理)。</summary>
 /// <param name="Period">締めの期間(締め請求だけ。都度請求は null)。</param>
-/// <param name="ReplacesInvoiceId">出し直しなら、取り消した前の請求書。</param>
+/// <param name="Replaces">出し直しなら、取り消した前の請求書(Id と番号)。</param>
 public sealed record InvoiceInput(
     InvoiceIssuer Issuer,
     InvoiceRecipient Recipient,
@@ -308,7 +321,10 @@ public sealed record InvoiceInput(
     DateOnly DueDate,
     RoundingMode RoundingMode,
     DateTimeOffset IssuedAt,
-    Guid? ReplacesInvoiceId = null);
+    ReplacedInvoice? Replaces = null);
+
+/// <summary>出し直しで取り消した、前の請求書(Id と番号)。番号は、出し直した請求書に写して、写しに載せる。</summary>
+public readonly record struct ReplacedInvoice(Guid Id, string Number);
 
 /// <summary>請求書を出す会社(発行した時の会社の設定を写す)。登録番号が無ければ、請求書は出せない。</summary>
 public sealed record InvoiceIssuer(string CompanyName, string? Address, string? Phone, string? RegistrationNumber);

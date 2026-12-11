@@ -103,6 +103,14 @@ public sealed partial class S16Tests(ScenarioFixture fixture)
         await page.GetByTestId("invoice-number").Filter(new() { HasText = reissuedNumber }).WaitForAsync();
 
         Assert.Equal("発行済み", await page.GetByTestId("invoice-status").InnerTextAsync());
+
+        // 出し直した請求書の画面と写しには、どの請求書を取り消して出し直したものかが1行出る
+        var reissueNote = $"この請求書は、{invoiceNumber} を取り消して出し直したものです。";
+        Assert.Equal(reissueNote, await page.GetByTestId("reissue-note").InnerTextAsync());
+        var copyPath = await page.GetByTestId("copy-link").GetAttributeAsync("href");
+        var copy = await page.Context.APIRequest.GetAsync($"{fixture.OfficeUrl}/{copyPath}");
+        Assert.Equal(200, copy.Status);
+        Assert.Contains($"<p>{reissueNote}</p>", await copy.TextAsync());
         Assert.Equal("2027/01/01〜2027/01/31", await page.GetByTestId("closing-period").InnerTextAsync());
         var reissuedLines = await RowsAsync(page.GetByTestId("invoice-line"));
         Assert.Equal(
@@ -129,6 +137,7 @@ public sealed partial class S16Tests(ScenarioFixture fixture)
         await page.GetByTestId("invoice-history").GetByRole(AriaRole.Link, new() { Name = invoiceNumber }).ClickAsync();
         await page.GetByTestId("invoice-number").Filter(new() { HasText = invoiceNumber }).WaitForAsync();
         Assert.StartsWith("取消", await page.GetByTestId("invoice-status").InnerTextAsync());
+        Assert.Equal(0, await page.GetByTestId("reissue-note").CountAsync());
         Assert.Equal(3, await page.GetByTestId("invoice-line").CountAsync());
         Assert.Equal("7,687円", await page.GetByTestId("invoice-total").InnerTextAsync());
         Assert.Equal(0, await page.GetByRole(AriaRole.Button, new() { Name = "取り消して出し直す" }).CountAsync());
