@@ -26,6 +26,7 @@ public sealed class MigrationTests : IAsyncLifetime
             "company_settings", "customers", "products", "sales_orders", "sales_order_lines", "shipments",
             "users", "roles", "user_roles", "tax_rates", "audit_logs", "stored_documents", "stored_document_versions",
             "ship_tos", "customer_prices", "warehouses", "locations", "stock_levels", "stock_movements",
+            "customer_product_aliases", "order_document_intakes",
         ];
         Assert.All(expected, table => Assert.Contains(table, tables));
     }

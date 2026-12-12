@@ -9,6 +9,7 @@ using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
 using TonyaKit.Application.Inventory;
 using TonyaKit.Application.MasterData;
+using TonyaKit.Application.OrderIntake;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Auth;
@@ -93,6 +94,9 @@ internal sealed class TestApp : IAsyncDisposable
     public MasterDataService MasterData => Get<MasterDataService>();
 
     public StoredDocumentService Documents => Get<StoredDocumentService>();
+
+    /// <summary>注文書の取り込み(取り込む・確定する)。</summary>
+    public OrderIntakeService OrderIntakes => Get<OrderIntakeService>();
 
     /// <summary>在庫を足す口(開発の道具の add-stock と同じもの)。</summary>
     public StockService Stock => Get<StockService>();

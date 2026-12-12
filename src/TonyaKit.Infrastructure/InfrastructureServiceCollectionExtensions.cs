@@ -150,6 +150,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<IStoredDocumentQueries, StoredDocumentQueries>();
         services.AddSingleton<IInvoiceQueries, InvoiceQueries>();
         services.AddSingleton<ICustomerPaymentQueries, CustomerPaymentQueries>();
+        services.AddSingleton<IOrderIntakeQueries, OrderIntakeQueries>();
         services.AddSingleton<IInvoiceRenderer, HtmlInvoiceRenderer>();
         services.AddSingleton<IDocumentNumberSequence, DocumentNumberSequence>();
         services.AddSingleton<IPartnerDirectory, PartnerDirectory>();

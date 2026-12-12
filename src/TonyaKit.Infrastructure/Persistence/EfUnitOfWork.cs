@@ -7,6 +7,7 @@ using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
 using TonyaKit.Application.Inventory;
 using TonyaKit.Application.MasterData;
+using TonyaKit.Application.OrderIntake;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Audit;
@@ -14,6 +15,7 @@ using TonyaKit.Domain.Billing;
 using TonyaKit.Domain.Documents;
 using TonyaKit.Domain.Inventory;
 using TonyaKit.Domain.MasterData;
+using TonyaKit.Domain.OrderIntake;
 using TonyaKit.Domain.Sales;
 using TonyaKit.Domain.Tax;
 using TonyaKit.Infrastructure.Persistence.Configurations;
@@ -37,6 +39,8 @@ internal sealed class EfUnitOfWork
         ICompanySettingsRepository,
         IStockRepository,
         IStoredDocumentRepository,
+        IOrderIntakeRepository,
+        ICustomerProductAliasRepository,
         IAuditLogRepository
 {
     /// <summary>足すだけの表の行。足すことはできるが、書き換えと削除はできない(DBのトリガーも断る)。</summary>
@@ -87,6 +91,10 @@ internal sealed class EfUnitOfWork
     public IStockRepository Stock => this;
 
     public IStoredDocumentRepository StoredDocuments => this;
+
+    public IOrderIntakeRepository OrderIntakes => this;
+
+    public ICustomerProductAliasRepository CustomerProductAliases => this;
 
     public IAuditLogRepository AuditLogs => this;
 
@@ -378,6 +386,60 @@ internal sealed class EfUnitOfWork
 
     void IStoredDocumentRepository.Add(StoredDocument document) => db.StoredDocuments.Add(document);
 
+    async Task<OrderDocumentIntake?> IOrderIntakeRepository.FindAsync(Guid id, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.OrderDocumentIntakes.SingleOrDefaultAsync(intake => intake.Id == id, cancellationToken);
+    }
+
+    void IOrderIntakeRepository.Add(OrderDocumentIntake intake) => db.OrderDocumentIntakes.Add(intake);
+
+    // 版の中身は、取り込みの行の xmin。確定すると、行が書き換わるので、版が進む
+    RowVersion IOrderIntakeRepository.VersionOf(OrderDocumentIntake intake) =>
+        new(db.Entry(intake).Property<uint>(ConfigurationExtensions.VersionPropertyName).CurrentValue);
+
+    // 得意先の名前で候補を引くとき、名前をそろえて比べるので(Domain の決まり)、全部の得意先を、コードと名前だけ読む
+    async Task<IReadOnlyList<IntakeCustomer>> IOrderIntakeRepository.ListCustomersAsync(CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Customers.AsNoTracking()
+            .OrderBy(customer => customer.Code)
+            .Select(customer => new IntakeCustomer(customer.Id, customer.Code, customer.Name))
+            .ToListAsync(cancellationToken);
+    }
+
+    async Task<IntakeCustomer?> IOrderIntakeRepository.FindCustomerAsync(Guid customerId, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Customers.AsNoTracking()
+            .Where(customer => customer.Id == customerId)
+            .Select(customer => new IntakeCustomer(customer.Id, customer.Code, customer.Name))
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
+    async Task<IReadOnlyList<IntakeProduct>> IOrderIntakeRepository.ListProductsAsync(
+        IReadOnlyCollection<string> codes, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.Products.AsNoTracking()
+            .Where(product => codes.Contains(product.Code) || ids.Contains(product.Id))
+            .OrderBy(product => product.Code)
+            .Select(product => new IntakeProduct(product.Id, product.Code, product.Name))
+            .ToListAsync(cancellationToken);
+    }
+
+    async Task<IReadOnlyList<CustomerProductAlias>> ICustomerProductAliasRepository.ListAsync(
+        Guid customerId, IReadOnlyCollection<string> writtenNames, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        return await db.CustomerProductAliases
+            .Where(alias => alias.CustomerId == customerId && writtenNames.Contains(alias.WrittenName))
+            .OrderBy(alias => alias.WrittenName)
+            .ToListAsync(cancellationToken);
+    }
+
+    void ICustomerProductAliasRepository.Add(CustomerProductAlias alias) => db.CustomerProductAliases.Add(alias);
+
     void IAuditLogRepository.Add(AuditLog log) => db.AuditLogs.Add(log);
 
     public async Task<Result> SaveChangesAsync(CancellationToken cancellationToken = default)
@@ -445,6 +507,12 @@ internal sealed class EfUnitOfWork
             when (IsUniqueViolationOf(exception, CustomerPaymentConfiguration.CustomerSequenceIndexName))
         {
             // 同じ得意先の入金を、ほかの人が先に登録していた(同じ連番になった。得意先ごとの連番は、DBの側でも1つの入金だけ)
+            return ApplicationErrors.Conflict;
+        }
+        catch (DbUpdateException exception)
+            when (IsUniqueViolationOf(exception, CustomerProductAliasConfiguration.WrittenNameIndexName))
+        {
+            // 同じ得意先の同じ書き方を、ほかの人が先に呼び名の表に覚えていた(別の注文書の確定。得意先ごとに、同じ書き方は1つだけ)
             return ApplicationErrors.Conflict;
         }
         catch (Exception exception) when (IsConcurrencyFailure(exception))

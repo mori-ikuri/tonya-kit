@@ -6,6 +6,7 @@ using TonyaKit.Domain.Billing;
 using TonyaKit.Domain.Documents;
 using TonyaKit.Domain.Inventory;
 using TonyaKit.Domain.MasterData;
+using TonyaKit.Domain.OrderIntake;
 using TonyaKit.Domain.Sales;
 using TonyaKit.Domain.Tax;
 using TonyaKit.Infrastructure.Auth;
@@ -35,6 +36,9 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
     public DbSet<Product> Products => Set<Product>();
 
     public DbSet<CustomerPrice> CustomerPrices => Set<CustomerPrice>();
+
+    /// <summary>呼び名の表(得意先の書き方 → 自社の商品)。</summary>
+    public DbSet<CustomerProductAlias> CustomerProductAliases => Set<CustomerProductAlias>();
 
     public DbSet<Warehouse> Warehouses => Set<Warehouse>();
 
@@ -68,6 +72,9 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
     public DbSet<StoredDocument> StoredDocuments => Set<StoredDocument>();
 
     public DbSet<StoredDocumentVersion> StoredDocumentVersions => Set<StoredDocumentVersion>();
+
+    /// <summary>注文書の取り込み(読み取りの結果・下書き・直した所は、jsonb の列)。</summary>
+    public DbSet<OrderDocumentIntake> OrderDocumentIntakes => Set<OrderDocumentIntake>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

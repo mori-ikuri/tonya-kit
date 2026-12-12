@@ -50,6 +50,9 @@ public static class ApplicationErrors
     public static readonly Error StoredDocumentNotFound =
         new("stored_document.not_found", "保存した書類が見つかりません。");
 
+    public static readonly Error OrderIntakeNotFound =
+        new("order_intake.not_found", "注文書の取り込みが見つかりません。");
+
     public static readonly Error StoredFileMissing =
         new("stored_document.file_missing", "書類のファイルが、置き場所に見つかりません。管理者に知らせてください。");
 

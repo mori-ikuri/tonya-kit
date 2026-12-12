@@ -4,6 +4,7 @@ using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
 using TonyaKit.Application.Inventory;
 using TonyaKit.Application.MasterData;
+using TonyaKit.Application.OrderIntake;
 using TonyaKit.Application.Sales;
 
 namespace TonyaKit.Application;
@@ -26,6 +27,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddScoped<StockService>();
         services.AddScoped<InvoiceService>();
         services.AddScoped<CustomerPaymentService>();
+        services.AddScoped<OrderIntakeService>();
 
         return services;
     }

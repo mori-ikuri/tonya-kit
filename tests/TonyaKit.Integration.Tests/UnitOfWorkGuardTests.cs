@@ -78,6 +78,11 @@ public sealed class UnitOfWorkGuardTests : IAsyncLifetime
             unitOfWork => unitOfWork.Stock.ListStockLevelsAsync(productId, Guid.Empty),
             unitOfWork => unitOfWork.Stock.ListAllocatableStockAsync([productId]),
             unitOfWork => unitOfWork.StoredDocuments.FindAsync(Guid.Empty),
+            unitOfWork => unitOfWork.OrderIntakes.FindAsync(Guid.Empty),
+            unitOfWork => unitOfWork.OrderIntakes.ListCustomersAsync(),
+            unitOfWork => unitOfWork.OrderIntakes.FindCustomerAsync(Guid.Empty),
+            unitOfWork => unitOfWork.OrderIntakes.ListProductsAsync(["P0001"], [productId]),
+            unitOfWork => unitOfWork.CustomerProductAliases.ListAsync(Guid.Empty, ["お茶 500ペット"]),
         ];
 
         foreach (var read in reads)
