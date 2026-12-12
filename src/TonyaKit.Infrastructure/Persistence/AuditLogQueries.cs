@@ -39,6 +39,7 @@ internal sealed class AuditLogQueries(IDbContextFactory<TonyaKitDbContext> conte
         }
 
         // だれがと対象の番号は、一部で探す(% や _ や \ も、ふつうの文字として探す。保存した書類の取引先と同じ書き方)。
+        // 英字の大文字と小文字は区別する(PostgreSQL の LIKE。保存した書類の取引先と同じ。画面の説明にも書いてある)。
         // 番号の無い記録(会社の設定・保存した書類)は、番号で探したときは当たらない
         if (!string.IsNullOrWhiteSpace(search.ActorName))
         {

@@ -102,12 +102,13 @@ public sealed class AuditLogSearchTests : IAsyncLifetime
         await AssertFoundAsync(new AuditLogSearch(ActorName: actorName), samples, expected);
     }
 
-    [Theory(DisplayName = "対象の番号は、番号の一部で探す(前後の空白は除く)。番号の無い記録(会社の設定・保存した書類)は、番号で探すと当たらない")]
+    [Theory(DisplayName = "対象の番号は、番号の一部で探す(前後の空白は除く。英字の大文字と小文字は区別する)。番号の無い記録(会社の設定・保存した書類)は、番号で探すと当たらない")]
     [InlineData("SO-3006", "SO-0002,SO-0001")]
     [InlineData("0001", "IV-0001,SO-0001")]
     [InlineData(" IV-3006-0001 ", "IV-0001")]
     [InlineData("3006", "注文書,IV-0001,SO-0002,SO-0001")]
     [InlineData(".pdf", "注文書")]
+    [InlineData(".PDF", "")]
     [InlineData("so-3006", "")]
     [InlineData("SO-3006-0003", "")]
     [InlineData(null, "設定,注文書,IV-0001,SO-0002,SO-0001")]
