@@ -112,24 +112,21 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
         await SelectCustomerAsync(page, "C0004 みなも北町マート");
         Assert.True(await RegisterButton(page).IsEnabledAsync());
 
-        // 読み込みは短いので、終わってから見ても分からない。選び直す前から、押せなくなったボタンを書き留めておく
-        await page.EvaluateAsync(
-            """
-            () => {
-                window.tonyakitDisabledButtons = [];
-                const observer = new MutationObserver(records => records
-                    .filter(record => record.oldValue === null)
-                    .forEach(record => window.tonyakitDisabledButtons.push(record.target.textContent.trim())));
-                document.querySelectorAll('button').forEach(button =>
-                    observer.observe(button, { attributeFilter: ['disabled'], attributeOldValue: true }));
-            }
-            """);
-        await SelectCustomerAsync(page, "C0005 居酒屋みなも浜");
+        // 画面は、得意先を選んだ処理(請求書と最後の入金の連番の読み込み)がその場で終わらなかったときだけ、終わる前に一度描いて、押せない形を出す。
+        // 読み込みは短く、DBの返事がもう届いているとその場で終わり、押せない形を一度も出さない(待つものが無いので、それでよい)。
+        // 押せなくなったボタンを書き留める形では、そのために時間しだいで落ちた(負荷をかけると、多くの回でその場で終わった)。
+        // そこで、読み込みがはじめに読む入金の表に鍵をかけておき、得意先を選び直して、読み込みが鍵を待ち始めたのを見届けてから、
+        // 押せない形がブラウザに届くのを待つ(鍵の間は、読み込みが終わらないので、時間に頼らずに、読み込みの途中を見られる)
+        await using (var payments = await fixture.LockTableAsync("customer_payments"))
+        {
+            await page.GetByLabel("得意先").SelectOptionAsync(new SelectOptionValue { Label = "C0005 居酒屋みなも浜" });
+            await payments.WaitUntilBlockingAsync();
+            await page.GetByRole(AriaRole.Button, new() { Name = "登録する", Disabled = true }).WaitForAsync();
+        }
 
-        var disabled = await page.EvaluateAsync<string[]>("() => window.tonyakitDisabledButtons");
-        Assert.Contains("登録する", disabled);
-
-        // 読み終わったら、また押せる
+        // 鍵を放すと、読み終わって、請求書の見出しに、選び直した得意先が出る。そのときには、また押せる
+        // (見出しが出るのと、押せるに戻るのは、同じ描き直し)
+        await page.GetByTestId("target-customer").Filter(new() { HasText = "C0005 居酒屋みなも浜" }).WaitForAsync();
         Assert.True(await RegisterButton(page).IsEnabledAsync());
     });
 
@@ -141,8 +138,11 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
         await SelectCustomerAsync(page, "C0004 みなも北町マート");
         Assert.True(await RegisterButton(page).IsEnabledAsync());
 
+        // 入金額を入れておく(あとで、サーバーが選び直しを扱い終えたことを見る印に使う。入金額は、押せるかどうかに関わらない)
+        await page.GetByLabel("入金額").FillAsync("5000");
+
         // 「登録する」が押せるようになるたびに、そのときに画面に出ている、読み終わった得意先(請求書の見出し。読み込みの途中は無い)を
-        // 書き留める(読み込みの途中に、ボタンだけ押せるようになっていないかを見る)
+        // 書き留める(読み込みの途中や、前の得意先の中身のときに、押せるようになっていないかを見る)
         await page.EvaluateAsync(
             """
             () => {
@@ -156,30 +156,44 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
             }
             """);
 
-        // ブラウザの同じひと続きの処理で、C0005 を選び、続けて C0004 に選び直す。2回めの選び直しは、C0005 の読み込みの途中のサーバーに届く。
-        // C0005 を読み終わっても、まだ C0004 の読み込みの途中なので、押せないまま(前の得意先の中身では押せない)
-        await page.EvaluateAsync(
-            """
-            customers => {
-                const select = document.getElementById('payment-customer');
-                for (const customer of customers) {
-                    select.value = [...select.options].find(option => option.text === customer).value;
-                    select.dispatchEvent(new Event('change', { bubbles: true }));
+        // ブラウザの同じひと続きの処理で、C0005 を選び、続けて C0004 に選び直す。2回めの選び直しは、C0005 の読み込みの途中に扱わせたいが、
+        // 読み込みは短く、DBの返事がもう届いているとその場で終わるので、鍵が無いと、扱う前に C0005 を読み終わることがある
+        // (そのときは、押せない形が一度も出なかったり、押せるに変わった記録が C0005 のときだけになったりして、時間しだいで落ちた)。
+        // そこで、読み込みがはじめに読む入金の表に鍵をかけておき、C0005 の読み込みが鍵を待ち始め、2回めの選び直しをサーバーが扱ったのを
+        // 見届けてから、鍵を放す。扱ったことは画面に出ない(読み込みの途中は「読み込み中…」のまま)ので、印を使う:
+        // 同じひと続きの処理で、続けて入金額の欄に、ブラウザは数として受け付けるが、サーバーは額として読めない値(1e3。指数を使う書き方)を送る。
+        // 画面は、読めない値を受け取ると、欄を前の額(5000)に描き直す。サーバーは、届いた出来事を、届いた順に1つずつ扱うので、
+        // 欄が 5000 に戻ったら、その前に送った2回の選び直しも扱い終えている
+        await using (var payments = await fixture.LockTableAsync("customer_payments"))
+        {
+            await page.EvaluateAsync(
+                """
+                customers => {
+                    const select = document.getElementById('payment-customer');
+                    for (const customer of customers) {
+                        select.value = [...select.options].find(option => option.text === customer).value;
+                        select.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                    const amount = document.getElementById('payment-received-amount');
+                    amount.value = '1e3';
+                    amount.dispatchEvent(new Event('input', { bubbles: true }));
                 }
-            }
-            """,
-            new[] { "C0005 居酒屋みなも浜", "C0004 みなも北町マート" });
+                """,
+                new[] { "C0005 居酒屋みなも浜", "C0004 みなも北町マート" });
+            await payments.WaitUntilBlockingAsync();
+            await page.WaitForFunctionAsync("() => document.getElementById('payment-received-amount').value === '5000'");
 
-        // 押せるようになるのを待ち、最後に選んだ C0004 を読み終わったのを待つ
-        await page.WaitForFunctionAsync("() => window.tonyakitEnabledWith.length > 0");
+            // 読み込みの途中なので、押せない(押せない形は、印の描き直しより前に届いている)
+            Assert.False(await RegisterButton(page).IsEnabledAsync());
+        }
+
+        // 鍵を放すと、C0005 を読み終わり、続けて C0004 を読む。C0005 を読み終わっても、まだ C0004 の読み込みの途中なので、押せないまま
+        // (前の得意先の中身では押せない)。C0004 を読み終わって、請求書の見出しに出たら、押せる
         await page.GetByTestId("target-customer").Filter(new() { HasText = "C0004 みなも北町マート" }).WaitForAsync();
         Assert.True(await RegisterButton(page).IsEnabledAsync());
 
-        // 読み込みの途中には、一度も押せるようにならず、最後に押せるようになったのは、C0004 を読み終わったとき
-        // (ふつうは、その1回だけ。2回めの選び直しがサーバーに届く前に C0005 を読み終わったときは、C0005 のときも入る)
-        var enabledWith = await page.EvaluateAsync<string[]>("() => window.tonyakitEnabledWith");
-        Assert.DoesNotContain("(読み込みの途中)", enabledWith);
-        Assert.Equal("C0004 みなも北町マート", enabledWith[^1]);
+        // 押せるようになったのは、C0004 を読み終わったときの1回だけ(読み込みの途中にも、C0005 を読み終わったところでも、押せるようにならない)
+        Assert.Equal(["C0004 みなも北町マート"], await page.EvaluateAsync<string[]>("() => window.tonyakitEnabledWith"));
     });
 
     [Fact(DisplayName = "入金の登録の画面で、多く入った分は繰り越しとして記録され、次の入金の登録で、繰り越しの残りを使える(繰り越しを使う額の欄は、繰り越しの残りがあるときだけ出る)。消し込む請求書が無いときは、差額ではなく登録できないことが出る。消し込む請求書が無いまま、または足りない分の記録のしかたを選ばずに登録すると、理由が出て、何も登録されない")]
