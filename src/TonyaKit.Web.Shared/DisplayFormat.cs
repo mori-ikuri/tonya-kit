@@ -1,5 +1,8 @@
 using System.Globalization;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using TonyaKit.Domain;
+using TonyaKit.Domain.Audit;
 using TonyaKit.Domain.Billing;
 using TonyaKit.Domain.Documents;
 using TonyaKit.Domain.MasterData;
@@ -16,6 +19,14 @@ public static class DisplayFormat
     // 日本には夏時間がないので、時刻はUTCに9時間を足して出す(JapanCalendar と同じ決まり)
     private static readonly TimeSpan JapanOffset = TimeSpan.FromHours(9);
 
+    // 監査の記録の前と後(JSON)を、字下げして出す。日本語は \u の形にしない
+    // (画面は、文字を HTML の文字として書き出すので、ここで HTML のための書き換えはしない)
+    private static readonly JsonSerializerOptions IndentedJson = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
     public static string Date(DateOnly date) =>
         date.ToString("yyyy'/'MM'/'dd", CultureInfo.InvariantCulture);
 
@@ -26,6 +37,10 @@ public static class DisplayFormat
     /// <summary>日本時間の日付と時刻(例:2027/01/20 10:15)。保存した時刻(UTC)を、画面に出すときに使う。</summary>
     public static string DateTime(DateTimeOffset instant) =>
         instant.ToOffset(JapanOffset).ToString("yyyy'/'MM'/'dd HH':'mm", CultureInfo.InvariantCulture);
+
+    /// <summary>日本時間の日付と、秒までの時刻(例:2027/01/20 10:15:30)。監査の記録のように、同じ分の中の前後も見たいときに使う。</summary>
+    public static string DateTimeWithSeconds(DateTimeOffset instant) =>
+        instant.ToOffset(JapanOffset).ToString("yyyy'/'MM'/'dd HH':'mm':'ss", CultureInfo.InvariantCulture);
 
     /// <summary>期間(例:2026/12/21〜2027/01/20)。</summary>
     public static string Period(DateOnly start, DateOnly end) => $"{Date(start)}〜{Date(end)}";
@@ -168,4 +183,51 @@ public static class DisplayFormat
         IntakeAmendmentKind.LineRemoved => "行を消した",
         _ => kind.ToString(),
     };
+
+    /// <summary>監査の記録の対象の種類(用語集の言葉)。名前を決めていない種類は、識別子のまま出す。</summary>
+    public static string TargetType(AuditTargetType targetType) => targetType switch
+    {
+        AuditTargetType.CompanySettings => "会社の設定",
+        AuditTargetType.SalesOrder => "受注",
+        AuditTargetType.Shipment => "出荷",
+        AuditTargetType.StoredDocument => "保存した書類",
+        AuditTargetType.Sale => "売上",
+        AuditTargetType.Invoice => "請求書",
+        AuditTargetType.CustomerPayment => "入金",
+        AuditTargetType.OrderDocumentIntake => "注文書の取り込み",
+        AuditTargetType.CustomerProductAlias => "呼び名の表",
+        _ => targetType.ToString(),
+    };
+
+    /// <summary>監査の記録の操作(用語集の言葉)。名前を決めていない操作は、識別子のまま出す。</summary>
+    public static string Action(AuditAction action) => action switch
+    {
+        AuditAction.Create => "作成",
+        AuditAction.Update => "変更",
+        AuditAction.Confirm => "確定",
+        AuditAction.Store => "保存",
+        AuditAction.Replace => "差し替え",
+        AuditAction.Cancel => "取消",
+        AuditAction.Return => "返品",
+        AuditAction.Reverse => "赤黒",
+        AuditAction.Issue => "発行",
+        _ => action.ToString(),
+    };
+
+    /// <summary>
+    /// 監査の記録の前と後の中身(JSON)を、読みやすく字下げして出す(1行のままだと、明細のある伝票の中身が読めないため)。
+    /// JSON として読めないときは、そのまま返す。
+    /// </summary>
+    public static string Json(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            return JsonSerializer.Serialize(document.RootElement, IndentedJson);
+        }
+        catch (JsonException)
+        {
+            return json;
+        }
+    }
 }

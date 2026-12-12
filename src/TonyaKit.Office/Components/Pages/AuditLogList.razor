@@ -1,0 +1,195 @@
+@page "/audit-logs"
+@inject AuditLogService AuditLogs
+
+<PageTitle>監査の記録 - 事務</PageTitle>
+
+<h1>監査の記録</h1>
+
+<p class="text-secondary small">
+    だれが・いつ・何に・何をしたかの記録です(会社の設定の変更・伝票の確定と取り消し・売上・書類の保存など)。
+    記録は、足すだけで、直したり消したりはできません。
+    新しい順に、@(AuditLogSearchResult.MaxEntries)件まで出します。期間は、日本時間の日付で、両端の日も含みます。
+    だれがと対象の番号は、一部を入れて探せます。
+</p>
+
+@if (error is not null)
+{
+    <div class="alert alert-danger" role="alert" data-testid="error">@error</div>
+}
+
+@* 条件は、入れたものだけを、全部かける(組み合わせられる)。何も入れなければ、全部の記録から、新しいものが出る *@
+<form class="mb-4" data-testid="search-form" @onsubmit="SearchAsync" @onsubmit:preventDefault="true">
+    <div class="row g-3">
+        <div class="col-md-6">
+            <fieldset>
+                <legend class="form-label fs-6 mb-2">期間</legend>
+                <div class="input-group">
+                    <input id="search-date-from" type="date" class="form-control" aria-label="期間(この日から)"
+                           @bind="dateFrom" @bind:format="yyyy-MM-dd" />
+                    <span class="input-group-text">〜</span>
+                    <input id="search-date-to" type="date" class="form-control" aria-label="期間(この日まで)"
+                           @bind="dateTo" @bind:format="yyyy-MM-dd" />
+                </div>
+            </fieldset>
+        </div>
+        <div class="col-md-3">
+            <label for="search-target-type" class="form-label">対象の種類</label>
+            <select id="search-target-type" class="form-select" @bind="targetType">
+                <option value="">(どの種類も)</option>
+                @foreach (var type in Enum.GetValues<AuditTargetType>())
+                {
+                    <option value="@type">@DisplayFormat.TargetType(type)</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label for="search-action" class="form-label">操作</label>
+            <select id="search-action" class="form-select" @bind="auditAction">
+                <option value="">(どの操作も)</option>
+                @foreach (var value in Enum.GetValues<AuditAction>())
+                {
+                    <option value="@value">@DisplayFormat.Action(value)</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-6">
+            <label for="search-actor" class="form-label">だれが(名前の一部)</label>
+            <input id="search-actor" type="text" class="form-control" @bind="actorName" />
+        </div>
+        <div class="col-md-6">
+            <label for="search-target-number" class="form-label">対象の番号(番号の一部)</label>
+            <input id="search-target-number" type="text" class="form-control" @bind="targetNumber" />
+        </div>
+    </div>
+    <div class="mt-3">
+        <button type="submit" class="btn btn-primary" disabled="@busy" data-testid="search">探す</button>
+    </div>
+</form>
+
+@* data-search は、探し終えた回数(入力のまちがいで断られたときも数える)。どの探し方の結果かを、画面の外から見分けるための印 *@
+<div data-testid="search-results" data-search="@searchCount">
+    @if (result is null)
+    {
+        @if (busy)
+        {
+            <p>読み込み中…</p>
+        }
+    }
+    else if (result.Entries.Count == 0)
+    {
+        <p data-testid="no-logs">当たる記録は、ありません。</p>
+    }
+    else
+    {
+        @if (result.HasMore)
+        {
+            <div class="alert alert-warning" role="status" data-testid="too-many">
+                @(AuditLogSearchResult.MaxEntries)件より多いので、条件をしぼってください。
+            </div>
+        }
+
+        <p class="text-secondary small">
+            <span data-testid="log-count">@result.Entries.Count 件</span>(新しい順)。
+            前と後は、記録したときの中身(JSON)です。新しく作った・保存したときの記録には、前がありません。
+        </p>
+        <table class="table table-sm align-top">
+            <thead>
+                <tr>
+                    <th class="text-nowrap">時刻(日本時間)</th>
+                    <th class="text-nowrap">だれが</th>
+                    <th class="text-nowrap">対象の種類</th>
+                    <th>対象の番号</th>
+                    <th class="text-nowrap">操作</th>
+                    <th>前と後</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var entry in result.Entries)
+                {
+                    <tr @key="entry.Id" data-testid="log-row">
+                        <td class="text-nowrap" data-testid="log-occurred-at">@DisplayFormat.DateTimeWithSeconds(entry.OccurredAt)</td>
+                        <td class="text-nowrap" data-testid="log-actor">@entry.ActorName</td>
+                        <td class="text-nowrap" data-testid="log-target-type">@DisplayFormat.TargetType(entry.TargetType)</td>
+                        <td data-testid="log-target-number">@(entry.TargetNumber ?? "—")</td>
+                        <td class="text-nowrap" data-testid="log-action">@DisplayFormat.Action(entry.Action)</td>
+                        <td class="tk-audit-changes">
+                            <details data-testid="log-changes">
+                                <summary>前と後を見る</summary>
+                                <div class="small text-secondary mt-2">前</div>
+                                @if (entry.Before is null)
+                                {
+                                    <p class="small mb-2" data-testid="log-before">(なし)</p>
+                                }
+                                else
+                                {
+                                    <pre class="tk-json" data-testid="log-before">@DisplayFormat.Json(entry.Before)</pre>
+                                }
+                                <div class="small text-secondary">後</div>
+                                @if (entry.After is null)
+                                {
+                                    <p class="small mb-0" data-testid="log-after">(なし)</p>
+                                }
+                                else
+                                {
+                                    <pre class="tk-json mb-0" data-testid="log-after">@DisplayFormat.Json(entry.After)</pre>
+                                }
+                            </details>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+<p class="mt-4">
+    <a href="sales-orders">受注の一覧に戻る</a>
+</p>
+
+@code {
+    private DateOnly? dateFrom;
+    private DateOnly? dateTo;
+    private AuditTargetType? targetType;
+    private AuditAction? auditAction;
+    private string? actorName;
+    private string? targetNumber;
+
+    /// <summary>探した結果。探している途中と、入力のまちがいのときは null(前の結果を、いまの条件の結果のように見せない)。</summary>
+    private AuditLogSearchResult? result;
+    private bool busy;
+    private string? error;
+    private int searchCount;
+
+    /// <summary>はじめは、条件なしで探す(新しい記録から出る)。</summary>
+    protected override Task OnInitializedAsync() => SearchAsync();
+
+    private async Task SearchAsync()
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        error = null;
+        result = null;
+        try
+        {
+            var found = await AuditLogs.SearchAsync(new AuditLogSearch(
+                dateFrom, dateTo, targetType, auditAction, actorName, targetNumber));
+            if (found.IsFailure)
+            {
+                // 期間の始まりが終わりより後のとき。入れた条件は消さない
+                error = found.Error.Message;
+                return;
+            }
+
+            result = found.Value;
+        }
+        finally
+        {
+            busy = false;
+            searchCount++;
+        }
+    }
+}

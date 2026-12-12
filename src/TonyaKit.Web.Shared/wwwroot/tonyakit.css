@@ -83,6 +83,22 @@ h1:focus {
     padding: 1.25rem 1rem 3rem;
 }
 
+/* 監査の記録の前と後(JSON)。長い中身でも表の幅を広げすぎないように、折り返し、高さを決めて中で動かす */
+.tk-audit-changes {
+    min-width: 16rem;
+    max-width: 36rem;
+}
+
+.tk-json {
+    max-height: 24rem;
+    overflow: auto;
+    padding: 0.5rem;
+    background-color: #f8f9fa;
+    font-size: 0.8125rem;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
 /* 印刷するときは、書類(納品書など)だけを紙に出す。上の帯とボタン(d-print-none)は出さず、幅もしぼらない */
 @media print {
     .tk-header {
