@@ -28,24 +28,38 @@ public sealed class SalesOrderEditTests(ScenarioFixture fixture)
         await AssertSavedWithShipToAsync(page, line);
     });
 
-    [Fact(DisplayName = "受注の画面で、ボタンが押せなくなる前に「下書きで保存」が届いても、得意先の読み込みが終わるのを待ってから、納品先の入った下書きを保存する")]
+    [Fact(DisplayName = "受注の画面で、ボタンが押せなくなる前に、読み込みの途中のサーバーに「下書きで保存」が届いても、得意先の読み込みが終わるのを待ってから、納品先の入った下書きを保存する")]
     public Task Press_that_arrives_while_loading_waits_for_the_customer() => fixture.RunAsync("order-edit-early", async page =>
     {
         await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
         var line = await OpenNewOrderWithLineAsync(page);
 
+        // はじめに、得意先を選ばずに押すと、理由が出る(何も保存しない)。この知らせは、あとの押し下げがサーバーで扱われたことを見るのに使う
+        // (押し下げを扱うと、画面は、まず前の知らせを消してから、読み込みが終わるのを待つ)
+        await page.GetByRole(AriaRole.Button, new() { Name = "下書きで保存" }).ClickAsync();
+        Assert.Equal("得意先を選んでください。", await page.GetByTestId("error").InnerTextAsync());
+
         // 得意先を選ぶのと、ボタンを押すのを、ブラウザの同じひと続きの処理で行う。押し下げは、ボタンが押せなくなる前
-        // (サーバーが読み込みを始めたことが画面に届く前)に、読み込みの途中のサーバーに届く(通信の遅い所で、すぐ押したときと同じ)
-        await page.EvaluateAsync(
-            """
-            customer => {
-                const select = document.getElementById('order-customer');
-                select.value = [...select.options].find(option => option.text === customer).value;
-                select.dispatchEvent(new Event('change', { bubbles: true }));
-                [...document.querySelectorAll('button')].find(button => button.textContent.trim() === '下書きで保存').click();
-            }
-            """,
-            Customer);
+        // (サーバーが読み込みを始めたことが画面に届く前)に送られる(通信の遅い所で、すぐ押したときと同じ)。
+        // サーバーは、届いた順に扱う(選んで読み込みを始め、DBを待つ間に、押し下げを扱う)が、読み込みは短く、押し下げを扱う前に終わることがある
+        // (そのときは、待たずに送っても、同じ下書きになるので、待つ道を確かめられない)。
+        // そこで、読み込みが読む納品先の表に鍵をかけておき、読み込みが鍵を待ち始め、押し下げが前の知らせを消した(読み込みの途中に扱われた)のを
+        // 見届けてから、鍵を放す(時間に頼らずに、押し下げを、いつも読み込みの途中に扱わせる)
+        await using (var shipTos = await fixture.LockTableAsync("ship_tos"))
+        {
+            await page.EvaluateAsync(
+                """
+                customer => {
+                    const select = document.getElementById('order-customer');
+                    select.value = [...select.options].find(option => option.text === customer).value;
+                    select.dispatchEvent(new Event('change', { bubbles: true }));
+                    [...document.querySelectorAll('button')].find(button => button.textContent.trim() === '下書きで保存').click();
+                }
+                """,
+                Customer);
+            await shipTos.WaitUntilBlockingAsync();
+            await page.GetByTestId("error").WaitForAsync(new() { State = WaitForSelectorState.Detached });
+        }
 
         await AssertSavedWithShipToAsync(page, line);
     });
@@ -91,13 +105,15 @@ public sealed class SalesOrderEditTests(ScenarioFixture fixture)
     }
 
     /// <summary>
-    /// 下書きで保存できたことを待ち、読み直した下書きに、得意先Bの納品先(1つだけ)と、
-    /// 得意先Bの単価(標準の398円ではなく378円)が入っていることを確かめる。
+    /// 下書きで保存できたことを待ち、ブラウザで読み込み直した下書き(DBに保存した中身)に、得意先Bの納品先(1つだけ)と、
+    /// 得意先Bの単価(標準の398円ではなく378円)が入っていることを確かめる。保存したあとの画面のままでは見ない
+    /// (読み込みを待たずに送る作りだと、保存のあとに終わった読み込みが、画面の納品先だけを入れることがあり、保存した中身と違ってしまう)。
     /// </summary>
     private static async Task AssertSavedWithShipToAsync(IPage page, ILocator line)
     {
         await page.GetByText("下書きで保存しました").WaitForAsync();
         await page.WaitForURLAsync(new Regex("/sales-orders/[0-9a-f-]{36}$"));
+        await page.ReloadAsync();
         await page.GetByTestId("order-status").Filter(new() { HasText = "下書き" }).WaitForAsync();
         Assert.Equal("本店(〒000-0000 架空県みなも市港町2-5)", await page.Locator("#order-ship-to option:checked").InnerTextAsync());
         Assert.Equal(378m, decimal.Parse(await line.GetByLabel("単価").InputValueAsync(), CultureInfo.InvariantCulture));
