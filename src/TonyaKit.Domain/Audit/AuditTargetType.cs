@@ -23,4 +23,10 @@ public enum AuditTargetType
 
     /// <summary>入金(消込の行を含む)。</summary>
     CustomerPayment = 7,
+
+    /// <summary>注文書の取り込み(下書きと、直した所を含む)。</summary>
+    OrderDocumentIntake = 8,
+
+    /// <summary>呼び名の表の1行(得意先の書き方 → 自社の商品)。</summary>
+    CustomerProductAlias = 9,
 }

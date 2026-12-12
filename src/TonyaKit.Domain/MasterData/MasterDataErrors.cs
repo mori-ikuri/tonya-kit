@@ -62,4 +62,15 @@ public static class MasterDataErrors
 
     public static readonly Error InvalidRoundingMode =
         new("company_settings.invalid_rounding_mode", "端数処理を選んでください。");
+
+    public static readonly Error AliasWrittenNameRequired =
+        new("customer_product_alias.written_name_required", "得意先の書き方(品名)を入れてください。");
+
+    public static readonly Error AliasWrittenNameTooLong =
+        new(
+            "customer_product_alias.written_name_too_long",
+            $"得意先の書き方(品名)は{CustomerProductAlias.WrittenNameMaxLength}文字までです。");
+
+    public static readonly Error AliasWrittenNameInvalid =
+        new("customer_product_alias.written_name_invalid", "得意先の書き方(品名)に、扱えない文字が入っています。");
 }
