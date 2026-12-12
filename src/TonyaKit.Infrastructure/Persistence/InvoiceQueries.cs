@@ -15,38 +15,7 @@ internal sealed class InvoiceQueries(IDbContextFactory<TonyaKitDbContext> contex
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
 
-        var customers = await db.Customers.AsNoTracking()
-            .Where(customer => customer.BillingMethod == BillingMethod.Closing && customer.ClosingDay != null)
-            .OrderBy(customer => customer.Code)
-            .Select(customer => new { customer.Id, customer.Code, customer.Name, ClosingDay = customer.ClosingDay!.Value })
-            .ToListAsync(cancellationToken);
-        var customerIds = customers.Select(customer => customer.Id).ToList();
-
-        var sales = await UninvoicedSalesOf(db, BillingMethod.Closing).ToListAsync(cancellationToken);
-        var issued = await db.Invoices.AsNoTracking()
-            .Where(invoice => customerIds.Contains(invoice.CustomerId)
-                && invoice.BillingMethod == BillingMethod.Closing
-                && invoice.Status == InvoiceStatus.Issued)
-            .Select(invoice => new { invoice.CustomerId, ClosingDate = invoice.ClosingDate!.Value, invoice.Id, invoice.Number })
-            .ToListAsync(cancellationToken);
-
-        return customers
-            .Select(customer =>
-            {
-                var period = ClosingPeriod.LatestUpTo(customer.ClosingDay, today);
-                var issuedInvoice = issued.SingleOrDefault(invoice =>
-                    invoice.CustomerId == customer.Id && invoice.ClosingDate == period.ClosingDate);
-                return new ClosingTarget(
-                    customer.Id,
-                    customer.Code,
-                    customer.Name,
-                    customer.ClosingDay,
-                    period.Start,
-                    period.ClosingDate,
-                    InOrder(sales.Where(sale => sale.CustomerId == customer.Id && sale.SalesDate <= period.ClosingDate)),
-                    issuedInvoice is null ? null : new InvoiceReference(issuedInvoice.Id, issuedInvoice.Number));
-            })
-            .ToList();
+        return await ClosingTargetsOfAsync(db, today, cancellationToken);
     }
 
     public async Task<IReadOnlyList<UninvoicedSale>> ListPerSaleTargetsAsync(CancellationToken cancellationToken = default)
@@ -201,6 +170,48 @@ internal sealed class InvoiceQueries(IDbContextFactory<TonyaKitDbContext> contex
                     sale.Lines.Sum(line => line.Amount)))
             .ToListAsync(cancellationToken);
         return InOrder(sales);
+    }
+
+    /// <summary>
+    /// 締め請求の得意先ごとの、締めの見込み(得意先のコードの順。<see cref="IInvoiceQueries.ListClosingTargetsAsync"/>)。
+    /// 請求の画面と、ホームの締めの予定(<see cref="HomeQueries"/>)で、同じ読み方を使う。
+    /// 得意先・まだ請求していない売上・発行済みの請求書の、3つの文で読む。ホームは、トランザクションを始めてから渡す。
+    /// </summary>
+    internal static async Task<IReadOnlyList<ClosingTarget>> ClosingTargetsOfAsync(
+        TonyaKitDbContext db, DateOnly today, CancellationToken cancellationToken)
+    {
+        var customers = await db.Customers.AsNoTracking()
+            .Where(customer => customer.BillingMethod == BillingMethod.Closing && customer.ClosingDay != null)
+            .OrderBy(customer => customer.Code)
+            .Select(customer => new { customer.Id, customer.Code, customer.Name, ClosingDay = customer.ClosingDay!.Value })
+            .ToListAsync(cancellationToken);
+        var customerIds = customers.Select(customer => customer.Id).ToList();
+
+        var sales = await UninvoicedSalesOf(db, BillingMethod.Closing).ToListAsync(cancellationToken);
+        var issued = await db.Invoices.AsNoTracking()
+            .Where(invoice => customerIds.Contains(invoice.CustomerId)
+                && invoice.BillingMethod == BillingMethod.Closing
+                && invoice.Status == InvoiceStatus.Issued)
+            .Select(invoice => new { invoice.CustomerId, ClosingDate = invoice.ClosingDate!.Value, invoice.Id, invoice.Number })
+            .ToListAsync(cancellationToken);
+
+        return customers
+            .Select(customer =>
+            {
+                var period = ClosingPeriod.LatestUpTo(customer.ClosingDay, today);
+                var issuedInvoice = issued.SingleOrDefault(invoice =>
+                    invoice.CustomerId == customer.Id && invoice.ClosingDate == period.ClosingDate);
+                return new ClosingTarget(
+                    customer.Id,
+                    customer.Code,
+                    customer.Name,
+                    customer.ClosingDay,
+                    period.Start,
+                    period.ClosingDate,
+                    InOrder(sales.Where(sale => sale.CustomerId == customer.Id && sale.SalesDate <= period.ClosingDate)),
+                    issuedInvoice is null ? null : new InvoiceReference(issuedInvoice.Id, issuedInvoice.Number));
+            })
+            .ToList();
     }
 
     /// <summary>

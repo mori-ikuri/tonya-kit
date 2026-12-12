@@ -9,6 +9,7 @@ using TonyaKit.Application.Audit;
 using TonyaKit.Application.Auth;
 using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
+using TonyaKit.Application.Home;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.OrderIntake;
 using TonyaKit.Application.Sales;
@@ -153,6 +154,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<ICustomerPaymentQueries, CustomerPaymentQueries>();
         services.AddSingleton<IOrderIntakeQueries, OrderIntakeQueries>();
         services.AddSingleton<IAuditLogQueries, AuditLogQueries>();
+        services.AddSingleton<IHomeQueries, HomeQueries>();
         services.AddSingleton<IInvoiceRenderer, HtmlInvoiceRenderer>();
         services.AddSingleton<IDocumentNumberSequence, DocumentNumberSequence>();
         services.AddSingleton<IPartnerDirectory, PartnerDirectory>();

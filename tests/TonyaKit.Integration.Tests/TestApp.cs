@@ -8,6 +8,7 @@ using TonyaKit.Application;
 using TonyaKit.Application.Audit;
 using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
+using TonyaKit.Application.Home;
 using TonyaKit.Application.Inventory;
 using TonyaKit.Application.MasterData;
 using TonyaKit.Application.OrderIntake;
@@ -104,6 +105,9 @@ internal sealed class TestApp : IAsyncDisposable
 
     /// <summary>在庫を足す口(開発の道具の add-stock と同じもの)。</summary>
     public StockService Stock => Get<StockService>();
+
+    /// <summary>ホーム(事務のアプリの最初の画面)に出すものを読む(読むだけ)。</summary>
+    public HomeService Home => Get<HomeService>();
 
     public UserManager<AppUser> Users => Get<UserManager<AppUser>>();
 

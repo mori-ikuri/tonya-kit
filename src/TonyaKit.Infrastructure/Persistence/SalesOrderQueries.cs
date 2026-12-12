@@ -12,25 +12,7 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
 
-        // 主キーは時刻順のUUID(版7)なので、主キーの逆順が、新しい順になる
-        return await (
-            from order in db.SalesOrders.AsNoTracking()
-            join customer in db.Customers.AsNoTracking() on order.CustomerId equals customer.Id
-            orderby order.Id descending
-            select new SalesOrderSummary(
-                order.Id,
-                order.Number,
-                order.OrderDate,
-                customer.Name,
-                order.Status,
-                order.Lines.Count,
-                order.Lines.Sum(line => line.Quantity),
-
-                // 受注残は、出荷を待っている受注(確定・一部出荷)だけが持つ
-                order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.PartiallyShipped
-                    ? order.Lines.Sum(line => line.Quantity - line.AllocatedQuantity - line.ShippedQuantity)
-                    : 0))
-            .ToListAsync(cancellationToken);
+        return await SummariesOf(db, db.SalesOrders.AsNoTracking()).ToListAsync(cancellationToken);
     }
 
     public async Task<SalesOrderDetail?> FindAsync(Guid id, CancellationToken cancellationToken = default)
@@ -184,4 +166,27 @@ internal sealed class SalesOrderQueries(IDbContextFactory<TonyaKitDbContext> con
                 linesByOrder[order.Id].Select(line => new PartnerOrderLine(line.ProductName, line.Quantity)).ToList()))
             .ToList();
     }
+
+    /// <summary>
+    /// 受注の一覧の1行の形(得意先の名前・明細の数・数量の合計・受注残)に組み立てる。1つの文になる。
+    /// 新しい順(主キーは時刻順のUUID(版7)なので、主キーの逆順が、新しい順になる)。
+    /// 受注の一覧と、ホームの今日の受注(<see cref="HomeQueries"/>)で、同じ形を使う。絞り込みは、渡す受注の側でする。
+    /// </summary>
+    internal static IQueryable<SalesOrderSummary> SummariesOf(TonyaKitDbContext db, IQueryable<SalesOrder> orders) =>
+        from order in orders
+        join customer in db.Customers.AsNoTracking() on order.CustomerId equals customer.Id
+        orderby order.Id descending
+        select new SalesOrderSummary(
+            order.Id,
+            order.Number,
+            order.OrderDate,
+            customer.Name,
+            order.Status,
+            order.Lines.Count,
+            order.Lines.Sum(line => line.Quantity),
+
+            // 受注残は、出荷を待っている受注(確定・一部出荷)だけが持つ
+            order.Status == SalesOrderStatus.Confirmed || order.Status == SalesOrderStatus.PartiallyShipped
+                ? order.Lines.Sum(line => line.Quantity - line.AllocatedQuantity - line.ShippedQuantity)
+                : 0);
 }
