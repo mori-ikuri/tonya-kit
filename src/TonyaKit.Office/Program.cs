@@ -26,5 +26,6 @@ app.MapRazorComponents<App>()
 app.MapTonyaKitSignOut();
 app.MapInvoiceCopy();
 app.MapStoredDocumentFile();
+app.MapOrderIntakeFile();
 
 app.Run();
