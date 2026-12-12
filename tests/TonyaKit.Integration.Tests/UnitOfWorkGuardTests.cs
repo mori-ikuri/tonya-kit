@@ -54,6 +54,9 @@ public sealed class UnitOfWorkGuardTests : IAsyncLifetime
     {
         // 口ごとに、新しい作業のまとまりで、はじめに呼ぶ(始め忘れた口があれば、見張りが止める)
         var productId = (await _app.ProductAsync("P0001")).Id;
+
+        // 入金の売掛のいまは、得意先が無いとプログラムのまちがい(例外)にするので、在る得意先で読む
+        var customerId = await _app.CustomerIdAsync("C0001");
         Func<IUnitOfWork, Task>[] reads =
         [
             unitOfWork => unitOfWork.SalesOrders.FindAsync(Guid.Empty),
@@ -83,6 +86,8 @@ public sealed class UnitOfWorkGuardTests : IAsyncLifetime
             unitOfWork => unitOfWork.OrderIntakes.FindCustomerAsync(Guid.Empty),
             unitOfWork => unitOfWork.OrderIntakes.ListProductsAsync(["P0001"], [productId]),
             unitOfWork => unitOfWork.CustomerProductAliases.ListAsync(Guid.Empty, ["お茶 500ペット"]),
+            unitOfWork => unitOfWork.CustomerPayments.LoadReceivableStateAsync(customerId, [Guid.Empty]),
+            unitOfWork => unitOfWork.CustomerPayments.HasApplicationsAsync(Guid.Empty),
         ];
 
         foreach (var read in reads)
