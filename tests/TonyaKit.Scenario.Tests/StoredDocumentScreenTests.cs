@@ -8,7 +8,7 @@ namespace TonyaKit.Scenario.Tests;
 
 /// <summary>
 /// 保存した書類の画面のうち、受け取った書類(注文書)で確かめるもの(期1-4の手順5)。ファイルを開く口の、中身の種類ごとの返し方と、
-/// 差し替えの欄の出し分け・差し替え・ぶつかり。画面から注文書が入る入口(注文書の取り込み。手順8)は、PDF と画像しか受け取らず、
+/// 差し替えの欄の出し分け・差し替え・ぶつかり・ファイルの選び直し。画面から注文書が入る入口(注文書の取り込み。手順8)は、PDF と画像しか受け取らず、
 /// 確定するまで保存した書類にならないので、ここでは、書類を、書類の保存のユースケースで置く(<see cref="ScenarioFixture.StoreDocumentAsync"/>。
 /// HTML・文字・SVG の返し方も確かめるため)。取り込みから入った注文書の差し替えの履歴は、S18 の後半で確かめる。
 /// 書類の取引の年月日は、ほかの筋書きが使っていない 2027年5月、取引先は、ほかの筋書きが探さない「みなも北町マート」。
@@ -192,6 +192,56 @@ public sealed class StoredDocumentScreenTests(ScenarioFixture fixture)
         });
     }
 
+    [Fact(DisplayName = "差し替えの欄で、大きいファイルを選び、読み終わる前に小さいファイルに選び直すと、前のファイルの読み込みがあとから終わっても、選び直したファイルが残り、それで差し替える。ファイルを選んで、読み終わるのを待たずに「差し替える」を押しても、読み終わるのを待って、選んだファイルで差し替える")]
+    public async Task Replacement_uses_the_file_chosen_last()
+    {
+        var documentId = await fixture.StoreDocumentAsync(new StoredDocumentUpload(
+            StoredDocumentType.OrderDocument, new DateOnly(2027, 5, 20), 21_600m, Counterparty, "chumonsho-0520.pdf", "application/pdf",
+            Pdf("注文書 5/20(見本)")));
+
+        await fixture.RunAsync("差し替えのファイルの選び直し", async page =>
+        {
+            await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Admin);
+            await page.GotoAsync($"{fixture.OfficeUrl}/documents/{documentId}");
+            await page.GetByTestId("replace-form").WaitForAsync();
+            var fileInput = page.GetByTestId("replace-file");
+            var reading = page.GetByTestId("replace-file-reading");
+            var replace = page.GetByRole(AriaRole.Button, new() { Name = "差し替える" });
+            var reason = page.GetByLabel("差し替えの理由(1行)");
+
+            // 大きいファイル(16MB)を選び、読み始めたら(「読み込んでいます」が出たら)、読み終わる前に、小さいファイル(PNG)に選び直す。
+            // 前のファイルの読み込みも終わる(「読み込んでいます」が消える)まで待ってから見ても、選び直したファイルが残っている
+            var large = LargePdf(16 * 1024 * 1024);
+            await fileInput.SetInputFilesAsync(new FilePayload { Name = "chumonsho-0520-scan.pdf", MimeType = "application/pdf", Buffer = large });
+            await reading.WaitForAsync();
+            await fileInput.SetInputFilesAsync(new FilePayload { Name = "chumonsho-0520.png", MimeType = "image/png", Buffer = Png });
+            await page.GetByTestId("replace-file-info").Filter(new() { HasText = "chumonsho-0520.png" }).WaitForAsync();
+            await reading.WaitForAsync(new() { State = WaitForSelectorState.Detached });
+            Assert.Equal("chumonsho-0520.png(69バイト)", await page.GetByTestId("replace-file-info").InnerTextAsync());
+
+            // 差し替えると、版2は、選び直した小さいファイル
+            await reason.FillAsync("得意先から、ファックスの注文書を画像で送り直してもらったため");
+            await replace.ClickAsync();
+            Assert.Equal("差し替えました(版2)。", await page.GetByTestId("notice").InnerTextAsync());
+            var versions = page.GetByTestId("version-row");
+            Assert.Equal(["chumonsho-0520.pdf", "chumonsho-0520.png"], await versions.GetByTestId("version-file-name").AllInnerTextsAsync());
+            Assert.Equal(Png, await (await GetAsync(page, documentId, 2)).BodyAsync());
+
+            // ファイルを選んで、読み終わるのを待たずに押しても、読み終わるのを待ってから、選んだファイルで差し替える
+            await reason.FillAsync("得意先から、読みやすい注文書(PDF)を送り直してもらったため");
+            await fileInput.SetInputFilesAsync(new FilePayload { Name = "chumonsho-0520-resend.pdf", MimeType = "application/pdf", Buffer = large });
+            await replace.ClickAsync();
+            await page.Locator("[data-testid=error], [data-testid=notice]:has-text('版3')").First.WaitForAsync();
+            Assert.Equal(0, await page.GetByTestId("error").CountAsync());
+            Assert.Equal("差し替えました(版3)。", await page.GetByTestId("notice").InnerTextAsync());
+            Assert.Equal(
+                ["chumonsho-0520.pdf", "chumonsho-0520.png", "chumonsho-0520-resend.pdf"],
+                await versions.GetByTestId("version-file-name").AllInnerTextsAsync());
+            Assert.Equal("16,777,216バイト", await versions.Nth(2).GetByTestId("version-size").InnerTextAsync());
+            Assert.Equal(large, await (await GetAsync(page, documentId, 3)).BodyAsync());
+        });
+    }
+
     private Task<Guid> StoreAsync(string fileName, string contentType, byte[] content) =>
         fixture.StoreDocumentAsync(new StoredDocumentUpload(
             StoredDocumentType.OrderDocument, new DateOnly(2027, 5, 6), 32_400m, Counterparty, fileName, contentType, content));
@@ -226,4 +276,16 @@ public sealed class StoredDocumentScreenTests(ScenarioFixture fixture)
 
     /// <summary>PDF の印(%PDF-)で始まる中身。</summary>
     private static byte[] Pdf(string text) => Encoding.UTF8.GetBytes($"%PDF-1.7\n%{text}\n%%EOF\n");
+
+    /// <summary>PDF の印(%PDF-)で始まる、決まった大きさの中身。</summary>
+    private static byte[] LargePdf(int size)
+    {
+        var head = Encoding.ASCII.GetBytes("%PDF-1.7\n%");
+        var tail = Encoding.ASCII.GetBytes("\n%%EOF\n");
+        var content = new byte[size];
+        Array.Fill(content, (byte)'x');
+        head.CopyTo(content, 0);
+        tail.CopyTo(content, size - tail.Length);
+        return content;
+    }
 }

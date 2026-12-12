@@ -116,6 +116,10 @@ else
                     {
                         <div class="form-text" data-testid="replace-file-info">@($"{replaceFileName}({DisplayFormat.Bytes(replaceContent.Length)})")</div>
                     }
+                    @if (fileReadsInProgress > 0)
+                    {
+                        <div class="form-text" data-testid="replace-file-reading">ファイルを読み込んでいます…</div>
+                    }
                 </div>
                 <div class="col-md-4">
                     <label for="replace-transaction-date" class="form-label">取引の年月日</label>
@@ -166,8 +170,17 @@ else
     private string? replaceFileName;
     private byte[]? replaceContent;
 
-    /// <summary>選んだファイルの読み込み。差し替えるときは、読み終わるのを待ってから送る(前に選んだファイルで差し替えない)。</summary>
+    /// <summary>いちばん新しく選んだファイルの読み込み。差し替えるときは、読み終わるのを待ってから送る(前に選んだファイルで差し替えない)。</summary>
     private Task fileRead = Task.CompletedTask;
+
+    /// <summary>
+    /// いちばん新しく選んだファイルの読み込みを止める印。選び直したときと、欄を空に戻すときに止める。
+    /// 止めた読み込みは、あとで終わっても、中身を入れない(大きいファイルを選んで、読み終わる前に選び直したとき、前のファイルで上書きしない)。
+    /// </summary>
+    private CancellationTokenSource fileReadCancellation = new();
+
+    /// <summary>終わっていない読み込みの数(止めたものも、終わるまでは数える)。0 でなければ「読み込んでいます」を出す。</summary>
+    private int fileReadsInProgress;
 
     /// <summary>差し替えたあとに、ファイルを選ぶ欄を空に戻すための印(変えると、欄を作り直す)。</summary>
     private object fileInputKey = new();
@@ -213,6 +226,8 @@ else
             replaceCounterparty = latest.CounterpartyName;
         }
 
+        // 差し替えの途中に選んだファイルの読み込みも止める(空に戻した欄に、あとから中身が入らないように)
+        StopFileRead();
         replaceReason = null;
         replaceFileName = null;
         replaceContent = null;
@@ -221,12 +236,23 @@ else
 
     private Task OnFileSelected(InputFileChangeEventArgs e)
     {
-        fileRead = ReadFileAsync(e);
+        fileRead = ReadFileAsync(e, StopFileRead());
         return fileRead;
     }
 
-    /// <summary>選んだファイルを読む。大きすぎるファイルは、読まずに知らせる。中身の種類は、差し替えるときにユースケースが中身で確かめる。</summary>
-    private async Task ReadFileAsync(InputFileChangeEventArgs e)
+    /// <summary>いま読んでいるファイルの読み込みを止め、次の読み込みのための印を返す。</summary>
+    private CancellationToken StopFileRead()
+    {
+        fileReadCancellation.Cancel();
+        fileReadCancellation = new CancellationTokenSource();
+        return fileReadCancellation.Token;
+    }
+
+    /// <summary>
+    /// 選んだファイルを読む。大きすぎるファイルは、読まずに知らせる。中身の種類は、差し替えるときにユースケースが中身で確かめる。
+    /// 読み終わる前に止められたら(選び直されたら)、読んだ中身は入れない。
+    /// </summary>
+    private async Task ReadFileAsync(InputFileChangeEventArgs e, CancellationToken cancellationToken)
     {
         replaceFileName = null;
         replaceContent = null;
@@ -243,17 +269,29 @@ else
             return;
         }
 
+        fileReadsInProgress++;
         try
         {
-            await using var stream = file.OpenReadStream(StoredDocumentVersion.MaxContentLength);
+            await using var stream = file.OpenReadStream(StoredDocumentVersion.MaxContentLength, cancellationToken);
             using var buffer = new MemoryStream();
-            await stream.CopyToAsync(buffer);
-            replaceContent = buffer.ToArray();
-            replaceFileName = file.Name;
+            await stream.CopyToAsync(buffer, cancellationToken);
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                replaceContent = buffer.ToArray();
+                replaceFileName = file.Name;
+            }
+        }
+        catch (Exception) when (cancellationToken.IsCancellationRequested)
+        {
+            // 止めた読み込み(止めたことで出た例外と、選び直してファイルの一覧が変わったために読めなかったとき)。何も入れない
         }
         catch (IOException)
         {
             error = "ファイルを読み込めませんでした。もう一度、選んでください。";
+        }
+        finally
+        {
+            fileReadsInProgress--;
         }
     }
 
@@ -273,8 +311,12 @@ else
         notice = null;
         try
         {
-            // ファイルを選んですぐ押したときは、読み終わるのを待つ
-            await fileRead;
+            // ファイルを選んですぐ押したときは、読み終わるのを待つ(待つ間に選び直されたら、それも待つ)
+            while (!fileRead.IsCompleted)
+            {
+                await fileRead;
+            }
+
             if (error is not null)
             {
                 return;
