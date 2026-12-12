@@ -1,5 +1,6 @@
 using System.Text;
 using Microsoft.Playwright;
+using TonyaKit.Domain.Documents;
 using TonyaKit.Infrastructure.SampleData;
 
 namespace TonyaKit.Scenario.Tests;
@@ -103,7 +104,7 @@ public sealed class OrderIntakeScreenTests(ScenarioFixture fixture)
         Assert.Equal("—", await row.GetByTestId("intake-order-number").InnerTextAsync());
     });
 
-    [Fact(DisplayName = "注文書の取り込みの画面で、大きいファイルを選び、読み終わる前に小さいファイルに選び直すと、前のファイルの読み込みがあとから終わっても、選び直したファイルが残り、それを取り込む。ファイルを選んで、読み終わるのを待たずに「取り込む」を押しても、読み終わるのを待って、選んだファイルを取り込む")]
+    [Fact(DisplayName = "注文書の取り込みの画面で、大きいファイルを選び、読み終わる前に小さいファイルに選び直すと、前のファイルの読み込みがあとから終わっても、選び直したファイルが残り、それを取り込む。ファイルを選んで、読み終わるのを待たずに「取り込む」を押しても、読み終わるのを待って、選んだファイルを取り込む。大きすぎるファイルを選んで押すと、大きすぎるという知らせのまま(「ファイルを選んでください」に変えない)、取り込まない")]
     public Task Read_uses_the_file_chosen_last() => fixture.RunAsync("order-intake-reselect", async page =>
     {
         await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
@@ -135,6 +136,36 @@ public sealed class OrderIntakeScreenTests(ScenarioFixture fixture)
         Assert.Equal(0, await page.GetByTestId("error").CountAsync());
         await page.Heading("注文書の取り込み intake-pressed-at-once.pdf").WaitForAsync();
         Assert.Equal(large, await OriginalOfOpenIntakeAsync(page));
+
+        // 大きすぎるファイル(20MB を1バイト超える)は、選ぶと知らせる。そのまま押しても、知らせを変えず、取り込まない。
+        // 押したことが画面に届いたかは、そのあとに選んだファイルの名前が出たことで分かる(画面は、届いた順に扱う)。
+        // 知らせの移り変わり(知らせが無いときは空)は、選ぶ前から書き留めておく(押して、同じ知らせのままなら、画面は変わらないため)
+        await page.OpenOrderIntakeAsync(fixture.OfficeUrl);
+        await page.EvaluateAsync(
+            """
+            () => {
+                const errorText = () => document.querySelector('[data-testid=error]')?.textContent.trim() ?? '';
+                window.tonyakitErrors = [errorText()];
+                new MutationObserver(() => {
+                    if (window.tonyakitErrors.at(-1) !== errorText()) {
+                        window.tonyakitErrors.push(errorText());
+                    }
+                }).observe(document.body, { childList: true, subtree: true, characterData: true });
+            }
+            """);
+        await fileInput.SetInputFilesAsync(new FilePayload
+        {
+            Name = "intake-huge.pdf",
+            MimeType = "application/pdf",
+            Buffer = LargePdf(StoredDocumentVersion.MaxContentLength + 1),
+        });
+        Assert.Equal("ファイルが大きすぎます(20MBまで)。", await page.GetByTestId("error").InnerTextAsync());
+        await read.ClickAsync();
+        await fileInput.SetInputFilesAsync(new FilePayload { Name = "intake-after-huge.png", MimeType = "image/png", Buffer = Png });
+        await page.GetByTestId("intake-file-info").Filter(new() { HasText = "intake-after-huge.png" }).WaitForAsync();
+        Assert.Equal(["", "ファイルが大きすぎます(20MBまで)。", ""], await page.EvaluateAsync<string[]>("() => window.tonyakitErrors"));
+        Assert.EndsWith("/order-intake", page.Url, StringComparison.Ordinal);
+        Assert.Equal(0, await page.GetByTestId("intake-row").Filter(new() { HasText = "intake-huge.pdf" }).CountAsync());
     });
 
     [Fact(DisplayName = "注文書の取り込みの画面で、得意先を選び直してすぐ「確定する」を押し、ボタンが押せなくなる前に届いても、確定せず、選び直した得意先の納品先と単価を出して、確かめて押し直すよう知らせる。押し直すと、その中身で確定する")]

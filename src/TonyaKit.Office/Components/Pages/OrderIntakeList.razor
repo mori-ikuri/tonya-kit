@@ -96,6 +96,9 @@ else
     private string? fileName;
     private byte[]? content;
 
+    /// <summary>選んだファイルを読めなかった理由(大きすぎるなど)。取り込むを押したときも、これを出す(「ファイルを選んでください」にしない)。</summary>
+    private string? fileError;
+
     /// <summary>いちばん新しく選んだファイルの読み込み。取り込むときは、読み終わるのを待ってから送る(前に選んだファイルで取り込まない)。</summary>
     private Task fileRead = Task.CompletedTask;
 
@@ -131,6 +134,7 @@ else
     {
         fileName = null;
         content = null;
+        fileError = null;
         error = null;
         if (e.FileCount == 0)
         {
@@ -140,7 +144,8 @@ else
         var file = e.File;
         if (file.Size > StoredDocumentVersion.MaxContentLength)
         {
-            error = DocumentErrors.ContentTooLarge.Message;
+            fileError = DocumentErrors.ContentTooLarge.Message;
+            error = fileError;
             return;
         }
 
@@ -162,7 +167,8 @@ else
         }
         catch (IOException)
         {
-            error = "ファイルを読み込めませんでした。もう一度、選んでください。";
+            fileError = "ファイルを読み込めませんでした。もう一度、選んでください。";
+            error = fileError;
         }
         finally
         {
@@ -191,8 +197,10 @@ else
                 await fileRead;
             }
 
-            if (error is not null)
+            // 選んだファイルを読めなかったとき(大きすぎるなど)は、送らずに、その理由を出す
+            if (fileError is not null)
             {
+                error = fileError;
                 return;
             }
 
