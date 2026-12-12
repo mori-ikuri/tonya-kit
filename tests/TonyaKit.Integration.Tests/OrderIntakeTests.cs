@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TonyaKit.Application;
 using TonyaKit.Application.Documents;
+using TonyaKit.Application.MasterData;
 using TonyaKit.Application.OrderIntake;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Auth;
@@ -407,6 +408,36 @@ public sealed class OrderIntakeTests : IAsyncLifetime
         Assert.Empty(await AliasesAsync());
     }
 
+    [Theory(DisplayName = "原本の保存した書類の金額は、受注の明細ごとに、数量 × 単価の端数を会社の設定の端数処理で丸めた額の合計(税抜)。合計してから丸めない(得意先Aの炭酸水 70.50円 × 3 = 211.5 と、緑茶 89.50円 × 1 = 89.5。丸めずに足すと 301)")]
+    [InlineData(RoundingMode.Floor, 300)]
+    [InlineData(RoundingMode.HalfUp, 302)]
+    [InlineData(RoundingMode.Ceiling, 302)]
+    public async Task Stored_document_amount_rounds_each_line_by_the_company_rounding_mode(RoundingMode roundingMode, int expected)
+    {
+        await ChangeRoundingModeAsync(roundingMode);
+        var customerA = await _app.CustomerIdAsync("C0001");
+        var detail = await FindAsync((await ReadAsync(UnknownPng, "fax-0104.png")).Id);
+
+        // バラで、端数の出る数を入れて確定する(取り込みの画面では、単位にバラを選んだとき)
+        var confirmed = await ConfirmAsync(new OrderIntakeConfirmation(
+            detail.Id,
+            detail.Version,
+            customerA,
+            await _app.ShipToIdAsync(customerA),
+            January4,
+            null,
+            [
+                new OrderIntakeConfirmationLine(null, (await _app.ProductAsync("P0013")).Id, 3, QuantityUnit.Piece),
+                new OrderIntakeConfirmationLine(null, (await _app.ProductAsync("P0001")).Id, 1, QuantityUnit.Piece),
+            ]));
+
+        var order = await _app.SalesOrders.FindAsync(confirmed.SalesOrderId);
+        Assert.Equal(
+            [("P0013", 3, 70.50m), ("P0001", 1, 89.50m)],
+            order!.Lines.Select(line => (line.ProductCode, line.Quantity, line.UnitPrice)));
+        Assert.Equal(expected, (await _app.Documents.FindAsync(confirmed.StoredDocumentId))!.Latest.Amount);
+    }
+
     [Fact(DisplayName = "PDF でも画像(PNG・JPEG)でもないファイル・空のファイル・大きすぎるファイル・名前の無いファイルは、取り込めない。読み取り役に渡さず、何も残さない(取り込み・監査の記録・置き場所のファイル)")]
     public async Task Files_that_are_not_pdf_or_images_are_rejected()
     {
@@ -727,6 +758,19 @@ public sealed class OrderIntakeTests : IAsyncLifetime
     /// <summary>S01 の形:取り込みの画面を開き、2行目の商品を P0002 麦茶 2L に直して確定するときの入力。</summary>
     private async Task<OrderIntakeConfirmation> CorrectedAsync(Guid intakeId) =>
         WithProduct(await AsShownAsync(await FindAsync(intakeId)), 2, (await _app.ProductAsync("P0002")).Id);
+
+    /// <summary>会社の設定の端数処理を、管理者が「会社の設定」の画面で変えたのと同じように変える。</summary>
+    private async Task ChangeRoundingModeAsync(RoundingMode roundingMode)
+    {
+        var settings = _app.Get<CompanySettingsService>();
+        var current = await settings.FindAsync();
+        Assert.NotNull(current);
+        var saved = await settings.SaveAsync(
+            new CompanySettingsUpdate(
+                current.Version, current.CompanyName, current.Address, current.Phone, current.RegistrationNumber, roundingMode),
+            CompanySettingsTests.Admin);
+        Assert.True(saved.IsSuccess, saved.Error?.Message);
+    }
 
     private async Task<OrderIntakeConfirmed> ConfirmAsync(OrderIntakeConfirmation confirmation)
     {
