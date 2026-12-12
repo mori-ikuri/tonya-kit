@@ -174,6 +174,15 @@ public sealed class ScenarioFixture : IAsyncLifetime
     }
 
     /// <summary>
+    /// テストのDBの表に、別のつなぎで鍵をかけて、アプリがその表を読みにいったら、鍵を放すまで待たせる。
+    /// 画面の読み込み(DBを読む)の途中に、押し下げがサーバーに届く筋書きを、時間に頼らずに作るためだけに使う
+    /// (読み込みは短いので、鍵が無いと、押し下げより先に終わることがある)。
+    /// <c>await using</c> で使い、鍵は、その終わりに必ず放す。鍵をかけている間は、その表を読むほかの操作も止まるので、
+    /// 鍵の間には、確かめたい押し下げのほかの操作をしない。
+    /// </summary>
+    public Task<TableLock> LockTableAsync(string table) => TableLock.AcquireAsync(_database.ConnectionString, table);
+
+    /// <summary>
     /// 商品の在庫の数(棚の合計。バラ)を、テストのDBから読む。筋書きの確かめだけに使う
     /// (在庫を見る画面は期2で入るので、それまでは、出荷で在庫が減ったことを、DBで確かめる)。
     /// </summary>

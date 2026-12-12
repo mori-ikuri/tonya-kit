@@ -168,7 +168,7 @@ public sealed class OrderIntakeScreenTests(ScenarioFixture fixture)
         Assert.Equal(0, await page.GetByTestId("intake-row").Filter(new() { HasText = "intake-huge.pdf" }).CountAsync());
     });
 
-    [Fact(DisplayName = "注文書の取り込みの画面で、得意先を選び直してすぐ「確定する」を押し、ボタンが押せなくなる前に届いても、確定せず、選び直した得意先の納品先と単価を出して、確かめて押し直すよう知らせる。押し直すと、その中身で確定する")]
+    [Fact(DisplayName = "注文書の取り込みの画面で、得意先を選び直してすぐ「確定する」を押し、ボタンが押せなくなる前に、読み込みの途中のサーバーに届いても、確定せず、選び直した得意先の納品先と単価を出して、確かめて押し直すよう知らせる。押し直すと、その中身で確定する")]
     public Task Press_that_arrives_while_loading_confirms_nothing() => fixture.RunAsync("order-intake-early", async page =>
     {
         fixture.Clock.Set(new DateTimeOffset(2027, 6, 1, 9, 0, 0, TimeSpan.FromHours(9)));
@@ -176,9 +176,15 @@ public sealed class OrderIntakeScreenTests(ScenarioFixture fixture)
         await page.OpenOrderIntakeAsync(fixture.OfficeUrl);
         await page.ReadOrderDocumentAsync(new FilePayload { Name = "intake-early-press.png", MimeType = "image/png", Buffer = Png });
 
-        // はじめに、明細を1行(ビール 1ケース)足し、得意先 C0005(ビールの得意先ごとの単価 188円がある)を選んで読み終える(確定を押せる)。
+        // はじめに、得意先を選ばずに押すと、理由が出る(何も確定しない)。この知らせは、あとの押し下げがサーバーで扱われたことを見るのに使う
+        // (押し下げを扱うと、画面は、まず前の知らせを消してから、読み込みが終わるのを待つ)
+        await ConfirmButton(page).ClickAsync();
+        Assert.Equal("得意先を選んでください。", await page.GetByTestId("error").InnerTextAsync());
+
+        // 明細を1行(ビール 1ケース)足し、得意先 C0005(ビールの得意先ごとの単価 188円がある)を選んで読み終え、納品先も選ぶ
+        // (C0005 の納品先は2つあるので、選ぶまで空)。確定を押せる。知らせは出たまま。
         // 数量は、欄を離れたときに画面に入る(受注の画面と同じ)。あとの押し下げは欄を離れないので、ここで離れておく
-        // (押し下げで確定してしまう作りなら、確定まで進んで、知らせが出る。数量の不足で断られて、見逃すことがないように)
+        // (押し下げを、読み込みを待たずに送ってしまう作りなら、この中身のまま確定に進む。数量や納品先が空で、すぐに断られることがないように)
         await page.GetByRole(AriaRole.Button, new() { Name = "行を足す" }).ClickAsync();
         var line = page.GetByTestId("intake-line");
         await line.GetByLabel("商品").SelectOptionAsync(new SelectOptionValue { Label = "P0023 ビール 350ml 缶" });
@@ -186,20 +192,30 @@ public sealed class OrderIntakeScreenTests(ScenarioFixture fixture)
         await line.GetByLabel("数量").BlurAsync();
         await page.GetByLabel("得意先").SelectOptionAsync(new SelectOptionValue { Label = "C0005 居酒屋みなも浜" });
         await line.GetByTestId("line-unit-price").Filter(new() { HasText = "188円" }).WaitForAsync();
+        await page.GetByLabel("納品先").SelectOptionAsync(new SelectOptionValue { Label = "本店(〒000-0000 架空県みなも市浜町5-10)" });
         Assert.True(await ConfirmButton(page).IsEnabledAsync());
+        Assert.Equal("得意先を選んでください。", await page.GetByTestId("error").InnerTextAsync());
 
         // 得意先を選び直すのと、確定を押すのを、ブラウザの同じひと続きの処理で行う。押し下げは、ボタンが押せなくなる前
-        // (サーバーが読み込みを始めたことが画面に届く前)に、読み込みの途中のサーバーに届く(通信の遅い所で、すぐ押したときと同じ)
-        await page.EvaluateAsync(
-            """
-            customer => {
-                const select = document.getElementById('intake-customer');
-                select.value = [...select.options].find(option => option.text === customer).value;
-                select.dispatchEvent(new Event('change', { bubbles: true }));
-                document.querySelector('[data-testid=confirm]').click();
-            }
-            """,
-            "C0008 洋食みなも軒");
+        // (サーバーが読み込みを始めたことが画面に届く前)に送られる(通信の遅い所で、すぐ押したときと同じ)。
+        // サーバーは、届いた順に扱う(選び直しで読み込みを始め、DBを待つ間に、押し下げを扱う)が、読み込みは短く、押し下げを扱う前に終わることがある。
+        // そこで、読み込みが読む納品先の表に鍵をかけておき、読み込みが鍵を待ち始め、押し下げが前の知らせを消した(読み込みの途中に扱われた)のを
+        // 見届けてから、鍵を放す(時間に頼らずに、押し下げを、いつも読み込みの途中に扱わせる)
+        await using (var shipTos = await fixture.LockTableAsync("ship_tos"))
+        {
+            await page.EvaluateAsync(
+                """
+                customer => {
+                    const select = document.getElementById('intake-customer');
+                    select.value = [...select.options].find(option => option.text === customer).value;
+                    select.dispatchEvent(new Event('change', { bubbles: true }));
+                    document.querySelector('[data-testid=confirm]').click();
+                }
+                """,
+                "C0008 洋食みなも軒");
+            await shipTos.WaitUntilBlockingAsync();
+            await page.GetByTestId("error").WaitForAsync(new() { State = WaitForSelectorState.Detached });
+        }
 
         // 読み込んだあとの中身(C0008 の納品先と単価)は、使う人がまだ見ていないので、確定しない。
         // 同じ画面に、その中身を出して、確かめて押し直すよう知らせる
