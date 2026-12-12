@@ -9,12 +9,14 @@ using TonyaKit.Application.Auth;
 using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
 using TonyaKit.Application.MasterData;
+using TonyaKit.Application.OrderIntake;
 using TonyaKit.Application.Sales;
 using TonyaKit.Application.Tax;
 using TonyaKit.Infrastructure.Auth;
 using TonyaKit.Infrastructure.Billing;
 using TonyaKit.Infrastructure.Clock;
 using TonyaKit.Infrastructure.Files;
+using TonyaKit.Infrastructure.OrderIntake;
 using TonyaKit.Infrastructure.Persistence;
 using TonyaKit.Infrastructure.SampleData;
 
@@ -151,6 +153,11 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<IInvoiceRenderer, HtmlInvoiceRenderer>();
         services.AddSingleton<IDocumentNumberSequence, DocumentNumberSequence>();
         services.AddSingleton<IPartnerDirectory, PartnerDirectory>();
+
+        // 注文書の読み取り役。既定は、見本の読み取り役(鍵なしで動く。答えは、アプリに埋め込んだ JSON を、初めて使うときに1回読む)。
+        // 本物の読み取り役(AIのAPIを呼ぶ)は、期4でつなぐかを決める
+        services.AddSingleton<IOrderDocumentReader>(
+            _ => new SampleOrderDocumentReader(SampleOrderDocumentReader.LoadEmbeddedAnswers()));
 
         services.AddScoped<SampleDataSeeder>();
         services.AddScoped<IDatabasePreparer, DatabasePreparer>();
