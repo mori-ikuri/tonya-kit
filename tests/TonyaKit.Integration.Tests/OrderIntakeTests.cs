@@ -483,7 +483,7 @@ public sealed class OrderIntakeTests : IAsyncLifetime
         Assert.Equal(expected, (await _app.Documents.FindAsync(confirmed.StoredDocumentId))!.Latest.Amount);
     }
 
-    [Fact(DisplayName = "PDF でも画像(PNG・JPEG)でもないファイル・空のファイル・大きすぎるファイル・名前の無いファイルは、取り込めない。読み取り役に渡さず、何も残さない(取り込み・監査の記録・置き場所のファイル)")]
+    [Fact(DisplayName = "PDF でも画像(PNG・JPEG)でもないファイル・空のファイル・大きすぎるファイル・名前の無いファイル・名前に使えない文字(NUL・改行・文字の向きを変える文字)があるファイルは、取り込めない。例外にならず、読み取り役に渡さず、何も残さない(取り込み・監査の記録・置き場所のファイル)")]
     public async Task Files_that_are_not_pdf_or_images_are_rejected()
     {
         (string FileName, byte[] Content, Error Expected)[] rejected =
@@ -495,6 +495,11 @@ public sealed class OrderIntakeTests : IAsyncLifetime
             ("chumon.pdf", [], DocumentErrors.EmptyContent),
             ("chumon.pdf", [.. "%PDF-1.7\n"u8, .. new byte[StoredDocumentVersion.MaxContentLength - 8]], DocumentErrors.ContentTooLarge),
             (" ", OrderPdf, DocumentErrors.FileNameRequired),
+
+            // NUL は DB が受け取らない(保存のところで例外になる)。改行と、文字の向きを変える文字(RLO)は、一覧や監査の記録で、名前を違って見せる
+            ($"chumon{(char)0x0000}.pdf", OrderPdf, DocumentErrors.FileNameHasInvalidCharacter),
+            ($"chumon{(char)0x000A}.pdf", OrderPdf, DocumentErrors.FileNameHasInvalidCharacter),
+            ($"注文書{(char)0x202E}fdp.exe", OrderPdf, DocumentErrors.FileNameHasInvalidCharacter),
         ];
 
         foreach (var (fileName, content, expected) in rejected)

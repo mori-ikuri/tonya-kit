@@ -105,7 +105,8 @@ public sealed class OrderDocumentIntake
     public IReadOnlyList<IntakeAmendment>? Amendments { get; private set; }
 
     /// <summary>
-    /// 取り込むファイルの決まり:ファイル名がある(前後の空白を除いて、255文字まで)・中身が空でない・大きすぎない(20MBまで)。
+    /// 取り込むファイルの決まり:ファイル名がある(前後の空白を除いて、255文字まで。使えない文字を含まない。保存した書類の版と同じ決まり)・
+    /// 中身が空でない・大きすぎない(20MBまで)。
     /// 読み取り役に渡す前に確かめられるように、取り込みを作らなくても呼べる。中身の種類は、呼ぶ側が中身の頭のバイトで確かめる。
     /// </summary>
     public static Result ValidateFile(string? fileName, long size)
@@ -118,6 +119,13 @@ public sealed class OrderDocumentIntake
         if (fileName.Trim().Length > StoredDocumentVersion.FileNameMaxLength)
         {
             return DocumentErrors.FileNameTooLong;
+        }
+
+        // 制御文字(NUL・タブ・改行など)・行と段落の区切り・文字の向きを変える文字(StoredDocumentVersion.HasInvalidFileNameCharacter)。
+        // ファイル名は、取り込みの一覧・監査の記録の対象の番号・確定でできる保存した書類に、そのまま入るので、ファイルを置く前に断る
+        if (StoredDocumentVersion.HasInvalidFileNameCharacter(fileName.Trim()))
+        {
+            return DocumentErrors.FileNameHasInvalidCharacter;
         }
 
         if (size <= 0)

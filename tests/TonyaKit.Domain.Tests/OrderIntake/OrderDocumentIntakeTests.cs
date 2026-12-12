@@ -5,7 +5,7 @@ namespace TonyaKit.Domain.Tests.OrderIntake;
 
 /// <summary>
 /// 注文書の取り込み(期1-4)。読み取り済み → 確定 の1回だけ動く。
-/// 取り込むファイルは、ファイル名があり、空でなく、20MBまで。確定は1回だけ(受注は1つだけ作る)。
+/// 取り込むファイルは、ファイル名があり(使えない文字を含まない)、空でなく、20MBまで。確定は1回だけ(受注は1つだけ作る)。
 /// </summary>
 public class OrderDocumentIntakeTests
 {
@@ -57,6 +57,43 @@ public class OrderDocumentIntakeTests
         // 取り込みを作るときも、同じ決まりで断る
         Assert.Equal(
             DocumentErrors.EmptyContent, OrderDocumentIntake.Read(Guid.CreateVersion7(), Input() with { Size = 0 }).Error);
+    }
+
+    [Theory(DisplayName = "ファイル名に、制御文字(NUL・タブ・改行など)・行と段落の区切り(LS・PS)・文字の向きを変える文字(ALM・LRM・RLM・LRE〜RLO・LRI〜PDI)があると、取り込めない(保存した書類の版と同じ決まり)")]
+    [InlineData(0x0000)]
+    [InlineData(0x0009)]
+    [InlineData(0x000A)]
+    [InlineData(0x000D)]
+    [InlineData(0x007F)]
+    [InlineData(0x0085)]
+    [InlineData(0x2028)]
+    [InlineData(0x2029)]
+    [InlineData(0x061C)]
+    [InlineData(0x200E)]
+    [InlineData(0x200F)]
+    [InlineData(0x202A)]
+    [InlineData(0x202E)]
+    [InlineData(0x2066)]
+    [InlineData(0x2069)]
+    public void File_name_with_an_invalid_character_is_rejected(int codePoint)
+    {
+        var fileName = $"chumon{(char)codePoint}fdp.exe";
+
+        Assert.Equal(DocumentErrors.FileNameHasInvalidCharacter, OrderDocumentIntake.ValidateFile(fileName, 1).Error);
+        Assert.Equal(
+            DocumentErrors.FileNameHasInvalidCharacter,
+            OrderDocumentIntake.Read(Guid.CreateVersion7(), Input() with { FileName = fileName }).Error);
+    }
+
+    [Fact(DisplayName = "ファイル名の前後のタブや改行は、空白として除いて取り込む")]
+    public void Tabs_and_line_breaks_around_the_file_name_are_trimmed()
+    {
+        var fileName = $"{(char)0x0009}chumon.pdf{(char)0x000D}{(char)0x000A}";
+
+        var intake = OrderDocumentIntake.Read(Guid.CreateVersion7(), Input() with { FileName = fileName });
+
+        Assert.True(intake.IsSuccess, intake.Error?.Message);
+        Assert.Equal("chumon.pdf", intake.Value.FileName);
     }
 
     [Fact(DisplayName = "中身の種類(PDF・PNG・JPEG のほか)・ハッシュ値・読み取り役・取り込んだ人のまちがいは、プログラムのまちがい(例外)")]
