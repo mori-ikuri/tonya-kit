@@ -3,6 +3,7 @@ using TonyaKit.Domain;
 using TonyaKit.Domain.Billing;
 using TonyaKit.Domain.Documents;
 using TonyaKit.Domain.MasterData;
+using TonyaKit.Domain.OrderIntake;
 using TonyaKit.Domain.Sales;
 
 namespace TonyaKit.Web.Shared;
@@ -127,4 +128,44 @@ public static class DisplayFormat
     /// <summary>ファイルの大きさ(例:12,345バイト)。</summary>
     public static string Bytes(long size) =>
         size.ToString("#,0", CultureInfo.InvariantCulture) + "バイト";
+
+    /// <summary>
+    /// 税率の区分(用語集の言葉)。率そのもの(10%・8%)は、日付で決まる税率の表にあるので、ここには書かない
+    /// (請求書は、税率の表の率に、軽減税率の印を添えて出す)。
+    /// </summary>
+    public static string TaxCategoryName(TaxCategory category) => category switch
+    {
+        TaxCategory.Standard => "標準税率",
+        TaxCategory.Reduced => "軽減税率",
+        _ => category.ToString(),
+    };
+
+    /// <summary>注文書の取り込みの状態。</summary>
+    public static string Status(OrderDocumentIntakeStatus status) => status switch
+    {
+        OrderDocumentIntakeStatus.Read => "読み取り済み",
+        OrderDocumentIntakeStatus.Confirmed => "確定",
+        _ => status.ToString(),
+    };
+
+    /// <summary>下書きの商品の候補の出どころ。</summary>
+    public static string Source(IntakeProductSource source) => source switch
+    {
+        IntakeProductSource.Reader => "読み取り役",
+        IntakeProductSource.Alias => "呼び名の表",
+        _ => source.ToString(),
+    };
+
+    /// <summary>注文書の取り込みで、人が直した所の種類。</summary>
+    public static string Kind(IntakeAmendmentKind kind) => kind switch
+    {
+        IntakeAmendmentKind.Customer => "得意先",
+        IntakeAmendmentKind.DocumentDate => "注文書の日付",
+        IntakeAmendmentKind.RequestedDeliveryDate => "希望の納期",
+        IntakeAmendmentKind.Product => "商品",
+        IntakeAmendmentKind.Quantity => "数量",
+        IntakeAmendmentKind.LineAdded => "行を足した",
+        IntakeAmendmentKind.LineRemoved => "行を消した",
+        _ => kind.ToString(),
+    };
 }
