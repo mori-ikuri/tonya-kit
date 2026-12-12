@@ -138,32 +138,43 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
         await SelectCustomerAsync(page, "C0004 みなも北町マート");
         Assert.True(await RegisterButton(page).IsEnabledAsync());
 
-        // 入金額を入れておく(あとで、サーバーが選び直しを扱い終えたことを見る印に使う。入金額は、押せるかどうかに関わらない)
+        // 入金額を入れておく(あとで、サーバーが選び直しを受け取ったことを見る印に使う。入金額は、押せるかどうかに関わらない)
         await page.GetByLabel("入金額").FillAsync("5000");
 
         // 「登録する」が押せるようになるたびに、そのときに画面に出ている、読み終わった得意先(請求書の見出し。読み込みの途中は無い)を
-        // 書き留める(読み込みの途中や、前の得意先の中身のときに、押せるようになっていないかを見る)
+        // 書き留める(読み込みの途中や、前の得意先の中身のときに、押せるようになっていないかを見る)。
+        // 書き留めるのは、ブラウザがボタンの disabled を外す、その場(Blazor は、ボタンの removeAttribute で外す)。1回の描き直しは、
+        // 画面の上から順に入るので、そのときには、同じ描き直しの見出し(ボタンより上にある)が、もう入っている。
+        // MutationObserver で見ると、見張りが呼ばれるのは、いっしょに届いた描き直しを全部入れたあとなので、前の得意先で押せるようになった
+        // 描き直しと、次の描き直しがいっしょに届くと、次の見出ししか見えず、見逃すことがあった。
+        // 外し方が変わって書き留められなくなったときは、記録が空になり、最後の確かめで落ちる(見逃しにはならない)
         await page.EvaluateAsync(
             """
             () => {
                 window.tonyakitEnabledWith = [];
                 const button = [...document.querySelectorAll('button')].find(candidate => candidate.textContent.trim() === '登録する');
-                new MutationObserver(records => records
-                    .filter(record => record.oldValue !== null && !button.disabled)
-                    .forEach(() => window.tonyakitEnabledWith.push(
-                        document.querySelector('[data-testid=target-customer]')?.textContent ?? '(読み込みの途中)')))
-                    .observe(button, { attributeFilter: ['disabled'], attributeOldValue: true });
+                const removeAttribute = button.removeAttribute;
+                button.removeAttribute = function (name) {
+                    if (name === 'disabled' && this.hasAttribute('disabled')) {
+                        window.tonyakitEnabledWith.push(
+                            document.querySelector('[data-testid=target-customer]')?.textContent ?? '(読み込みの途中)');
+                    }
+
+                    return removeAttribute.call(this, name);
+                };
             }
             """);
 
         // ブラウザの同じひと続きの処理で、C0005 を選び、続けて C0004 に選び直す。2回めの選び直しは、C0005 の読み込みの途中に扱わせたいが、
         // 読み込みは短く、DBの返事がもう届いているとその場で終わるので、鍵が無いと、扱う前に C0005 を読み終わることがある
         // (そのときは、押せない形が一度も出なかったり、押せるに変わった記録が C0005 のときだけになったりして、時間しだいで落ちた)。
-        // そこで、読み込みがはじめに読む入金の表に鍵をかけておき、C0005 の読み込みが鍵を待ち始め、2回めの選び直しをサーバーが扱ったのを
-        // 見届けてから、鍵を放す。扱ったことは画面に出ない(読み込みの途中は「読み込み中…」のまま)ので、印を使う:
-        // 同じひと続きの処理で、続けて入金額の欄に、ブラウザは数として受け付けるが、サーバーは額として読めない値(1e3。指数を使う書き方)を送る。
-        // 画面は、読めない値を受け取ると、欄を前の額(5000)に描き直す。サーバーは、届いた出来事を、届いた順に1つずつ扱うので、
-        // 欄が 5000 に戻ったら、その前に送った2回の選び直しも扱い終えている
+        // そこで、読み込みがはじめに読む入金の表に鍵をかけておき、C0005 の読み込みが鍵を待ち始め、2回めの選び直しをサーバーが扱い始めたのを
+        // 見届けてから、鍵を放す。扱い始めたことは画面に出ない(読み込みの途中は「読み込み中…」のまま)ので、印を使う:
+        // 同じひと続きの処理で、続けて入金額の欄に、ブラウザは数として受け付けるが、サーバーは額として読めない値(1e3。指数を使う書き方)を送る
+        // (入金額の欄は、打つたびにサーバーへ送る形(@bind:event="oninput")なので、input の出来事で届く)。画面は、読めない値を受け取ると、
+        // 欄を前の額(5000)に描き直す。サーバーは、届いた出来事を、届いた順に扱う(前の出来事の処理が、読み込みなどを待っている間に、
+        // 次の出来事を扱う)ので、欄が 5000 に戻ったら、その前に送った2回の選び直しも、サーバーが受け取って扱い始めている
+        // (2回めの選び直しで、読み込みは、C0005 の読み込みが終わるのを待ってから C0004 を読むものに替わっている)
         await using (var payments = await fixture.LockTableAsync("customer_payments"))
         {
             await page.EvaluateAsync(
