@@ -27,11 +27,25 @@ public sealed class ScenarioFixture : IAsyncLifetime
     private readonly string _workDirectory =
         Path.Combine(Path.GetTempPath(), $"tonyakit-scenario-{Guid.NewGuid():N}");
 
+    // 終わったときに残すアプリの記録のファイル名の頭(もう1つの舞台の記録を、この舞台の記録で上書きしないように)
+    private readonly string _logPrefix;
+
     private IPlaywright? _playwright;
     private IBrowser? _browser;
 
     public ScenarioFixture()
+        : this(logPrefix: "")
     {
+    }
+
+    /// <summary>
+    /// もう1つの舞台(<see cref="AcceptanceStage"/>)を作るときに使う。アプリの記録を、頭に <paramref name="logPrefix"/> を付けた名前で残す。
+    /// DB・時計・書類の置き場所・アプリのポートは、舞台ごとに新しく決まる(<see cref="TestDatabase"/> の名前と、作業の場所は、毎回新しい名前。
+    /// ポートは、空いているものをアプリが選ぶ)ので、2つの舞台はぶつからない。ぶつかるのは、記録のファイル名だけ。
+    /// </summary>
+    internal ScenarioFixture(string logPrefix)
+    {
+        _logPrefix = logPrefix;
         Directory.CreateDirectory(_workDirectory);
         Clock = new ScenarioClock(Path.Combine(_workDirectory, "clock.txt"));
     }
@@ -97,7 +111,7 @@ public sealed class ScenarioFixture : IAsyncLifetime
         foreach (var app in _apps)
         {
             await app.DisposeAsync();
-            await File.WriteAllTextAsync(Path.Combine(ArtifactsDirectory, $"{app.Name}.log"), app.Log);
+            await File.WriteAllTextAsync(Path.Combine(ArtifactsDirectory, $"{_logPrefix}{app.Name}.log"), app.Log);
         }
 
         _apps.Clear();
