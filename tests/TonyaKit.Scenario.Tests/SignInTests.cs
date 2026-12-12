@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Playwright;
 using TonyaKit.Infrastructure.SampleData;
 
@@ -125,5 +126,32 @@ public sealed class SignInTests(ScenarioFixture fixture)
         await page.GotoAsync(fixture.WarehouseUrl + "/shipments");
         await page.Heading("ログイン").WaitForAsync();
         Assert.StartsWith("/login", page.PathAndQuery());
+    });
+
+    [Fact(DisplayName = "前のログインが確かめで切られたとき(利用者の印が変わった・DBを作り直して利用者がもういない)は、エラーの画面ではなく、ログインの画面に送られ、入り直せる")]
+    public Task Rejected_sign_in_is_sent_to_the_sign_in_page() => fixture.RunAsync("sign-in-stamp-renewed", async page =>
+    {
+        // 時計を決めてからログインする(ほかの筋書きと重ならない日付。業務の記録は作らない)
+        fixture.Clock.Set(new DateTimeOffset(2027, 10, 4, 9, 0, 0, TimeSpan.FromHours(9)));
+        await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
+        await page.Heading("ホーム").WaitForAsync();
+
+        // 利用者の印が変わる(DBを作り直して、前のログインの利用者がもういないときと、同じ確かめの道を通る)。
+        // Identity は、ログインから一定の時間(既定30分)より後に開いたときに、印を確かめるので、その時間より長く進める
+        await fixture.RenewSecurityStampAsync(SampleAccounts.Office);
+        fixture.Clock.Advance(new SecurityStampValidatorOptions().ValidationInterval + TimeSpan.FromMinutes(5));
+
+        var response = await page.GotoAsync(fixture.OfficeUrl + "/sales-orders");
+
+        // エラーの画面(500)ではなく、ログインの画面に送られる
+        Assert.Equal(200, response?.Status);
+        Assert.StartsWith("/login", page.PathAndQuery());
+        await page.Heading("ログイン").WaitForAsync();
+        Assert.Equal(0, await page.SignOutButton().CountAsync());
+
+        // 入り直すと、元の場所に戻る
+        await page.SubmitSignInAsync(SampleAccounts.Office);
+        await page.Heading("受注の一覧").WaitForAsync();
+        Assert.Equal("/sales-orders", page.PathAndQuery());
     });
 }

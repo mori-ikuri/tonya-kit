@@ -183,14 +183,21 @@ public static class InfrastructureServiceCollectionExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(accessDeniedPath);
 
         // ログインのクッキーだけを使う(外部のログインや二要素認証のクッキーは、作らないので登録しない)
-        services.AddAuthentication(IdentityConstants.ApplicationScheme)
-            .AddApplicationCookie()
+        var authentication = services.AddAuthentication(IdentityConstants.ApplicationScheme);
+        authentication.AddApplicationCookie()
             .Configure(options =>
             {
                 options.Cookie.Name = cookieName;
                 options.LoginPath = loginPath;
                 options.AccessDeniedPath = accessDeniedPath;
             });
+
+        // ただし、二要素認証の「この端末を覚えておく」の仕組みは、名前だけ登録する(このクッキーは作らない)。
+        // Identity のログインの確かめ(SecurityStampValidator)は、利用者がもういない・利用者の印が変わったと分かったとき
+        // (DBを作り直したあとに、前のログインのクッキーで開いたときなど)、ログインのクッキーと、この仕組みの両方からサインアウトする。
+        // この仕組みが無いと、そこで例外になり、ログインの画面ではなく、エラーの画面になるため
+        authentication.AddTwoFactorRememberMeCookie()
+            .Configure(options => options.Cookie.Name = cookieName + ".TwoFactorRememberMe");
 
         new IdentityBuilder(typeof(AppUser), typeof(IdentityRole<Guid>), services)
             .AddSignInManager();

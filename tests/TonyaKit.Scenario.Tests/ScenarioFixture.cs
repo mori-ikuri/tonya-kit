@@ -189,6 +189,26 @@ public sealed class ScenarioFixture : IAsyncLifetime
     }
 
     /// <summary>
+    /// 利用者の印(ASP.NET Core Identity の SecurityStamp)を、新しい値にする。筋書きの準備だけに使う。
+    /// 印が変わると、その利用者の前のログインは、ログインの確かめ(ログインから一定の時間より後に開いたとき)で切られる。
+    /// DBを作り直したとき(前のログインの利用者が、もういない)や、パスワードを変えたときと同じ確かめの道を通るので、
+    /// その道を、画面から確かめるために使う(期1には、パスワードを変える画面が無く、利用者の型はアプリの外に見せないので、SQLで変える)。
+    /// </summary>
+    public async Task RenewSecurityStampAsync(string userName)
+    {
+        await using var connection = new NpgsqlConnection(_database.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE users SET security_stamp = @stamp WHERE user_name = @name";
+        command.Parameters.AddWithValue("stamp", Guid.NewGuid().ToString("N"));
+        command.Parameters.AddWithValue("name", userName);
+        if (await command.ExecuteNonQueryAsync() != 1)
+        {
+            throw new InvalidOperationException($"利用者 {userName} がいません。");
+        }
+    }
+
+    /// <summary>
     /// テストのDBの表に、別のつなぎで鍵をかけて、アプリがその表を読みにいったら、鍵を放すまで待たせる。
     /// 画面の読み込み(DBを読む)の途中に、押し下げがサーバーに届く筋書きを、時間に頼らずに作るためだけに使う
     /// (読み込みは短いので、鍵が無いと、押し下げより先に終わることがある)。
