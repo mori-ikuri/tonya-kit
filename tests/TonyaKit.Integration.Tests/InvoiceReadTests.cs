@@ -1,9 +1,17 @@
 using System.Data;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using TonyaKit.Application;
 using TonyaKit.Application.Billing;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Billing;
 using TonyaKit.Domain.MasterData;
+using TonyaKit.Infrastructure;
+using TonyaKit.Infrastructure.Files;
+using TonyaKit.Infrastructure.Persistence;
 
 namespace TonyaKit.Integration.Tests;
 
@@ -13,7 +21,11 @@ namespace TonyaKit.Integration.Tests;
 /// 請求書の詳細の読み出しも、作業のまとまりの読み出し(取り消し・出し直しで使う)も、集まりごとに文を分けて読む。
 /// 分けて読んでも、読み出しは同じ時点にそろえる(docs/05-architecture.md の5):どちらも、REPEATABLE READ のトランザクションの中で
 /// 読むので、読んでいる途中の、ほかの人の取り消しは混ざらない。
-/// 確かめ方:アプリがDBに打った文を記録して、文ごとに返る行を数える。文と文のあいだに、ほかの人の取り消しを割り込ませる。
+/// 出し直しで入る売上の読み出し(請求書と売上の2つの文で読む)も、同じく REPEATABLE READ のトランザクションの中で読む(1-4。確かめ役の指摘から)。
+/// 確かめ方:アプリがDBに打った文を記録して、文ごとに返る行を数える。文と文のあいだに、ほかの人の取り消しや売上を割り込ませる。
+/// 分けて読むと、入れた売上の並びが、DBの読み方しだいになるので、請求書は、入れた売上を売上の Id の順にそろえて返す(1-4。1-3のレビューから)。
+/// 分けるのを忘れた読み出しは、テストのとき(DBつき・筋書き)には、EF Core の知らせ(MultipleCollectionIncludeWarning)を例外にして見つける
+/// (1-4。1-3のレビューから)。製品のアプリは、いままでどおり知らせのまま。
 /// </summary>
 public sealed class InvoiceReadTests : IAsyncLifetime
 {
@@ -135,7 +147,7 @@ public sealed class InvoiceReadTests : IAsyncLifetime
         var opened = await _app.Invoices.FindAsync(first.Id);
 
         var reissued = await _app.Invoices.ReissueAsync(
-            new InvoiceReissueRequest(first.Id, opened!.Version), TestApp.OfficeClerk);
+            await _app.ReissueRequestAsync(first.Id, opened!.Version), TestApp.OfficeClerk);
 
         Assert.True(reissued.IsSuccess, reissued.Error?.Message);
         Assert.Equal(("IV-2601-0001", "IV-2601-0002"), (reissued.Value.Cancelled.Number, reissued.Value.Issued.Number));
@@ -156,6 +168,44 @@ public sealed class InvoiceReadTests : IAsyncLifetime
         Assert.Equal(["IV-2601-0001:Cancelled", "IV-2601-0002:Issued"], second.History.Select(entry => $"{entry.Number}:{entry.Status}"));
     }
 
+    [Fact(DisplayName = "入れた売上は、発行した時も、読み直した時も、売上の Id の順(DBの uuid の並び)。発行と取り消しの監査の記録も、同じ並びになる")]
+    public async Task Sales_are_listed_in_sale_id_order_when_reread()
+    {
+        // 1/5 に売上A、1/8 に売上B を立て、そのあとで A の単価を赤黒で直す(赤と黒の売上の日は、元の売上の日の 1/5)。
+        // 請求書の行は、売上の日・番号の順(A・赤・黒・B)に写すが、売上の Id は、立てた順(A・B・赤・黒)
+        var saleA = await _app.ShipNewAsync("C0001", ("P0001", 24));
+        AdvanceTo(new DateOnly(2026, 1, 8));
+        await _app.ShipNewAsync("C0001", ("P0008", 24));
+        _app.Clock.Advance(TimeSpan.FromHours(1));
+        var reversed = await _app.ReverseAsync(saleA, ("P0001", 85m));
+        Assert.True(reversed.IsSuccess, reversed.Error?.Message);
+        var issued = await IssueClosingAsync();
+
+        var idOrder = await _app.QueryStringsAsync("SELECT sale_id::text FROM invoice_sales ORDER BY sale_id");
+        var detail = await _app.Invoices.FindAsync(issued.Id);
+        Assert.NotNull(detail);
+        Assert.Equal(4, idOrder.Count);
+        Assert.Equal(
+            [idOrder[0], idOrder[2], idOrder[3], idOrder[1]],
+            detail.Lines.Select(line => line.SaleId.ToString()).Distinct());
+
+        // 発行の記録は、発行した時の請求書から、Id の順で残る
+        Assert.Equal(idOrder, await AuditedSaleIdsAsync("Issue", "after"));
+
+        // 作業のまとまりで読み直した請求書(取り消し・出し直しで使う)も、Id の順
+        await using (var unitOfWork = _app.Get<IUnitOfWorkFactory>().Begin())
+        {
+            var invoice = await unitOfWork.Invoices.FindAsync(issued.Id);
+            Assert.NotNull(invoice);
+            Assert.Equal(idOrder, invoice.Sales.Select(sale => sale.SaleId.ToString()));
+        }
+
+        // 取り消しの記録(読み直した請求書から作る)の前と後も、発行の記録と同じ並び
+        await CancelAsync(issued.Id, detail.Version);
+        Assert.Equal(idOrder, await AuditedSaleIdsAsync("Cancel", "before"));
+        Assert.Equal(idOrder, await AuditedSaleIdsAsync("Cancel", "after"));
+    }
+
     [Fact(DisplayName = "無い請求書の詳細を読み出すと、何も返らない(このときも、見張りの対象のまま、REPEATABLE READ のトランザクションの中で読む)")]
     public async Task Detail_read_of_a_missing_invoice_returns_nothing()
     {
@@ -165,6 +215,97 @@ public sealed class InvoiceReadTests : IAsyncLifetime
         Assert.NotEmpty(statements);
         AssertWatchedRepeatableRead(statements);
     }
+
+    [Fact(DisplayName = "出し直しで入る売上を読み出している途中(請求書を読んだあと)に、ほかの人がその期間の売上を立てても、並ぶ売上は、はじめの文の時点にそろう(どちらの文も、見張りの対象のまま、REPEATABLE READ のトランザクションの中で読む)")]
+    public async Task Reissue_sales_read_sees_one_point_in_time()
+    {
+        var issued = await IssueSmallClosingInvoiceAsync();
+        var listed = await _app.Invoices.ListReissueSalesAsync(issued.Id);
+
+        // はじめの文(請求書)を読んだあと、2番めの文(売上)を打つ前に、ほかの人が、同じ締めの日(1/20)までの売上を立てる
+        var interrupted = false;
+        _app.Sql.BeforeStatement(2, async () =>
+        {
+            await _app.ShipNewAsync("C0001", ("P0008", 24));
+            interrupted = true;
+        });
+        var (sales, statements) = await _app.Sql.RecordAsync(() => _app.Invoices.ListReissueSalesAsync(issued.Id));
+
+        Assert.True(interrupted, "2番めの文の直前に、割り込めていません(請求書と売上を、2つの文で読んでいない)。");
+        Assert.Equal(listed.Select(sale => sale.SaleId), sales.Select(sale => sale.SaleId));
+        Assert.Equal(2, statements.Count);
+        AssertWatchedRepeatableRead(statements);
+
+        // 割り込ませた売上は、立っている(読み直すと、並ぶ)
+        Assert.Equal(
+            ["SA-2601-0001", "SA-2601-0002"],
+            (await _app.Invoices.ListReissueSalesAsync(issued.Id)).Select(sale => sale.Number));
+    }
+
+    [Fact(DisplayName = "DBつきのテストでは、いくつもの集まりを、集まりごとに文を分けずに1つの文で読むと、例外になる(分けるのを忘れた読み出しを見つける。分けて読めば読める)")]
+    public async Task Reading_several_collections_in_one_statement_throws_in_tests()
+    {
+        var issued = await IssueSmallClosingInvoiceAsync();
+        await using var db = _app.CreateDbContext();
+
+        // 請求書をそのまま読む(請求書の一部の、行・税率ごとの合計・入れた売上の3つの集まりを、いっしょに読む)
+        AssertMultipleCollectionError(await Assert.ThrowsAsync<InvalidOperationException>(
+            () => db.Invoices.AsNoTracking().ToListAsync()));
+
+        // 2つの集まり(行と入れた売上)だけを選んで読む
+        AssertMultipleCollectionError(await Assert.ThrowsAsync<InvalidOperationException>(
+            () => db.Invoices.AsNoTracking().Select(invoice => new { invoice.Lines, invoice.Sales }).ToListAsync()));
+
+        // 集まりごとに文を分ければ、読める
+        var invoice = Assert.Single(await db.Invoices.AsNoTracking().AsSplitQuery().ToListAsync());
+        Assert.Equal(issued.Id, invoice.Id);
+        Assert.Single(invoice.Lines);
+        Assert.Single(invoice.TaxSummaries);
+        Assert.Single(invoice.Sales);
+    }
+
+    [Theory(DisplayName = "アプリと開発の道具は、構成の Database:ThrowOnMultipleCollectionInclude が true のときだけ、分けずに読む読み出しを例外にする(無いときと false のときは、製品のアプリのとおり知らせだけで、そのまま読める)")]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    [InlineData(null, false)]
+    public async Task Apps_throw_on_reading_several_collections_only_when_configured(string? setting, bool throws)
+    {
+        var issued = await IssueSmallClosingInvoiceAsync();
+
+        // 3つのアプリと開発の道具と同じ登録(構成から読む形)。DBは、このテストのものにつなぐ
+        var values = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Default"] = _app.ConnectionString,
+            [FileStoreSettings.ConfigurationKey] = _app.FileStoreRoot,
+        };
+        if (setting is not null)
+        {
+            values[DatabaseSettings.ThrowOnMultipleCollectionIncludeKey] = setting;
+        }
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddTonyaKitInfrastructure(
+            new ConfigurationBuilder().AddInMemoryCollection(values).Build(), new FakeHostEnvironment("Development"));
+        await using var provider = services.BuildServiceProvider();
+        await using var db = await provider.GetRequiredService<IDbContextFactory<TonyaKitDbContext>>().CreateDbContextAsync();
+
+        Func<Task<List<Invoice>>> readInOneStatement = () => db.Invoices.AsNoTracking().ToListAsync();
+        if (throws)
+        {
+            AssertMultipleCollectionError(await Assert.ThrowsAsync<InvalidOperationException>(readInOneStatement));
+        }
+        else
+        {
+            var invoice = Assert.Single(await readInOneStatement());
+            Assert.Equal(issued.Id, invoice.Id);
+            Assert.Single(invoice.Lines);
+        }
+    }
+
+    /// <summary>いくつもの集まりを、分けずに1つの文で読んだときの例外(EF Core の知らせ MultipleCollectionIncludeWarning を、例外にしたもの)。</summary>
+    private static void AssertMultipleCollectionError(InvalidOperationException error) =>
+        Assert.Contains(nameof(RelationalEventId.MultipleCollectionIncludeWarning), error.Message);
 
     /// <summary>
     /// どの文も、見張りの対象の DbContext(トランザクションの外で文が走ったら、その場で止まる)で、
@@ -221,6 +362,15 @@ public sealed class InvoiceReadTests : IAsyncLifetime
     {
         var cancelled = await _app.Invoices.CancelAsync(new InvoiceCancelRequest(invoiceId, version), TestApp.OfficeClerk);
         Assert.True(cancelled.IsSuccess, cancelled.Error?.Message);
+    }
+
+    /// <summary>請求書の監査の記録(その操作の1件)の、前か後の中身(JSON)に残った、入れた売上の Id(残った並びのまま)。</summary>
+    private async Task<List<string>> AuditedSaleIdsAsync(string action, string column)
+    {
+        var json = Assert.Single(await _app.QueryStringsAsync(
+            $"SELECT {column}::text FROM audit_logs WHERE target_type = 'Invoice' AND action = '{action}'"));
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.GetProperty("SaleIds").EnumerateArray().Select(id => id.GetString()!).ToList();
     }
 
     /// <summary>記録した文が返す行の合計(文ごとに、同じ値でもう一度打って数える)。</summary>

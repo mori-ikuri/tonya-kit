@@ -102,6 +102,7 @@ public class InvoiceTests
         Assert.Equal((RoundingMode.Floor, IssuedAt), (invoice.RoundingMode, invoice.IssuedAt));
         Assert.Null(invoice.CancelledAt);
         Assert.Null(invoice.ReplacesInvoiceId);
+        Assert.Null(invoice.ReplacesInvoiceNumber);
     }
 
     [Fact(DisplayName = "返品の行の税率は、元の売上の日の税率(返品の日に税率が変わっていても、元の取引の税率で返す)")]
@@ -205,6 +206,8 @@ public class InvoiceTests
         "締め請求なのに期間が無い",
         "都度請求なのに期間がある",
         "同じ売上を2回",
+        "出し直しの前の請求書の番号が空",
+        "出し直しの前の請求書の Id が空",
     ];
 
     [Theory(DisplayName = "渡し方のまちがい(呼ぶ側のプログラムのまちがい)は、例外にする")]
@@ -224,6 +227,8 @@ public class InvoiceTests
             "締め請求なのに期間が無い" => (ClosingInput() with { Period = null }, Source([original])),
             "都度請求なのに期間がある" => (PerSaleInput() with { Period = January20 }, Source([original])),
             "同じ売上を2回" => (ClosingInput(), Source([original, original])),
+            "出し直しの前の請求書の番号が空" => (ClosingInput() with { Replaces = new ReplacedInvoice(Guid.CreateVersion7(), " ") }, Source([original])),
+            "出し直しの前の請求書の Id が空" => (ClosingInput() with { Replaces = new ReplacedInvoice(Guid.Empty, "IV-2701-0001") }, Source([original])),
             _ => throw new ArgumentOutOfRangeException(nameof(reason)),
         };
 
@@ -251,13 +256,38 @@ public class InvoiceTests
         Assert.Equal(cancelledAt, invoice.CancelledAt);
     }
 
-    [Fact(DisplayName = "写しは、発行するときに1回だけ付ける(付け直せない)")]
+    [Fact(DisplayName = "入れた売上は、売上の Id の順で返す(行を写す順の、売上の日・番号の順とは別。Guid の順は、文字の形の順)")]
+    public void Sales_are_listed_in_sale_id_order()
+    {
+        // Id は、売上の番号と逆の順にしておく(行は番号の順に写すので、入れる順は、Id の大きい順になる)。
+        // 先頭の4バイトだけが違う Id の組も混ぜる(01000000-… と 00000001-… は、メモリの上のバイトの並びで比べると、順が逆になる)
+        var largest = Guid.Parse("01000000-0000-7000-8000-000000000000");
+        var middle = Guid.Parse("00000001-0000-7000-8000-000000000000");
+        var smallest = Guid.Parse("00000000-0000-7000-8000-000000000002");
+        var first = ShippedSale("SA-2701-0001", largest);
+        var second = ShippedSale("SA-2701-0002", middle);
+        var third = ShippedSale("SA-2701-0003", smallest);
+
+        var invoice = Invoice.Issue(Guid.CreateVersion7(), "IV-2701-0001", ClosingInput(), Source([second, third, first])).Value;
+
+        Assert.Equal(["SA-2701-0001", "SA-2701-0002", "SA-2701-0003"], invoice.Lines.Select(line => line.SaleNumber).Distinct());
+        Assert.Equal([smallest, middle, largest], invoice.Sales.Select(sale => sale.SaleId));
+        Assert.Equal(
+            ["00000000-0000-7000-8000-000000000002", "00000001-0000-7000-8000-000000000000", "01000000-0000-7000-8000-000000000000"],
+            invoice.Sales.Select(sale => sale.SaleId.ToString()));
+
+        // 取り消しても、並びは変わらない
+        Assert.True(invoice.Cancel(IssuedAt.AddHours(1)).IsSuccess);
+        Assert.Equal([smallest, middle, largest], invoice.Sales.Select(sale => sale.SaleId));
+    }
+
+    [Fact(DisplayName = "写しは、発行するときに1回だけ付ける(付ける前は空の Id。付け直せない)")]
     public void Copy_is_attached_once()
     {
         var (sales, originals) = JanuarySales();
         var invoice = Invoice.Issue(Guid.CreateVersion7(), "IV-2701-0001", ClosingInput(), Source(sales, originals)).Value;
         var copyId = Guid.CreateVersion7();
-        Assert.Null(invoice.CopyDocumentId);
+        Assert.Equal(Guid.Empty, invoice.CopyDocumentId);
 
         invoice.AttachCopy(copyId);
 
@@ -268,15 +298,19 @@ public class InvoiceTests
             () => Invoice.Issue(Guid.CreateVersion7(), "IV-2701-0002", ClosingInput(), Source(sales, originals)).Value.AttachCopy(Guid.Empty));
     }
 
-    [Fact(DisplayName = "出し直した請求書は、取り消した前の請求書を指す")]
+    [Fact(DisplayName = "出し直した請求書は、取り消した前の請求書を指し、その番号を写して持つ(写しに載せる)")]
     public void Reissued_invoice_points_to_the_cancelled_one()
     {
-        var replaced = Guid.CreateVersion7();
+        var replaced = new ReplacedInvoice(Guid.CreateVersion7(), "IV-2701-0001");
 
         var invoice = Invoice.Issue(
-            Guid.CreateVersion7(), "IV-2701-0002", ClosingInput() with { ReplacesInvoiceId = replaced }, Source([ShippedSale()])).Value;
+            Guid.CreateVersion7(), "IV-2701-0002", ClosingInput() with { Replaces = replaced }, Source([ShippedSale()])).Value;
 
-        Assert.Equal(replaced, invoice.ReplacesInvoiceId);
+        Assert.Equal((replaced.Id, "IV-2701-0001"), (invoice.ReplacesInvoiceId, invoice.ReplacesInvoiceNumber));
+
+        // 取り消しても、前の請求書の番号はそのまま(取り消しのほかは、書き換えない)
+        Assert.True(invoice.Cancel(IssuedAt.AddHours(1)).IsSuccess);
+        Assert.Equal((replaced.Id, "IV-2701-0001"), (invoice.ReplacesInvoiceId, invoice.ReplacesInvoiceNumber));
     }
 
     /// <summary>

@@ -5,10 +5,13 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using TonyaKit.Application;
+using TonyaKit.Application.Audit;
 using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
+using TonyaKit.Application.Home;
 using TonyaKit.Application.Inventory;
 using TonyaKit.Application.MasterData;
+using TonyaKit.Application.OrderIntake;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Auth;
@@ -39,7 +42,9 @@ internal sealed class TestApp : IAsyncDisposable
     private readonly ServiceProvider _provider;
     private readonly AsyncServiceScope _scope;
 
-    public TestApp(string environmentName = "Development")
+    /// <param name="environmentName">アプリの環境の名前(見本データは、開発の環境のときだけ入る)。</param>
+    /// <param name="configureServices">そのテストだけで足す登録(ログインの口など)。渡さなければ、何も足さない。</param>
+    public TestApp(string environmentName = "Development", Action<IServiceCollection>? configureServices = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -55,8 +60,12 @@ internal sealed class TestApp : IAsyncDisposable
         services.Replace(ServiceDescriptor.Singleton<IUnitOfWorkFactory>(
             provider => provider.GetRequiredService<InterruptingUnitOfWorkFactory>()));
 
-        // テストのしかけ:アプリがDBに打った文を記録できるようにする(何も頼まなければ、そのまま動く)
-        services.ConfigureDbContext<TonyaKitDbContext>(options => options.AddInterceptors(Sql), ServiceLifetime.Singleton);
+        // テストのしかけ:アプリがDBに打った文を記録できるようにする(何も頼まなければ、そのまま動く)。
+        // いくつもの集まりを、集まりごとに文を分けずに1つの文で読む読み出しは、知らせではなく例外にして、見落としを見つける
+        services.ConfigureDbContext<TonyaKitDbContext>(
+            options => options.AddInterceptors(Sql).ThrowOnMultipleCollectionInclude(), ServiceLifetime.Singleton);
+
+        configureServices?.Invoke(services);
 
         _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
         _scope = _provider.CreateAsyncScope();
@@ -79,14 +88,26 @@ internal sealed class TestApp : IAsyncDisposable
     /// <summary>請求書(締め・都度・取り消し・出し直し)。</summary>
     public InvoiceService Invoices => Get<InvoiceService>();
 
+    /// <summary>入金と消込・売掛の読み出し。</summary>
+    public CustomerPaymentService Payments => Get<CustomerPaymentService>();
+
     public PartnerOrderService PartnerOrders => Get<PartnerOrderService>();
 
     public MasterDataService MasterData => Get<MasterDataService>();
 
     public StoredDocumentService Documents => Get<StoredDocumentService>();
 
+    /// <summary>注文書の取り込み(取り込む・確定する)。</summary>
+    public OrderIntakeService OrderIntakes => Get<OrderIntakeService>();
+
+    /// <summary>監査の記録を探す(読むだけ)。</summary>
+    public AuditLogService AuditLogs => Get<AuditLogService>();
+
     /// <summary>在庫を足す口(開発の道具の add-stock と同じもの)。</summary>
     public StockService Stock => Get<StockService>();
+
+    /// <summary>ホーム(事務のアプリの最初の画面)に出すものを読む(読むだけ)。</summary>
+    public HomeService Home => Get<HomeService>();
 
     public UserManager<AppUser> Users => Get<UserManager<AppUser>>();
 
@@ -217,6 +238,13 @@ internal sealed class TestApp : IAsyncDisposable
             .ToList();
         return await Sales.ReverseAsync(new SaleReversalRequest(sale.Id, sale.SalesOrderVersion, requestLines), OfficeClerk);
     }
+
+    /// <summary>
+    /// 請求書の画面で「取り消して出し直す」の確かめを開いたときと同じ頼み方を作る:
+    /// 請求書を読み出したときの版と、確かめの欄に並ぶ売上(いま出し直したら、出し直した請求書に入る売上)。
+    /// </summary>
+    public async Task<InvoiceReissueRequest> ReissueRequestAsync(Guid invoiceId, RowVersion version) =>
+        new(invoiceId, version, (await Invoices.ListReissueSalesAsync(invoiceId)).Select(sale => sale.SaleId).ToList());
 
     /// <summary>入力の明細を1行作る(商品は、見本のコードで選ぶ)。</summary>
     public async Task<SalesOrderDraftLine> LineAsync(string productCode, int quantity) =>

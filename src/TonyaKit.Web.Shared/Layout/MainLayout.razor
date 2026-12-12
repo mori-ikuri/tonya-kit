@@ -1,3 +1,4 @@
+@using TonyaKit.Domain.Auth
 @inherits LayoutComponentBase
 @implements IDisposable
 @inject AppProfile Profile
@@ -14,6 +15,11 @@
         <span class="tk-header__today" data-testid="today">@DisplayFormat.DateWithWeekday(today)</span>
         <AuthorizeView>
             <Authorized>
+                @if (Profile.Kind == AppKind.Office)
+                {
+                    @* 事務のアプリは、どの画面からも、ホーム(最初の画面。各画面へのリンクを並べる)に戻れるようにする *@
+                    <a class="btn btn-sm btn-outline-light" href="" data-testid="home-link">ホーム</a>
+                }
                 <span class="tk-header__user" data-testid="user-name">@context.User.DisplayName()</span>
                 <form method="post" action="@AppRoutes.Logout" class="tk-header__logout">
                     <AntiforgeryToken />

@@ -1,6 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Npgsql;
 using TonyaKit.Application;
 using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
@@ -13,6 +16,7 @@ namespace TonyaKit.Integration.Tests;
 /// <summary>
 /// 請求書の写し(docs/phase-1.md 1-3 の手順9)。発行と同じ作業のまとまりで、印刷できる見た目のHTMLを描き出し、
 /// 書類の保存(1-1の口。種類は請求書)に入れる。HTMLは1つのファイルで完結させ、外の字体・画像・スクリプトを読まない。
+/// 写しは、どの請求書にもある(写しの列は必須。1-4。1-3のレビューから)。
 /// テストの時計の初めは、日本時間の 2026/01/05。得意先A(C0001)は20日締め・翌月末。
 /// </summary>
 public sealed class InvoiceCopyTests : IAsyncLifetime
@@ -34,8 +38,8 @@ public sealed class InvoiceCopyTests : IAsyncLifetime
         var issued = await IssueClosingAsync();
 
         var invoice = await _app.Invoices.FindAsync(issued.Id);
-        Assert.NotNull(invoice!.CopyDocumentId);
-        var document = await _app.Documents.FindAsync(invoice.CopyDocumentId.Value);
+        Assert.NotEqual(Guid.Empty, invoice!.CopyDocumentId);
+        var document = await _app.Documents.FindAsync(invoice.CopyDocumentId);
         Assert.NotNull(document);
         Assert.Equal(StoredDocumentType.Invoice, document.DocumentType);
         var version = Assert.Single(document.Versions);
@@ -47,7 +51,8 @@ public sealed class InvoiceCopyTests : IAsyncLifetime
         // 取引先・金額・取引の年月日で探せる(電子取引データの保存の決まり)
         var found = await _app.Documents.SearchAsync(
             new StoredDocumentSearch(TransactionDateFrom: January20, TransactionDateTo: January20, AmountFrom: 7018m, AmountTo: 7018m, Counterparty: "東町"));
-        Assert.Equal([document.Id], found.Select(summary => summary.Id));
+        Assert.True(found.IsSuccess, found.Error?.Message);
+        Assert.Equal([document.Id], found.Value.Select(summary => summary.Id));
 
         // 保存は、監査の記録に「保存」として残る。請求書の発行の記録には、写しの書類の Id が残る
         await using var db = _app.CreateDbContext();
@@ -150,13 +155,13 @@ public sealed class InvoiceCopyTests : IAsyncLifetime
         await _app.ShipNewAsync("C0001", ("P0001", 24));
         AdvanceTo(January20);
         var issued = await IssueClosingAsync();
-        var copyId = (await _app.Invoices.FindAsync(issued.Id))!.CopyDocumentId!.Value;
+        var copyId = (await _app.Invoices.FindAsync(issued.Id))!.CopyDocumentId;
         var stored = (await _app.Documents.FindAsync(copyId))!.Latest;
 
-        // 時刻を進めてから、DBから読み直した請求書を、もう一度描き出す
+        // 時刻を進めてから、DBから読み直した請求書を、もう一度描き出す(集まりごとに文を分けて読む。分けないと、テストでは例外になる)
         _app.Clock.Advance(TimeSpan.FromDays(3));
         await using var db = _app.CreateDbContext();
-        var invoice = await db.Invoices.AsNoTracking().SingleAsync();
+        var invoice = await db.Invoices.AsNoTracking().AsSplitQuery().SingleAsync();
         var renderer = _app.Get<IInvoiceRenderer>();
         var first = renderer.Render(invoice);
         var second = renderer.Render(invoice);
@@ -172,14 +177,14 @@ public sealed class InvoiceCopyTests : IAsyncLifetime
         var saleId = await _app.ShipNewAsync("C0001", ("P0001", 24));
         AdvanceTo(January20);
         var first = await IssueClosingAsync();
-        var firstCopy = (await _app.Invoices.FindAsync(first.Id))!.CopyDocumentId!.Value;
+        var firstCopy = (await _app.Invoices.FindAsync(first.Id))!.CopyDocumentId;
         var before = (await _app.Documents.FindAsync(firstCopy))!.Versions;
         Assert.True((await _app.ReverseAsync(saleId, ("P0001", 85m))).IsSuccess);
         _app.Clock.Advance(TimeSpan.FromHours(1));
         var opened = await _app.Invoices.FindAsync(first.Id);
 
         var reissued = await _app.Invoices.ReissueAsync(
-            new InvoiceReissueRequest(first.Id, opened!.Version), TestApp.OfficeClerk);
+            await _app.ReissueRequestAsync(first.Id, opened!.Version), TestApp.OfficeClerk);
 
         Assert.True(reissued.IsSuccess, reissued.Error?.Message);
         var cancelled = await _app.Invoices.FindAsync(first.Id);
@@ -187,9 +192,45 @@ public sealed class InvoiceCopyTests : IAsyncLifetime
         Assert.Equal(firstCopy, cancelled!.CopyDocumentId);
         Assert.Equal(before, (await _app.Documents.FindAsync(firstCopy))!.Versions);
         Assert.NotEqual(firstCopy, invoice!.CopyDocumentId);
-        var copy = (await _app.Documents.FindAsync(invoice.CopyDocumentId!.Value))!.Latest;
+        var copy = (await _app.Documents.FindAsync(invoice.CopyDocumentId))!.Latest;
         Assert.Equal(("IV-2601-0002.html", 2203m), (copy.FileName, copy.Amount));
         Assert.Contains("黒(正しい伝票) SA-2601-0003", await CopyOfAsync(invoice.Id));
+    }
+
+    [Fact(DisplayName = "出し直した請求書の写しには、どの請求書を取り消して出し直したものかが1行載る(すぐ前の請求書の番号)。最初の請求書の写しには載らない")]
+    public async Task Reissued_copy_names_the_cancelled_invoice()
+    {
+        var saleId = await _app.ShipNewAsync("C0001", ("P0001", 24));
+        AdvanceTo(January20);
+        var first = await IssueClosingAsync();
+        Assert.True((await _app.ReverseAsync(saleId, ("P0001", 85m))).IsSuccess);
+        _app.Clock.Advance(TimeSpan.FromHours(1));
+        var second = await ReissueAsync(first.Id);
+
+        // 出し直した請求書を、もう一度出し直す。載るのは、すぐ前(2枚目)の番号
+        _app.Clock.Advance(TimeSpan.FromHours(1));
+        var third = await ReissueAsync(second.Id);
+
+        Assert.Equal(("IV-2601-0001", "IV-2601-0002", "IV-2601-0003"), (first.Number, second.Number, third.Number));
+        Assert.DoesNotContain("取り消して出し直した", await CopyOfAsync(first.Id));
+        Assert.Contains("<p>この請求書は、IV-2601-0001 を取り消して出し直したものです。</p>", await CopyOfAsync(second.Id));
+        Assert.Contains("<p>この請求書は、IV-2601-0002 を取り消して出し直したものです。</p>", await CopyOfAsync(third.Id));
+
+        // 前の請求書の番号は、発行した時に写して持つ(画面にも、同じ1行を出す)。発行の監査の記録にも残る
+        List<string?> numbers = [];
+        foreach (var id in new[] { first.Id, second.Id, third.Id })
+        {
+            numbers.Add((await _app.Invoices.FindAsync(id))!.ReplacesInvoiceNumber);
+        }
+
+        Assert.Equal([null, "IV-2601-0001", "IV-2601-0002"], numbers);
+        Assert.Equal(
+            ["IV-2601-0001:", "IV-2601-0002:IV-2601-0001", "IV-2601-0003:IV-2601-0002"],
+            await _app.QueryStringsAsync("SELECT number || ':' || coalesce(replaces_invoice_number, '') FROM invoices ORDER BY number"));
+        Assert.Equal(
+            ["\"IV-2601-0001\""],
+            await _app.QueryStringsAsync(
+                "SELECT (after -> 'ReplacesInvoiceNumber')::text FROM audit_logs WHERE action = 'Issue' AND target_number = 'IV-2601-0002'"));
     }
 
     [Fact(DisplayName = "請求書を出せなかったとき(ぶつかった)は、写しも書類の保存に入らない")]
@@ -211,6 +252,93 @@ public sealed class InvoiceCopyTests : IAsyncLifetime
         Assert.Single(await _app.QueryStringsAsync("SELECT id::text FROM audit_logs WHERE target_type = 'StoredDocument'"));
     }
 
+    [Fact(DisplayName = "写しの列は必須で、既定の値も無い:DBに直接つないでも、写しの無い請求書は入らない(NOT NULL で断られる)")]
+    public async Task Database_refuses_an_invoice_without_a_copy()
+    {
+        await _app.ShipNewAsync("C0001", ("P0001", 24));
+        AdvanceTo(January20);
+        await IssueClosingAsync();
+
+        Assert.Equal(["NO:"], await InvoiceColumnAsync("copy_document_id"));
+
+        var exception = await Assert.ThrowsAsync<PostgresException>(
+            () => _app.ExecuteAsync(InsertNextMonthInvoiceSql(copyDocumentId: null)));
+
+        Assert.Equal((PostgresErrorCodes.NotNullViolation, "copy_document_id"), (exception.SqlState, exception.ColumnName));
+        Assert.Single(await _app.QueryStringsAsync("SELECT id::text FROM invoices"));
+    }
+
+    [Fact(DisplayName = "写しを付け忘れた請求書(写しの Id が空の Id)も入らない(写しの列は、書類の保存の書類を指すので、外部キーで断られる)")]
+    public async Task Database_refuses_an_invoice_whose_copy_was_not_attached()
+    {
+        await _app.ShipNewAsync("C0001", ("P0001", 24));
+        AdvanceTo(January20);
+        await IssueClosingAsync();
+
+        var exception = await Assert.ThrowsAsync<PostgresException>(
+            () => _app.ExecuteAsync(InsertNextMonthInvoiceSql(copyDocumentId: Guid.Empty)));
+
+        Assert.Equal(
+            (PostgresErrorCodes.ForeignKeyViolation, "fk_invoices_stored_documents_copy_document_id"),
+            (exception.SqlState, exception.ConstraintName));
+        Assert.Single(await _app.QueryStringsAsync("SELECT id::text FROM invoices"));
+    }
+
+    [Fact(DisplayName = "写しを必須にするマイグレーションは、写しのある請求書が入ったDBにも当たる。戻すと空を許す列に戻り、当て直すと必須に戻る")]
+    public async Task Copy_required_migration_can_be_rolled_back_and_reapplied()
+    {
+        await _app.ShipNewAsync("C0001", ("P0001", 24));
+        AdvanceTo(January20);
+        var issued = await IssueClosingAsync();
+        var copyId = (await _app.Invoices.FindAsync(issued.Id))!.CopyDocumentId;
+
+        await using (var db = _app.CreateDbContext())
+        {
+            var migrations = db.Database.GetMigrations().ToList();
+            var previous = migrations[
+                migrations.FindIndex(name => name.EndsWith("_MakeInvoiceCopyRequired", StringComparison.Ordinal)) - 1];
+            await db.GetService<IMigrator>().MigrateAsync(previous);
+        }
+
+        Assert.Equal(["YES:"], await InvoiceColumnAsync("copy_document_id"));
+
+        var prepared = await _app.PrepareDatabaseAsync();
+
+        Assert.Contains(prepared.AppliedMigrations, name => name.EndsWith("_MakeInvoiceCopyRequired", StringComparison.Ordinal));
+        Assert.Equal(["NO:"], await InvoiceColumnAsync("copy_document_id"));
+        Assert.Equal(copyId, (await _app.Invoices.FindAsync(issued.Id))!.CopyDocumentId);
+    }
+
+    [Fact(DisplayName = "前の請求書の番号の列を足すマイグレーションは、前からある行を埋めない。戻すと列が消え、当て直すと、空を許す列で戻る")]
+    public async Task Replaces_number_migration_leaves_existing_rows_empty()
+    {
+        var saleId = await _app.ShipNewAsync("C0001", ("P0001", 24));
+        AdvanceTo(January20);
+        var first = await IssueClosingAsync();
+        Assert.True((await _app.ReverseAsync(saleId, ("P0001", 85m))).IsSuccess);
+        _app.Clock.Advance(TimeSpan.FromHours(1));
+        var second = await ReissueAsync(first.Id);
+
+        await using (var db = _app.CreateDbContext())
+        {
+            var migrations = db.Database.GetMigrations().ToList();
+            var previous = migrations[
+                migrations.FindIndex(name => name.EndsWith("_AddInvoiceReplacesNumber", StringComparison.Ordinal)) - 1];
+            await db.GetService<IMigrator>().MigrateAsync(previous);
+        }
+
+        Assert.Empty(await InvoiceColumnAsync("replaces_invoice_number"));
+
+        var prepared = await _app.PrepareDatabaseAsync();
+
+        // 当て直した列は、空を許し、既定の値も無い。前からある出し直しの行は、埋めない(前の請求書は、Id で分かる)
+        Assert.Contains(prepared.AppliedMigrations, name => name.EndsWith("_AddInvoiceReplacesNumber", StringComparison.Ordinal));
+        Assert.Equal(["YES:"], await InvoiceColumnAsync("replaces_invoice_number"));
+        var invoice = await _app.Invoices.FindAsync(second.Id);
+        Assert.Null(invoice!.ReplacesInvoiceNumber);
+        Assert.Equal("IV-2601-0001", invoice.History.Single(entry => entry.Id == second.Id).ReplacesNumber);
+    }
+
     /// <summary>テストの時計を、日本時間のその日(時刻はそのまま)まで進める。</summary>
     private void AdvanceTo(DateOnly date)
     {
@@ -229,10 +357,47 @@ public sealed class InvoiceCopyTests : IAsyncLifetime
         return issued.Value;
     }
 
+    /// <summary>請求書の表の列が、空を許すか(YES・NO)と、既定の値(無ければ空)。列が無ければ、空の一覧。</summary>
+    private Task<List<string>> InvoiceColumnAsync(string column) => _app.QueryStringsAsync(
+        $"""
+        SELECT is_nullable || ':' || coalesce(column_default, '')
+        FROM information_schema.columns
+        WHERE table_name = 'invoices' AND column_name = '{column}'
+        """);
+
+    /// <summary>
+    /// 発行した請求書の行を写して、日付を1か月(31日)あとにずらした請求書を、DBにじかに入れる SQL(Id と番号は新しくする)。
+    /// 写しの列は、<paramref name="copyDocumentId"/> が null なら書かない(既定の値があれば、それが入る)。写しのほかは、入れられる中身。
+    /// </summary>
+    private static string InsertNextMonthInvoiceSql(Guid? copyDocumentId)
+    {
+        var (column, value) = copyDocumentId is { } id ? (", copy_document_id", $", '{id}'") : ("", "");
+        return $"""
+            INSERT INTO invoices (
+                id, number, status, billing_method, customer_id, issue_date, closing_date, period_start, due_date,
+                issuer_name, registration_number, customer_name, rounding_mode, issued_at{column})
+            SELECT gen_random_uuid(), 'IV-2602-9999', status, billing_method, customer_id, issue_date + 31, closing_date + 31,
+                period_start + 31, due_date + 31, issuer_name, registration_number, customer_name, rounding_mode, issued_at{value}
+            FROM invoices
+            """;
+    }
+
+    /// <summary>
+    /// 請求書の画面の「取り消して出し直す」と同じことをする:請求書を開き、その版と、確かめの欄に並ぶ売上のまま、取り消して出し直す。
+    /// </summary>
+    private async Task<InvoiceIssued> ReissueAsync(Guid invoiceId)
+    {
+        var opened = await _app.Invoices.FindAsync(invoiceId);
+        var reissued = await _app.Invoices.ReissueAsync(
+            await _app.ReissueRequestAsync(invoiceId, opened!.Version), TestApp.OfficeClerk);
+        Assert.True(reissued.IsSuccess, reissued.Error?.Message);
+        return reissued.Value.Issued;
+    }
+
     /// <summary>請求書の写しを、書類の保存の口で開いて(ハッシュ値を確かめて)、文字にする。</summary>
     private async Task<string> CopyOfAsync(Guid invoiceId)
     {
-        var copyId = (await _app.Invoices.FindAsync(invoiceId))!.CopyDocumentId!.Value;
+        var copyId = (await _app.Invoices.FindAsync(invoiceId))!.CopyDocumentId;
         var opened = await _app.Documents.OpenAsync(copyId, 1);
         Assert.True(opened.IsSuccess, opened.Error?.Message);
         return Encoding.UTF8.GetString(opened.Value.Content);

@@ -1,4 +1,3 @@
-@page "/"
 @page "/sales-orders"
 @inject SalesOrderService Orders
 
@@ -6,15 +5,9 @@
 
 <h1>受注の一覧</h1>
 
+@* ほかの画面へのリンクは、ホームに並べる(ここには、受注の画面のものだけを置く) *@
 <p class="d-flex flex-wrap gap-2">
     <a class="btn btn-primary" href="sales-orders/new">受注を登録する</a>
-    <a class="btn btn-outline-primary" href="shipments">出荷の状況</a>
-    <a class="btn btn-outline-primary" href="sales">売上の一覧</a>
-    <a class="btn btn-outline-primary" href="billing">請求</a>
-    <a class="btn btn-outline-primary" href="invoices">請求書の一覧</a>
-    <AuthorizeView Roles="@UserRole.Admin">
-        <a class="btn btn-outline-secondary" href="settings/company">会社の設定</a>
-    </AuthorizeView>
 </p>
 
 @if (orders is null)
@@ -45,6 +38,10 @@ else
         <PropertyColumn Title="数量の合計" Property="@(order => order.TotalQuantity)" Align="Align.End" />
     </QuickGrid>
 }
+
+<p class="mt-4">
+    <a href="">ホームに戻る</a>
+</p>
 
 @code {
     private IQueryable<SalesOrderSummary>? orders;

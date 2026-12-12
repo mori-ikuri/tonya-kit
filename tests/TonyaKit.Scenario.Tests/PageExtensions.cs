@@ -41,7 +41,8 @@ internal static class PageExtensions
     /// <summary>
     /// 受注の画面で、得意先を選び、納品先が入るまで待つ(納品先が1つだけの得意先で使う。見本の C0001〜C0003 は1つだけ)。
     /// 画面は、得意先を選ぶと、その得意先の納品先と単価を読みにいき、読み終わってから納品先を選ぶ。
-    /// 読み終わる前に保存や確定を押すと、納品先が空のまま送られることがあるので、人と同じく、納品先が入るのを見てから進む。
+    /// 読み終わるまでは、保存と確定を押せない(待たずに押したときは、<see cref="SalesOrderEditTests"/> で確かめる)。
+    /// 筋書きでは、人と同じく、納品先が入るのを見てから進む。
     /// </summary>
     public static async Task SelectOrderCustomerAsync(this IPage page, string customer)
     {
@@ -104,6 +105,13 @@ internal static class PageExtensions
         await page.GetByRole(AriaRole.Button, new() { Name = "確定する", Exact = true }).ClickAsync();
         await page.GetByText("出荷済みにしました").WaitForAsync();
         return shipmentNumber;
+    }
+
+    /// <summary>事務のアプリのホーム(最初の画面。各画面へのリンクが並ぶ)を開く(事務にログインしておく)。</summary>
+    public static async Task OpenOfficeHomeAsync(this IPage page, string officeUrl)
+    {
+        await page.GotoAsync(officeUrl + "/");
+        await page.Heading("ホーム").WaitForAsync();
     }
 
     /// <summary>事務のアプリの受注の一覧で、その受注の行を返す(事務にログインしておく)。</summary>
@@ -232,6 +240,100 @@ internal static class PageExtensions
         await number.WaitForAsync();
         return (await number.InnerTextAsync(), sales);
     }
+
+    /// <summary>
+    /// 請求の画面で、その出荷で立った売上(都度請求の、まだ請求書を出していない売上)に請求書を出し、
+    /// 出した請求書の画面を開く(事務にログインしておく)。請求書の番号を返す。
+    /// </summary>
+    public static async Task<string> IssuePerSaleInvoiceAsync(this IPage page, string officeUrl, string shipmentNumber)
+    {
+        var saleRow = await page.OfficeSaleRowsAsync(officeUrl, shipmentNumber);
+        var saleNumber = await saleRow.GetByRole(AriaRole.Link).InnerTextAsync();
+        return await page.IssuePerSaleInvoiceOfSaleAsync(officeUrl, saleNumber);
+    }
+
+    /// <summary>
+    /// 請求の画面で、その番号の売上(都度請求の、まだ請求書を出していない売上。返品や赤黒の売上も)に請求書を出し、
+    /// 出した請求書の画面を開く(事務にログインしておく)。請求書の番号を返す。
+    /// </summary>
+    public static async Task<string> IssuePerSaleInvoiceOfSaleAsync(this IPage page, string officeUrl, string saleNumber)
+    {
+        await page.GotoAsync(officeUrl + "/billing");
+        await page.Heading("請求").WaitForAsync();
+        var target = page.GetByTestId("per-sale-target").Filter(new() { HasText = saleNumber });
+        await target.GetByRole(AriaRole.Button, new() { Name = "請求書を出す" }).ClickAsync();
+
+        var notice = page.GetByTestId("notice");
+        await notice.WaitForAsync();
+        await notice.GetByRole(AriaRole.Link).ClickAsync();
+        var number = page.GetByTestId("invoice-number");
+        await number.WaitForAsync();
+        return await number.InnerTextAsync();
+    }
+
+    /// <summary>
+    /// 入金の画面の、得意先ごとの売掛の行(請求の残り・繰り越しの残り・売掛の残高。画面に出たままの文字)を読む
+    /// (事務にログインしておく)。
+    /// </summary>
+    public static async Task<(string OpenInvoiceAmount, string CarryForwardBalance, string ReceivableBalance)> ReceivableOfAsync(
+        this IPage page, string officeUrl, string customer)
+    {
+        await page.GotoAsync(officeUrl + "/payments");
+        await page.Heading("入金").WaitForAsync();
+        var row = page.GetByTestId("receivable").Filter(new() { HasText = customer });
+        await row.WaitForAsync();
+        return (
+            await row.GetByTestId("open-invoice-amount").InnerTextAsync(),
+            await row.GetByTestId("carry-forward-balance").InnerTextAsync(),
+            await row.GetByTestId("receivable-balance").InnerTextAsync());
+    }
+
+    /// <summary>事務のアプリで、注文書の取り込みの画面(取り込む欄と、取り込んだ注文書の一覧)を開く(事務にログインしておく)。</summary>
+    public static async Task OpenOrderIntakeAsync(this IPage page, string officeUrl)
+    {
+        await page.GotoAsync(officeUrl + "/order-intake");
+        await page.Heading("注文書の取り込み").WaitForAsync();
+    }
+
+    /// <summary>
+    /// 注文書の取り込みの画面で、ファイルを選んで取り込み、その取り込みの画面(原本と下書き)が出るまで待って、取り込みの Id を返す。
+    /// 選んだファイルを読み終わって、その名前が出てから取り込む(人と同じく、選んだファイルを見てから押す)。
+    /// </summary>
+    public static async Task<Guid> ReadOrderDocumentAsync(this IPage page, FilePayload file)
+    {
+        await page.GetByTestId("intake-file").SetInputFilesAsync(file);
+        await page.GetByTestId("intake-file-info").Filter(new() { HasText = file.Name }).WaitForAsync();
+        await page.GetByTestId("read").ClickAsync();
+        await page.Heading($"注文書の取り込み {file.Name}").WaitForAsync();
+        return Guid.Parse(new Uri(page.Url).Segments[^1]);
+    }
+
+    /// <summary>取り込みの画面(確定のあと)の、直した所の一覧(行・直した所・下書き・確定。画面に出たまま)。</summary>
+    public static async Task<IReadOnlyList<(string Line, string Kind, string Before, string After)>> AmendmentsAsync(this IPage page)
+    {
+        var amendments = new List<(string, string, string, string)>();
+        foreach (var amendment in await page.GetByTestId("amendment").AllAsync())
+        {
+            amendments.Add((
+                await amendment.GetByTestId("amendment-line").InnerTextAsync(),
+                await amendment.GetByTestId("amendment-kind").InnerTextAsync(),
+                await amendment.GetByTestId("amendment-before").InnerTextAsync(),
+                await amendment.GetByTestId("amendment-after").InnerTextAsync()));
+        }
+
+        return amendments;
+    }
+
+    /// <summary>選ぶ欄(select)で、いま選ばれている選び肢の文字(選ばれていなければ空)。</summary>
+    public static Task<string> SelectedOptionAsync(this ILocator select) =>
+        select.EvaluateAsync<string>("select => select.selectedIndex < 0 ? '' : select.options[select.selectedIndex].text");
+
+    /// <summary>画面に出た金額(例:9,514円)を、数にする。</summary>
+    public static decimal ParseYen(string text) =>
+        decimal.Parse(text.TrimEnd('円'), NumberStyles.AllowThousands | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+
+    /// <summary>金額を、画面と同じ書き方(例:9,514円)にする。</summary>
+    public static string Yen(decimal amount) => amount.ToString("#,0", CultureInfo.InvariantCulture) + "円";
 
     /// <summary>アプリの中の場所(パスと問い合わせ)。</summary>
     public static string PathAndQuery(this IPage page) => new Uri(page.Url).PathAndQuery;

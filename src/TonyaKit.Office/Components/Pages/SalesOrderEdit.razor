@@ -205,8 +205,9 @@ else
         </p>
 
         <div class="d-flex gap-2">
-            <button type="button" class="btn btn-secondary" disabled="@busy" @onclick="SaveDraftAsync">下書きで保存</button>
-            <button type="button" class="btn btn-primary" disabled="@busy" @onclick="ConfirmAsync">確定する</button>
+            @* 得意先を選んだあとの読み込み(納品先と単価)が終わるまでは、押せない(納品先の空の下書きにしない) *@
+            <button type="button" class="btn btn-secondary" disabled="@(busy || CustomerLoading)" @onclick="SaveDraftAsync">下書きで保存</button>
+            <button type="button" class="btn btn-primary" disabled="@(busy || CustomerLoading)" @onclick="ConfirmAsync">確定する</button>
         </div>
     }
 }
@@ -234,6 +235,12 @@ else
     private string? notice;
     private string? error;
 
+    /// <summary>
+    /// 得意先を選んだあとの読み込み(納品先と単価)。終わるまでは、保存と確定を押せない。
+    /// 押せなくなる前に届いた押し下げも、送る処理が、終わるのを待ってから画面の中身を読む。
+    /// </summary>
+    private Task customerChange = Task.CompletedTask;
+
     /// <summary>受注の Id。新しく登録するときは、ない。</summary>
     [Parameter]
     public Guid? Id { get; set; }
@@ -242,6 +249,9 @@ else
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
     private string Title => Id is null ? "受注の登録" : detail is null ? "受注" : $"受注 {detail.Number}";
+
+    /// <summary>得意先を選んだあとの読み込みの途中か。</summary>
+    private bool CustomerLoading => !customerChange.IsCompleted;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -313,9 +323,18 @@ else
     /// <summary>
     /// 得意先を変えたとき:納品先を選び直す(1つだけなら、それを選ぶ)。
     /// 単価は、得意先ごとに違うことがあるので、新しい得意先の単価に入れ直す。
+    /// 読み終わるまでは、保存と確定を押せない。
     /// </summary>
-    private async Task OnCustomerChangedAsync()
+    private Task OnCustomerChangedAsync()
     {
+        customerChange = ApplyCustomerAsync(customerChange);
+        return customerChange;
+    }
+
+    private async Task ApplyCustomerAsync(Task previous)
+    {
+        // 続けて選び直したときは、前の読み込みが終わってから読む(読み終わる順が入れ替わって、前の得意先の納品先で終わらないように)
+        await previous;
         await LoadCustomerOptionsAsync();
         shipToId = shipTos.Count == 1 ? shipTos[0].Id : null;
 
@@ -357,6 +376,13 @@ else
         error = null;
         try
         {
+            // 得意先を選んだあとの読み込みが終わっていなければ、終わるのを待ってから、画面の中身を読む
+            // (ボタンが押せなくなる前に届いた押し下げでも、納品先と単価の入る前の中身を送らない。待つ間に選び直されたら、それも待つ)
+            while (!customerChange.IsCompleted)
+            {
+                await customerChange;
+            }
+
             // すでにある受注は、この画面に読み出したときの版を付けて送る。
             // その後にほかの人が更新していたら、「ぶつかった」が返り、何も変わらない
             var draft = new SalesOrderDraft(

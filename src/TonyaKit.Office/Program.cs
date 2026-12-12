@@ -25,5 +25,7 @@ app.MapRazorComponents<App>()
     .AddAdditionalAssemblies(typeof(AppProfile).Assembly);
 app.MapTonyaKitSignOut();
 app.MapInvoiceCopy();
+app.MapStoredDocumentFile();
+app.MapOrderIntakeFile();
 
 app.Run();

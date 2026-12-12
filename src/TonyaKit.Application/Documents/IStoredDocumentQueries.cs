@@ -4,7 +4,7 @@ namespace TonyaKit.Application.Documents;
 public interface IStoredDocumentQueries
 {
     /// <summary>
-    /// 条件に合う書類を、取引の年月日の順に返す。条件は、それぞれの書類の、いちばん新しい版の項目と比べる。
+    /// 条件に合う書類を、取引の年月日の順に返す。条件は、それぞれの書類の、いちばん新しい版の項目と比べる(種類は、書類の種類と比べる)。
     /// </summary>
     Task<IReadOnlyList<StoredDocumentSummary>> SearchAsync(
         StoredDocumentSearch search, CancellationToken cancellationToken = default);

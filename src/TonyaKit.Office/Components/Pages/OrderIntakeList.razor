@@ -1,0 +1,229 @@
+@page "/order-intake"
+@inject OrderIntakeService Intakes
+@inject NavigationManager Navigation
+
+<PageTitle>注文書の取り込み - 事務</PageTitle>
+
+<h1>注文書の取り込み</h1>
+
+<p class="text-secondary small">
+    メールなどで届いた注文書のファイルを取り込むと、読み取り役が読んで、受注の下書きを作ります。
+    下書きは、原本を見ながら確かめて、直してから「確定する」を押してください(確定すると受注ができ、原本は保存した書類になります)。
+    読み取り役は、確定しません。
+</p>
+
+@if (error is not null)
+{
+    <div class="alert alert-danger" role="alert" data-testid="error">@error</div>
+}
+
+<div class="mb-4" data-testid="read-form">
+    <label for="intake-file" class="form-label">
+        注文書のファイル(PDFか画像(PNG・JPEG)。@(StoredDocumentVersion.MaxContentLength / 1024 / 1024)MBまで)
+    </label>
+    <InputFile id="intake-file" class="form-control" data-testid="intake-file"
+               accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" OnChange="OnFileSelected" />
+    @if (fileName is not null && content is not null)
+    {
+        <div class="form-text" data-testid="intake-file-info">@($"{fileName}({DisplayFormat.Bytes(content.Length)})")</div>
+    }
+    @if (fileReadsInProgress > 0)
+    {
+        <div class="form-text" data-testid="intake-file-reading">ファイルを読み込んでいます…</div>
+    }
+    <button type="button" class="btn btn-primary mt-2" disabled="@busy" data-testid="read" @onclick="ReadAsync">取り込む</button>
+    @if (busy)
+    {
+        <span class="ms-2 text-secondary">読み取り中…</span>
+    }
+</div>
+
+<h2 class="h5">取り込んだ注文書</h2>
+@if (intakes is null)
+{
+    <p>読み込み中…</p>
+}
+else if (intakes.Count == 0)
+{
+    <p data-testid="no-intakes">取り込んだ注文書は、まだありません。</p>
+}
+else
+{
+    <p class="text-secondary small">新しい順です。ファイル名を押すと、取り込みの画面(原本と下書き)が開きます。</p>
+    <table class="table table-hover align-middle">
+        <thead>
+            <tr>
+                <th>取り込んだ時刻</th>
+                <th>ファイル名</th>
+                <th>状態</th>
+                <th>得意先</th>
+                <th>受注の番号</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var intake in intakes)
+            {
+                <tr @key="intake.Id" data-testid="intake-row">
+                    <td class="text-nowrap" data-testid="intake-read-at">@DisplayFormat.DateTime(intake.ReadAt)</td>
+                    <td><a href="order-intake/@intake.Id" data-testid="intake-link">@intake.FileName</a></td>
+                    <td data-testid="intake-status">@DisplayFormat.Status(intake.Status)</td>
+                    @* 得意先は、確定したものは受注の得意先、まだのものは下書きの得意先の候補 *@
+                    <td data-testid="intake-customer">@(intake.CustomerName ?? "—")</td>
+                    <td data-testid="intake-order-number">
+                        @if (intake.SalesOrderId is { } orderId)
+                        {
+                            <a href="sales-orders/@orderId">@intake.SalesOrderNumber</a>
+                        }
+                        else
+                        {
+                            <span>—</span>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<p class="mt-4">
+    <a href="">ホームに戻る</a>
+</p>
+
+@code {
+    private IReadOnlyList<OrderIntakeSummary>? intakes;
+    private bool busy;
+    private string? error;
+    private string? fileName;
+    private byte[]? content;
+
+    /// <summary>選んだファイルを読めなかった理由(大きすぎるなど)。取り込むを押したときも、これを出す(「ファイルを選んでください」にしない)。</summary>
+    private string? fileError;
+
+    /// <summary>いちばん新しく選んだファイルの読み込み。取り込むときは、読み終わるのを待ってから送る(前に選んだファイルで取り込まない)。</summary>
+    private Task fileRead = Task.CompletedTask;
+
+    /// <summary>
+    /// いちばん新しく選んだファイルの読み込みを止める印。選び直したときに止める。止めた読み込みは、あとで終わっても、中身を入れない
+    /// (大きいファイルを選んで、読み終わる前に選び直したとき、前のファイルで上書きしない。保存した書類の差し替えの欄と同じ)。
+    /// </summary>
+    private CancellationTokenSource fileReadCancellation = new();
+
+    /// <summary>終わっていない読み込みの数(止めたものも、終わるまでは数える)。0 でなければ「読み込んでいます」を出す。</summary>
+    private int fileReadsInProgress;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync() => intakes = await Intakes.ListAsync();
+
+    private Task OnFileSelected(InputFileChangeEventArgs e)
+    {
+        // 前に選んだファイルの読み込みを止める
+        fileReadCancellation.Cancel();
+        fileReadCancellation = new CancellationTokenSource();
+        fileRead = ReadFileAsync(e, fileReadCancellation.Token);
+        return fileRead;
+    }
+
+    /// <summary>
+    /// 選んだファイルを読む。大きすぎるファイルは、読まずに知らせる(保存した書類の差し替えの欄と同じ)。
+    /// 読む上限は、書類の大きさの上限にする(InputFile の既定の上限(500KB)では、ふつうの PDF でも読めないことがあるため)。
+    /// 中身の種類は、取り込むときにユースケースが中身で確かめる。読み終わる前に止められたら(選び直されたら)、読んだ中身は入れない。
+    /// </summary>
+    private async Task ReadFileAsync(InputFileChangeEventArgs e, CancellationToken cancellationToken)
+    {
+        fileName = null;
+        content = null;
+        fileError = null;
+        error = null;
+        if (e.FileCount == 0)
+        {
+            return;
+        }
+
+        var file = e.File;
+        if (file.Size > StoredDocumentVersion.MaxContentLength)
+        {
+            fileError = DocumentErrors.ContentTooLarge.Message;
+            error = fileError;
+            return;
+        }
+
+        fileReadsInProgress++;
+        try
+        {
+            await using var stream = file.OpenReadStream(StoredDocumentVersion.MaxContentLength, cancellationToken);
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer, cancellationToken);
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                content = buffer.ToArray();
+                fileName = file.Name;
+            }
+        }
+        catch (Exception) when (cancellationToken.IsCancellationRequested)
+        {
+            // 止めた読み込み(止めたことで出た例外と、選び直してファイルの一覧が変わったために読めなかったとき)。何も入れない
+        }
+        catch (IOException)
+        {
+            fileError = "ファイルを読み込めませんでした。もう一度、選んでください。";
+            error = fileError;
+        }
+        finally
+        {
+            fileReadsInProgress--;
+        }
+    }
+
+    /// <summary>
+    /// 選んだファイルを取り込む(読み取り役が読んで、下書きを作る)。取り込めたら、その取り込みの画面(原本と下書き)へ移る。
+    /// 断られたら(PDF でも画像でもない・大きすぎるなど)、理由を出すだけにする。
+    /// </summary>
+    private async Task ReadAsync()
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        error = null;
+        try
+        {
+            // ファイルを選んですぐ押したときは、読み終わるのを待つ(待つ間に選び直されたら、それも待つ)
+            while (!fileRead.IsCompleted)
+            {
+                await fileRead;
+            }
+
+            // 選んだファイルを読めなかったとき(大きすぎるなど)は、送らずに、その理由を出す
+            if (fileError is not null)
+            {
+                error = fileError;
+                return;
+            }
+
+            if (fileName is null || content is null)
+            {
+                error = "取り込む注文書のファイルを選んでください。";
+                return;
+            }
+
+            // だれが取り込んだかを、監査の記録に残す
+            var result = await Intakes.ReadAsync(
+                new OrderDocumentUpload(fileName, content), (await AuthenticationState).User.ToActor());
+            if (result.IsFailure)
+            {
+                error = result.Error.Message;
+                return;
+            }
+
+            Navigation.NavigateTo($"order-intake/{result.Value.Id}");
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

@@ -1,0 +1,365 @@
+@page "/documents/{Id:guid}"
+@inject StoredDocumentService Documents
+
+<PageTitle>@Title - 事務</PageTitle>
+
+<h1>@Title</h1>
+
+@if (notice is not null)
+{
+    <div class="alert alert-success" role="status" data-testid="notice">@notice</div>
+}
+
+@if (error is not null)
+{
+    <div class="alert alert-danger" role="alert" data-testid="error">@error</div>
+}
+
+@if (!loaded)
+{
+    <p>読み込み中…</p>
+}
+else if (detail is null)
+{
+    <p>この書類は、見つかりませんでした。</p>
+}
+else
+{
+    var first = detail.Versions[0];
+    var latest = detail.Latest;
+
+    <dl class="row">
+        <dt class="col-sm-3">種類</dt>
+        <dd class="col-sm-9" data-testid="document-type">@DisplayFormat.DocumentType(detail.DocumentType)</dd>
+        <dt class="col-sm-3">取引の年月日</dt>
+        <dd class="col-sm-9" data-testid="transaction-date">@DisplayFormat.Date(latest.TransactionDate)</dd>
+        <dt class="col-sm-3">金額</dt>
+        <dd class="col-sm-9" data-testid="amount">@DisplayFormat.Yen(latest.Amount)</dd>
+        <dt class="col-sm-3">取引先</dt>
+        <dd class="col-sm-9" data-testid="counterparty">@latest.CounterpartyName</dd>
+        <dt class="col-sm-3">最新の版</dt>
+        <dd class="col-sm-9" data-testid="latest-version">@latest.Version</dd>
+        <dt class="col-sm-3">はじめに保存</dt>
+        <dd class="col-sm-9" data-testid="first-stored">@DisplayFormat.DateTime(first.StoredAt) @first.StoredByName</dd>
+    </dl>
+
+    <p class="text-secondary small">
+        取引の年月日・金額・取引先は、いちばん新しい版のものです。保存した書類は、消せません。差し替えると版が増え、前の版も、そのまま残ります。
+        ファイルは、開くたびに、保存したときのハッシュ値(SHA-256)と比べます(合わなければ、開きません)。
+    </p>
+
+    <h2 class="h5 mt-4">版の履歴</h2>
+    <table class="table align-middle" data-testid="versions">
+        <thead>
+            <tr>
+                <th class="text-end">版</th>
+                <th>取引の年月日</th>
+                <th class="text-end">金額</th>
+                <th>取引先</th>
+                <th>ファイル名</th>
+                <th class="text-end">大きさ</th>
+                <th>SHA-256</th>
+                <th>保存した人</th>
+                <th>時刻</th>
+                <th>差し替えの理由</th>
+                <th>ファイル</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var version in detail.Versions)
+            {
+                <tr @key="version.Version" data-testid="version-row">
+                    <td class="text-end" data-testid="version-number">@version.Version</td>
+                    <td data-testid="version-transaction-date">@DisplayFormat.Date(version.TransactionDate)</td>
+                    <td class="text-end" data-testid="version-amount">@DisplayFormat.Yen(version.Amount)</td>
+                    <td data-testid="version-counterparty">@version.CounterpartyName</td>
+                    <td data-testid="version-file-name">@version.FileName</td>
+                    <td class="text-end text-nowrap" data-testid="version-size">@DisplayFormat.Bytes(version.Size)</td>
+                    <td><code class="small text-break" data-testid="version-sha256">@version.Sha256</code></td>
+                    <td data-testid="version-stored-by">@version.StoredByName</td>
+                    <td class="text-nowrap" data-testid="version-stored-at">@DisplayFormat.DateTime(version.StoredAt)</td>
+                    <td data-testid="version-reason">@(version.ReplaceReason ?? "—")</td>
+                    <td>
+                        @* 別の画面で開く(PDF・画像・自社の写しの HTML は、ブラウザの中で開く。ほかの種類は、ダウンロードになる) *@
+                        <a href="@StoredDocumentFileEndpoint.PathOf(detail.Id, version.Version)" target="_blank" rel="noopener"
+                           data-testid="open-file">開く</a>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    <h2 class="h5 mt-4">差し替え</h2>
+    @if (!StoredDocumentPolicy.CanBeReplaced(detail.DocumentType))
+    {
+        @* 自社の写し(請求書・納品書)は、だれも差し替えない(管理者でも)。ユースケースでも断る *@
+        <p data-testid="own-copy-note">自社の写しは差し替えません。直すときは、伝票を取り消して出し直します。</p>
+    }
+    else if (!mayReplace)
+    {
+        @* 差し替えは、経理と管理者だけ。ほかの役には、差し替えの欄を出さない(ユースケースでも断る) *@
+        <p data-testid="replace-not-allowed">@ApplicationErrors.StoredDocumentReplaceNotAllowed.Message</p>
+    }
+    else
+    {
+        <div data-testid="replace-form">
+            <p class="text-secondary small">
+                新しいファイル(PDFか画像(PNG・JPEG)。@(StoredDocumentVersion.MaxContentLength / 1024 / 1024)MBまで)を選び、
+                取引の年月日・金額・取引先を確かめて、差し替えの理由を1行書いてください。差し替えると、新しい版が足されます。前の版は、そのまま残ります。
+            </p>
+            <div class="row g-3">
+                <div class="col-md-12">
+                    <label for="replace-file" class="form-label">新しいファイル</label>
+                    <InputFile @key="fileInputKey" id="replace-file" class="form-control" data-testid="replace-file"
+                               accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" OnChange="OnFileSelected" />
+                    @if (replaceFileName is not null && replaceContent is not null)
+                    {
+                        <div class="form-text" data-testid="replace-file-info">@($"{replaceFileName}({DisplayFormat.Bytes(replaceContent.Length)})")</div>
+                    }
+                    @if (fileReadsInProgress > 0)
+                    {
+                        <div class="form-text" data-testid="replace-file-reading">ファイルを読み込んでいます…</div>
+                    }
+                </div>
+                <div class="col-md-4">
+                    <label for="replace-transaction-date" class="form-label">取引の年月日</label>
+                    <input id="replace-transaction-date" type="date" class="form-control" @bind="replaceDate" @bind:format="yyyy-MM-dd" />
+                </div>
+                <div class="col-md-4">
+                    <label for="replace-amount" class="form-label">金額(円)</label>
+                    <input id="replace-amount" type="number" class="form-control text-end" step="1" @bind="replaceAmount" />
+                </div>
+                <div class="col-md-4">
+                    <label for="replace-counterparty" class="form-label">取引先</label>
+                    <input id="replace-counterparty" type="text" class="form-control"
+                           maxlength="@StoredDocumentVersion.CounterpartyNameMaxLength" @bind="replaceCounterparty" />
+                </div>
+                <div class="col-md-12">
+                    <label for="replace-reason" class="form-label">差し替えの理由(1行)</label>
+                    <input id="replace-reason" type="text" class="form-control"
+                           maxlength="@StoredDocumentVersion.ReplaceReasonMaxLength" @bind="replaceReason" />
+                </div>
+            </div>
+            <p class="small text-secondary mt-2">
+                開いたときの版:<span data-testid="expected-version">@expectedVersion</span>(このあとに、ほかの人が差し替えていたら、差し替えずに知らせます)
+            </p>
+            <button type="button" class="btn btn-primary" disabled="@busy" data-testid="replace" @onclick="ReplaceAsync">差し替える</button>
+        </div>
+    }
+}
+
+<p class="mt-4">
+    <a href="documents">保存した書類に戻る</a>
+</p>
+
+@code {
+    private StoredDocumentDetail? detail;
+    private bool loaded;
+    private Guid? loadedId;
+    private bool mayReplace;
+    private bool busy;
+    private string? notice;
+    private string? error;
+
+    // 差し替えの欄(はじめは、いまの版の値を入れておく)
+    private int expectedVersion;
+    private DateOnly? replaceDate;
+    private decimal? replaceAmount;
+    private string? replaceCounterparty;
+    private string? replaceReason;
+    private string? replaceFileName;
+    private byte[]? replaceContent;
+
+    /// <summary>選んだファイルを読めなかった理由(大きすぎるなど)。差し替えを押したときも、これを出す(空の中身を送って、別の理由で断られないように)。</summary>
+    private string? fileError;
+
+    /// <summary>いちばん新しく選んだファイルの読み込み。差し替えるときは、読み終わるのを待ってから送る(前に選んだファイルで差し替えない)。</summary>
+    private Task fileRead = Task.CompletedTask;
+
+    /// <summary>
+    /// いちばん新しく選んだファイルの読み込みを止める印。選び直したときと、欄を空に戻すときに止める。
+    /// 止めた読み込みは、あとで終わっても、中身を入れない(大きいファイルを選んで、読み終わる前に選び直したとき、前のファイルで上書きしない)。
+    /// </summary>
+    private CancellationTokenSource fileReadCancellation = new();
+
+    /// <summary>終わっていない読み込みの数(止めたものも、終わるまでは数える)。0 でなければ「読み込んでいます」を出す。</summary>
+    private int fileReadsInProgress;
+
+    /// <summary>差し替えたあとに、ファイルを選ぶ欄を空に戻すための印(変えると、欄を作り直す)。</summary>
+    private object fileInputKey = new();
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [Parameter]
+    public Guid Id { get; set; }
+
+    private string Title => detail is null ? "保存した書類" : $"保存した書類 {detail.Latest.FileName}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded && loadedId == Id)
+        {
+            return;
+        }
+
+        // 別の書類に移ったので、読み終わるまでは「読み込み中…」を出す(前の書類の中身と見出しを、一瞬でも見せない)
+        loaded = false;
+        detail = null;
+        notice = null;
+        error = null;
+
+        // 差し替えの欄は、経理と管理者のときだけ出す(ユースケースでも確かめる)
+        mayReplace = StoredDocumentPolicy.MayReplace((await AuthenticationState).User.ToActor().Roles);
+        await LoadAsync();
+        loadedId = Id;
+        loaded = true;
+    }
+
+    /// <summary>書類と版の履歴を読み、差し替えの欄を、いまの版の値に戻す。</summary>
+    private async Task LoadAsync()
+    {
+        detail = await Documents.FindAsync(Id);
+        if (detail is not null)
+        {
+            var latest = detail.Latest;
+            expectedVersion = latest.Version;
+            replaceDate = latest.TransactionDate;
+            replaceAmount = latest.Amount;
+            replaceCounterparty = latest.CounterpartyName;
+        }
+
+        // 差し替えの途中に選んだファイルの読み込みも止める(空に戻した欄に、あとから中身が入らないように)
+        StopFileRead();
+        replaceReason = null;
+        replaceFileName = null;
+        replaceContent = null;
+        fileError = null;
+        fileInputKey = new();
+    }
+
+    private Task OnFileSelected(InputFileChangeEventArgs e)
+    {
+        fileRead = ReadFileAsync(e, StopFileRead());
+        return fileRead;
+    }
+
+    /// <summary>いま読んでいるファイルの読み込みを止め、次の読み込みのための印を返す。</summary>
+    private CancellationToken StopFileRead()
+    {
+        fileReadCancellation.Cancel();
+        fileReadCancellation = new CancellationTokenSource();
+        return fileReadCancellation.Token;
+    }
+
+    /// <summary>
+    /// 選んだファイルを読む。大きすぎるファイルは、読まずに知らせる。中身の種類は、差し替えるときにユースケースが中身で確かめる。
+    /// 読み終わる前に止められたら(選び直されたら)、読んだ中身は入れない。
+    /// </summary>
+    private async Task ReadFileAsync(InputFileChangeEventArgs e, CancellationToken cancellationToken)
+    {
+        replaceFileName = null;
+        replaceContent = null;
+        fileError = null;
+        error = null;
+        if (e.FileCount == 0)
+        {
+            return;
+        }
+
+        var file = e.File;
+        if (file.Size > StoredDocumentVersion.MaxContentLength)
+        {
+            fileError = DocumentErrors.ContentTooLarge.Message;
+            error = fileError;
+            return;
+        }
+
+        fileReadsInProgress++;
+        try
+        {
+            await using var stream = file.OpenReadStream(StoredDocumentVersion.MaxContentLength, cancellationToken);
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer, cancellationToken);
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                replaceContent = buffer.ToArray();
+                replaceFileName = file.Name;
+            }
+        }
+        catch (Exception) when (cancellationToken.IsCancellationRequested)
+        {
+            // 止めた読み込み(止めたことで出た例外と、選び直してファイルの一覧が変わったために読めなかったとき)。何も入れない
+        }
+        catch (IOException)
+        {
+            fileError = "ファイルを読み込めませんでした。もう一度、選んでください。";
+            error = fileError;
+        }
+        finally
+        {
+            fileReadsInProgress--;
+        }
+    }
+
+    /// <summary>
+    /// 差し替える。開いたときの版を付けて送る。そのあとに、ほかの人が差し替えていたら「ぶつかった」が返り、何も足されない。
+    /// 差し替えたら、同じ画面で読み直して、新しい版を出す。失敗したときは、理由を出すだけにする(入れた中身は消さない)。
+    /// </summary>
+    private async Task ReplaceAsync()
+    {
+        if (busy || detail is null)
+        {
+            return;
+        }
+
+        busy = true;
+        error = null;
+        notice = null;
+        try
+        {
+            // ファイルを選んですぐ押したときは、読み終わるのを待つ(待つ間に選び直されたら、それも待つ)
+            while (!fileRead.IsCompleted)
+            {
+                await fileRead;
+            }
+
+            // 選んだファイルを読めなかったとき(大きすぎるなど)は、送らずに、その理由を出す
+            if (fileError is not null)
+            {
+                error = fileError;
+                return;
+            }
+
+            if (replaceAmount is not { } amount)
+            {
+                error = DocumentErrors.InvalidAmount.Message;
+                return;
+            }
+
+            var result = await Documents.ReplaceAsync(
+                new StoredDocumentReplacement(
+                    detail.Id,
+                    expectedVersion,
+                    replaceDate ?? default,
+                    amount,
+                    replaceCounterparty ?? "",
+                    replaceFileName ?? "",
+                    replaceContent ?? [],
+                    replaceReason),
+                (await AuthenticationState).User.ToActor());
+            if (result.IsFailure)
+            {
+                error = result.Error.Message;
+                return;
+            }
+
+            await LoadAsync();
+            notice = $"差し替えました(版{result.Value.Version})。";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}
