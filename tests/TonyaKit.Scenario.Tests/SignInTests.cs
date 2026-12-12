@@ -154,4 +154,41 @@ public sealed class SignInTests(ScenarioFixture fixture)
         await page.Heading("受注の一覧").WaitForAsync();
         Assert.Equal("/sales-orders", page.PathAndQuery());
     });
+
+    [Fact(DisplayName = "時計を、ログインした時刻より前に戻すと、そのログインは切れて、ログインの画面に送られる(事務と倉庫。時計を進め直しても、切れたログインは戻らない)")]
+    public Task Moving_the_clock_back_before_signing_in_ends_the_sign_in() => fixture.RunAsync("sign-in-clock-moved-back", async page =>
+    {
+        // 10時に、事務と倉庫にログインする(ほかの筋書きと重ならない日付。業務の記録は作らない)
+        var signedInAt = new DateTimeOffset(2027, 10, 5, 10, 0, 0, TimeSpan.FromHours(9));
+        fixture.Clock.Set(signedInAt);
+        await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
+        await page.SignInAsync(fixture.WarehouseUrl, SampleAccounts.Warehouse);
+        string[] urls = [fixture.OfficeUrl + "/", fixture.WarehouseUrl + "/"];
+
+        // 時計を、ログインより前(9時)に戻す(DBを作り直して、筋書きを前の日付からやり直すときと同じ)。
+        // Identity の確かめは、ログインから過ぎた時間が負だと確かめないので、前のログインのまま通さずに、ここで切る
+        fixture.Clock.Set(signedInAt.AddHours(-1));
+        await ExpectSignInPageAsync(page, urls);
+
+        // 時計を、ログインのあと(10時10分)に進め直しても、切れたログインは戻らない(クッキーを消している)。
+        // ログインから30分より前なので、Identity の確かめはまだ動かず、クッキーが残っていれば、前のログインのまま通ってしまう
+        fixture.Clock.Set(signedInAt.AddMinutes(10));
+        await ExpectSignInPageAsync(page, urls);
+
+        // 入り直せる
+        await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
+        await page.Heading("ホーム").WaitForAsync();
+    });
+
+    /// <summary>どの場所を開いても、ログインの画面に送られ、ログインしていない(上の帯に「ログアウト」が無い)ことを確かめる。</summary>
+    private static async Task ExpectSignInPageAsync(IPage page, IEnumerable<string> urls)
+    {
+        foreach (var url in urls)
+        {
+            await page.GotoAsync(url);
+            Assert.StartsWith("/login", page.PathAndQuery());
+            await page.Heading("ログイン").WaitForAsync();
+            Assert.Equal(0, await page.SignOutButton().CountAsync());
+        }
+    }
 }

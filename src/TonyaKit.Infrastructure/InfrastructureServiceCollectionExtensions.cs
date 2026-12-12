@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -174,6 +176,7 @@ public static class InfrastructureServiceCollectionExtensions
     /// ログイン(クッキー)を登録する。3つのアプリが使う。先に AddTonyaKitInfrastructure を呼んでおく。
     /// localhost では、ポートが違ってもクッキーが混ざるので、クッキーの名前をアプリごとに変える。
     /// ログインしていない人はログインの画面へ、ログインしているが役の足りない人は「開けません」の画面へ送る。
+    /// 時計が、ログインした時刻より前に戻ったときは、そのログインを切る(<see cref="SignOutIfClockMovedBackAsync"/>)。
     /// </summary>
     public static IServiceCollection AddTonyaKitSignIn(
         this IServiceCollection services, string cookieName, string loginPath, string accessDeniedPath)
@@ -190,6 +193,16 @@ public static class InfrastructureServiceCollectionExtensions
                 options.Cookie.Name = cookieName;
                 options.LoginPath = loginPath;
                 options.AccessDeniedPath = accessDeniedPath;
+
+                // Identity のログインの確かめ(SecurityStampValidator)の前に、時計がログインより前に戻っていないかを見る
+                var validateSecurityStamp = options.Events.OnValidatePrincipal;
+                options.Events.OnValidatePrincipal = async context =>
+                {
+                    if (!await SignOutIfClockMovedBackAsync(context))
+                    {
+                        await validateSecurityStamp(context);
+                    }
+                };
             });
 
         // ただし、二要素認証の「この端末を覚えておく」の仕組みは、名前だけ登録する(このクッキーは作らない)。
@@ -205,5 +218,25 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<ISignInService, SignInService>();
 
         return services;
+    }
+
+    /// <summary>
+    /// 時計が、ログインした時刻(ログインのクッキーを出した時刻)より前に戻っていたら、そのログインを切って(クッキーを消して)、
+    /// true を返す。開発の環境で、時計のファイルを前の日時に書き換えたとき(DBを作り直して、筋書きを前の日付からやり直すときなど)に起きる。
+    /// Identity のログインの確かめは、ログインから過ぎた時間が負だと確かめないので、切らないと、作り直したDBにもういない利用者の
+    /// ログインのまま使えてしまう。本物の時計では、時計が戻らないかぎり起きない(起きたときは、ログインし直すだけ)。
+    /// </summary>
+    private static async Task<bool> SignOutIfClockMovedBackAsync(CookieValidatePrincipalContext context)
+    {
+        // クッキーの期限と同じ時計(開発の環境で、時計のファイルがあれば、その時計)で比べる
+        var now = (context.Options.TimeProvider ?? TimeProvider.System).GetUtcNow();
+        if (context.Properties.IssuedUtc is not { } issuedAt || issuedAt <= now)
+        {
+            return false;
+        }
+
+        context.RejectPrincipal();
+        await context.HttpContext.SignOutAsync(context.Scheme.Name);
+        return true;
     }
 }
