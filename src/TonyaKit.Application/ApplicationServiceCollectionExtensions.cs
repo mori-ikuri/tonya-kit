@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TonyaKit.Application.Audit;
 using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
 using TonyaKit.Application.Inventory;
@@ -28,6 +29,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddScoped<InvoiceService>();
         services.AddScoped<CustomerPaymentService>();
         services.AddScoped<OrderIntakeService>();
+        services.AddScoped<AuditLogService>();
 
         return services;
     }

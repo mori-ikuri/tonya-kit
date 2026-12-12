@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using TonyaKit.Application;
+using TonyaKit.Application.Audit;
 using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
 using TonyaKit.Application.Inventory;
@@ -97,6 +98,9 @@ internal sealed class TestApp : IAsyncDisposable
 
     /// <summary>注文書の取り込み(取り込む・確定する)。</summary>
     public OrderIntakeService OrderIntakes => Get<OrderIntakeService>();
+
+    /// <summary>監査の記録を探す(読むだけ)。</summary>
+    public AuditLogService AuditLogs => Get<AuditLogService>();
 
     /// <summary>在庫を足す口(開発の道具の add-stock と同じもの)。</summary>
     public StockService Stock => Get<StockService>();

@@ -72,4 +72,7 @@ public static class ApplicationErrors
         new(
             "stored_document.own_copy_not_replaceable",
             "自社の写し(請求書・納品書)は差し替えません。直すときは、伝票を取り消して出し直します。");
+
+    public static readonly Error AuditLogSearchDateRangeReversed =
+        new("audit_log.search_date_range_reversed", "期間は、始まりの日を、終わりの日より後にはできません。");
 }
