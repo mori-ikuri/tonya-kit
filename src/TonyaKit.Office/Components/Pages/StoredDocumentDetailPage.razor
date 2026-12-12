@@ -170,6 +170,9 @@ else
     private string? replaceFileName;
     private byte[]? replaceContent;
 
+    /// <summary>選んだファイルを読めなかった理由(大きすぎるなど)。差し替えを押したときも、これを出す(空の中身を送って、別の理由で断られないように)。</summary>
+    private string? fileError;
+
     /// <summary>いちばん新しく選んだファイルの読み込み。差し替えるときは、読み終わるのを待ってから送る(前に選んだファイルで差し替えない)。</summary>
     private Task fileRead = Task.CompletedTask;
 
@@ -231,6 +234,7 @@ else
         replaceReason = null;
         replaceFileName = null;
         replaceContent = null;
+        fileError = null;
         fileInputKey = new();
     }
 
@@ -256,6 +260,7 @@ else
     {
         replaceFileName = null;
         replaceContent = null;
+        fileError = null;
         error = null;
         if (e.FileCount == 0)
         {
@@ -265,7 +270,8 @@ else
         var file = e.File;
         if (file.Size > StoredDocumentVersion.MaxContentLength)
         {
-            error = DocumentErrors.ContentTooLarge.Message;
+            fileError = DocumentErrors.ContentTooLarge.Message;
+            error = fileError;
             return;
         }
 
@@ -287,7 +293,8 @@ else
         }
         catch (IOException)
         {
-            error = "ファイルを読み込めませんでした。もう一度、選んでください。";
+            fileError = "ファイルを読み込めませんでした。もう一度、選んでください。";
+            error = fileError;
         }
         finally
         {
@@ -317,8 +324,10 @@ else
                 await fileRead;
             }
 
-            if (error is not null)
+            // 選んだファイルを読めなかったとき(大きすぎるなど)は、送らずに、その理由を出す
+            if (fileError is not null)
             {
+                error = fileError;
                 return;
             }
 

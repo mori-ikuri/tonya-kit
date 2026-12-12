@@ -192,7 +192,7 @@ public sealed class StoredDocumentScreenTests(ScenarioFixture fixture)
         });
     }
 
-    [Fact(DisplayName = "差し替えの欄で、大きいファイルを選び、読み終わる前に小さいファイルに選び直すと、前のファイルの読み込みがあとから終わっても、選び直したファイルが残り、それで差し替える。ファイルを選んで、読み終わるのを待たずに「差し替える」を押しても、読み終わるのを待って、選んだファイルで差し替える")]
+    [Fact(DisplayName = "差し替えの欄で、大きいファイルを選び、読み終わる前に小さいファイルに選び直すと、前のファイルの読み込みがあとから終わっても、選び直したファイルが残り、それで差し替える。ファイルを選んで、読み終わるのを待たずに「差し替える」を押しても、読み終わるのを待って、選んだファイルで差し替える。大きすぎるファイルを選んで押すと、大きすぎることを出して、差し替えない")]
     public async Task Replacement_uses_the_file_chosen_last()
     {
         var documentId = await fixture.StoreDocumentAsync(new StoredDocumentUpload(
@@ -239,6 +239,22 @@ public sealed class StoredDocumentScreenTests(ScenarioFixture fixture)
                 await versions.GetByTestId("version-file-name").AllInnerTextsAsync());
             Assert.Equal("16,777,216バイト", await versions.Nth(2).GetByTestId("version-size").InnerTextAsync());
             Assert.Equal(large, await (await GetAsync(page, documentId, 3)).BodyAsync());
+
+            // 大きすぎるファイル(20MB を1バイト超える)は、選ぶと知らせる。そのまま押しても、大きすぎることを出し(ほかの理由に変えない)、差し替えない。
+            // (押すと、前の知らせ(版3)が消える。消えたら、押したことが画面に届いている)
+            await reason.FillAsync("得意先から、もう一度直した注文書が届いたため");
+            await fileInput.SetInputFilesAsync(new FilePayload
+            {
+                Name = "chumonsho-0520-huge.pdf",
+                MimeType = "application/pdf",
+                Buffer = LargePdf(StoredDocumentVersion.MaxContentLength + 1),
+            });
+            Assert.Equal("ファイルが大きすぎます(20MBまで)。", await page.GetByTestId("error").InnerTextAsync());
+            await replace.ClickAsync();
+            await page.GetByTestId("notice").WaitForAsync(new() { State = WaitForSelectorState.Detached });
+            Assert.Equal("ファイルが大きすぎます(20MBまで)。", await page.GetByTestId("error").InnerTextAsync());
+            Assert.Equal(3, await versions.CountAsync());
+            Assert.Equal("3", await page.GetByTestId("latest-version").InnerTextAsync());
         });
     }
 
