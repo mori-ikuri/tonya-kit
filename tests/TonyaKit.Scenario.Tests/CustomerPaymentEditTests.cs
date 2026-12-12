@@ -22,7 +22,7 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
 {
     private const string Customer = "C0006 喫茶みなも坂";
 
-    [Fact(DisplayName = "入金の登録の画面で、得意先を選び直してすぐ「登録する」を押し、ボタンが押せなくなる前に届いても、何も登録せず、選び直した得意先の請求書と差額を出して、確かめて押し直すよう知らせる。押し直すと、確かめた中身で登録する")]
+    [Fact(DisplayName = "入金の登録の画面で、得意先を選び直してすぐ「登録する」を押し、ボタンが押せなくなる前に、読み込みの途中のサーバーに届いても、何も登録せず、選び直した得意先の請求書と差額を出して、確かめて押し直すよう知らせる。押し直すと、確かめた中身で登録する")]
     public Task Press_that_arrives_while_loading_registers_nothing() => fixture.RunAsync("payment-edit-early", async page =>
     {
         // 用意:得意先Fに即席みそ汁を出荷して、都度請求の請求書を出す(298円×10 = 2,980円。消費税 238円で、3,218円)
@@ -45,18 +45,31 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
         Assert.Equal(0, await page.GetByTestId("difference").CountAsync());
         Assert.True(await RegisterButton(page).IsEnabledAsync());
 
+        // 押すと、理由が出て、何も登録されない。この知らせは、あとの押し下げがサーバーで扱われたことを見るのに使う
+        // (押し下げを扱うと、画面は、まず前の知らせを消してから、読み込みが終わるのを待つ)
+        await RegisterButton(page).ClickAsync();
+        Assert.Equal("消し込む請求書を、1つ以上選んでください。", await page.GetByTestId("error").InnerTextAsync());
+
         // 得意先を選び直すのと、登録を押すのを、ブラウザの同じひと続きの処理で行う。押し下げは、ボタンが押せなくなる前
-        // (サーバーが読み込みを始めたことが画面に届く前)に、読み込みの途中のサーバーに届く(通信の遅い所で、すぐ押したときと同じ)
-        await page.EvaluateAsync(
-            """
-            customer => {
-                const select = document.getElementById('payment-customer');
-                select.value = [...select.options].find(option => option.text === customer).value;
-                select.dispatchEvent(new Event('change', { bubbles: true }));
-                [...document.querySelectorAll('button')].find(button => button.textContent.trim() === '登録する').click();
-            }
-            """,
-            Customer);
+        // (サーバーが読み込みを始めたことが画面に届く前)に送られる(通信の遅い所で、すぐ押したときと同じ)。
+        // サーバーは、届いた順に扱う(選び直しで読み込みを始め、DBを待つ間に、押し下げを扱う)が、読み込みは短く、押し下げを扱う前に終わることがある。
+        // そこで、読み込みが読む入金の表に鍵をかけておき、読み込みが鍵を待ち始め、押し下げが前の知らせを消した(読み込みの途中に扱われた)のを
+        // 見届けてから、鍵を放す(時間に頼らずに、押し下げを、いつも読み込みの途中に扱わせる)
+        await using (var payments = await fixture.LockTableAsync("customer_payments"))
+        {
+            await page.EvaluateAsync(
+                """
+                customer => {
+                    const select = document.getElementById('payment-customer');
+                    select.value = [...select.options].find(option => option.text === customer).value;
+                    select.dispatchEvent(new Event('change', { bubbles: true }));
+                    [...document.querySelectorAll('button')].find(button => button.textContent.trim() === '登録する').click();
+                }
+                """,
+                Customer);
+            await payments.WaitUntilBlockingAsync();
+            await page.GetByTestId("error").WaitForAsync(new() { State = WaitForSelectorState.Detached });
+        }
 
         // 読み込みのあとの中身(得意先Fの請求書に全額を当て、多い分 1,782円を繰り越す形)は、使う人がまだ見ていないので、登録しない。
         // 同じ画面に、その中身を出して、確かめて押し直すよう知らせる(打った入金額は残る)
