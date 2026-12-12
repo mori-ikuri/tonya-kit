@@ -281,6 +281,46 @@ internal static class PageExtensions
             await row.GetByTestId("receivable-balance").InnerTextAsync());
     }
 
+    /// <summary>事務のアプリで、注文書の取り込みの画面(取り込む欄と、取り込んだ注文書の一覧)を開く(事務にログインしておく)。</summary>
+    public static async Task OpenOrderIntakeAsync(this IPage page, string officeUrl)
+    {
+        await page.GotoAsync(officeUrl + "/order-intake");
+        await page.Heading("注文書の取り込み").WaitForAsync();
+    }
+
+    /// <summary>
+    /// 注文書の取り込みの画面で、ファイルを選んで取り込み、その取り込みの画面(原本と下書き)が出るまで待って、取り込みの Id を返す。
+    /// 選んだファイルを読み終わって、その名前が出てから取り込む(人と同じく、選んだファイルを見てから押す)。
+    /// </summary>
+    public static async Task<Guid> ReadOrderDocumentAsync(this IPage page, FilePayload file)
+    {
+        await page.GetByTestId("intake-file").SetInputFilesAsync(file);
+        await page.GetByTestId("intake-file-info").Filter(new() { HasText = file.Name }).WaitForAsync();
+        await page.GetByTestId("read").ClickAsync();
+        await page.Heading($"注文書の取り込み {file.Name}").WaitForAsync();
+        return Guid.Parse(new Uri(page.Url).Segments[^1]);
+    }
+
+    /// <summary>取り込みの画面(確定のあと)の、直した所の一覧(行・直した所・下書き・確定。画面に出たまま)。</summary>
+    public static async Task<IReadOnlyList<(string Line, string Kind, string Before, string After)>> AmendmentsAsync(this IPage page)
+    {
+        var amendments = new List<(string, string, string, string)>();
+        foreach (var amendment in await page.GetByTestId("amendment").AllAsync())
+        {
+            amendments.Add((
+                await amendment.GetByTestId("amendment-line").InnerTextAsync(),
+                await amendment.GetByTestId("amendment-kind").InnerTextAsync(),
+                await amendment.GetByTestId("amendment-before").InnerTextAsync(),
+                await amendment.GetByTestId("amendment-after").InnerTextAsync()));
+        }
+
+        return amendments;
+    }
+
+    /// <summary>選ぶ欄(select)で、いま選ばれている選び肢の文字(選ばれていなければ空)。</summary>
+    public static Task<string> SelectedOptionAsync(this ILocator select) =>
+        select.EvaluateAsync<string>("select => select.selectedIndex < 0 ? '' : select.options[select.selectedIndex].text");
+
     /// <summary>画面に出た金額(例:9,514円)を、数にする。</summary>
     public static decimal ParseYen(string text) =>
         decimal.Parse(text.TrimEnd('円'), NumberStyles.AllowThousands | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
