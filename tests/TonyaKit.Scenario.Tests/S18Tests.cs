@@ -1,25 +1,47 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Playwright;
 using TonyaKit.Infrastructure.SampleData;
 
 namespace TonyaKit.Scenario.Tests;
 
 /// <summary>
-/// S18(docs/04-scenario.md)の前半:保存した書類を、取引の年月日・金額・取引先で探せる(範囲と、条件の組み合わせ)。
-/// 版の履歴が見え、ファイルを開ける。消す操作は無い。自社の写しは、管理者でも差し替えられない。
-/// いまの範囲で保存される書類は、請求書の写しだけなので、得意先C(都度請求)に請求書を3枚出して、その写しを探す。
+/// S18(docs/04-scenario.md):保存した書類を、取引の年月日・金額・取引先で探せる(範囲と、条件の組み合わせ)。差し替えの履歴が見える。消せない。
+/// 前半:版の履歴が見え、ファイルを開ける。消す操作は無い。自社の写しは、管理者でも差し替えられない。
+/// 得意先C(都度請求)に請求書を3枚出して、その写しを探す。
 /// 日付は、ほかの筋書きが使っていない 2027年3月(3/2(火)・3/9(火)・3/15(月))。商品も、ほかの筋書きが使っていないもの
 /// (ハンドソープ 詰替・ごみ袋 45L・マヨネーズ・焼酎。在庫は足りる)。金額は、消費税に端数が出ない額にしてある(端数処理の設定によらない)。
 /// ほかの筋書きの書類も同じDBにあるので、範囲だけで探したときは、この筋書きの書類が出る・出ないことと、出た行が条件に合うことを確かめ、
 /// 得意先Cの3月の書類だけが当たる組み合わせでは、出る書類をそのまま確かめる。
 /// 得意先Cの請求書は、S13 が、残りのある全部に入金を当てる(増えても崩れない)。
-/// 差し替えの履歴(注文書を管理者が差し替えて、版2と理由が見える)は、注文書の取り込み(手順8)のあとに足す。
+/// 後半(差し替えの履歴):注文書を取り込んで確定し(原本が保存した書類になる)、管理者が新しいファイルと理由で差し替えると、
+/// 版2と理由が履歴に出て、版1・版2とも開ける。事務には差し替えの欄が無い。理由が無いと断られる。
+/// 注文書は、S01 と分けて、2027年4月(ほかの筋書きが使っていない)に、得意先 C0007 みなも南町ストア(ほかの筋書きが使っていない)から届いた、
+/// 見本の読み取り役が読めないファイルにする(原本を見ながら、手で入れて確定する)。商品も、ほかの筋書きが使っていないキッチンペーパー。
+/// 受注は出荷しないので、売上も請求書も立たない(前半の探す条件(3月・西口)にも当たらない)。
 /// </summary>
 [Collection(ScenarioCollection.Name)]
 public sealed class S18Tests(ScenarioFixture fixture)
 {
     private const string Customer = "C0003 みなも西口商店";
+
+    /// <summary>後半で取り込む注文書のファイル名(見本の読み取り役の答えに無いファイル)。</summary>
+    private const string OrderFileName = "s18-chumonsho-minamimachi-0405.png";
+
+    /// <summary>後半で差し替える、新しい注文書のファイル名。</summary>
+    private const string ReplacementFileName = "s18-chumonsho-minamimachi-0405.pdf";
+
+    private const string ReplaceReason = "得意先から、読みやすい注文書(PDF)を送り直してもらったため";
+
+    /// <summary>1×1 の白い PNG の画像(このテストのために作ったもの。見本の読み取り役の答えには無い)。</summary>
+    private static readonly byte[] OrderPng =
+    [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41,
+        0x54, 0x78, 0xDA, 0x63, 0xF8, 0xFF, 0xFF, 0x3F, 0x00, 0x05, 0xFE, 0x02, 0xFE, 0x33, 0x12, 0x95, 0x14, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
 
     /// <summary>HTML を開くときの CSP(スクリプトも外の読み込みも動かさない。請求書の写しを開く口と同じ)。</summary>
     private const string HtmlContentSecurityPolicy =
@@ -175,6 +197,103 @@ public sealed class S18Tests(ScenarioFixture fixture)
         await office.Heading($"保存した書類 {bFile}").WaitForAsync();
         Assert.Equal(documentUrl, office.Url);
     });
+
+    [Fact(DisplayName = "S18 注文書を取り込んで確定すると、原本が保存した書類(注文書)になる。管理者は、新しいファイルと理由1行で差し替えられ、版の履歴に版2と理由が出て、版1・版2とも開ける。事務には差し替えの欄が無い。理由が無いと断られる")]
+    public Task Order_document_replacement_history_is_visible() => fixture.RunAsync("S18-replace", async (office, admin) =>
+    {
+        // 4/6(火):得意先(みなも南町ストア)から届いた注文書を取り込む。見本の読み取り役は読めないので、原本を見ながら手で入れる
+        fixture.Clock.Set(new DateTimeOffset(2027, 4, 6, 9, 0, 0, TimeSpan.FromHours(9)));
+        await office.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
+        await office.OpenOrderIntakeAsync(fixture.OfficeUrl);
+        await office.ReadOrderDocumentAsync(new FilePayload { Name = OrderFileName, MimeType = "image/png", Buffer = OrderPng });
+        Assert.Single(await office.GetByTestId("unreadable-part").AllInnerTextsAsync());
+        await office.GetByLabel("得意先").SelectOptionAsync(new SelectOptionValue { Label = "C0007 みなも南町ストア" });
+        await office.WaitForFunctionAsync("() => !!document.getElementById('intake-ship-to')?.value");
+        await office.GetByLabel("注文書の日付").FillAsync("2027-04-05");
+        await office.GetByRole(AriaRole.Button, new() { Name = "行を足す" }).ClickAsync();
+        var line = office.GetByTestId("intake-line");
+        Assert.Equal("足した行", await line.GetByTestId("line-number").InnerTextAsync());
+        Assert.Equal("手で足した", await line.GetByTestId("line-source").InnerTextAsync());
+        await line.GetByLabel("商品").SelectOptionAsync(new SelectOptionValue { Label = "P0027 キッチンペーパー 2ロール" });
+        await line.GetByLabel("数量").FillAsync("2");
+        await line.GetByTestId("line-unit-price").Filter(new() { HasText = "228円" }).WaitForAsync();
+        Assert.Equal("ケース", await line.GetByLabel("単位").SelectedOptionAsync());
+
+        // 確定すると、手で入れた所が、直した所として残る(得意先・注文書の日付・足した行)
+        await office.GetByTestId("confirm").ClickAsync();
+        await office.GetByTestId("notice").WaitForAsync();
+        Assert.Equal(
+            [
+                ("—", "得意先", "—", "C0007 みなも南町ストア"),
+                ("—", "注文書の日付", "2027/04/06", "2027/04/05"),
+                ("1行目", "行を足した", "—", "P0027 キッチンペーパー 2ロール 2ケース"),
+            ],
+            await office.AmendmentsAsync());
+
+        // 原本は、保存した書類(注文書)になった。金額は、受注の明細の金額(228円 × 48 = 10,944円。税抜)
+        await office.GetByTestId("intake-document-link").ClickAsync();
+        await office.Heading($"保存した書類 {OrderFileName}").WaitForAsync();
+        var documentUrl = office.Url;
+        Assert.Equal("注文書", await office.GetByTestId("document-type").InnerTextAsync());
+        Assert.Equal("2027/04/05", await office.GetByTestId("transaction-date").InnerTextAsync());
+        Assert.Equal("10,944円", await office.GetByTestId("amount").InnerTextAsync());
+        Assert.Equal("みなも南町ストア", await office.GetByTestId("counterparty").InnerTextAsync());
+
+        // 事務には、差し替えの欄が無い(だれができるかを一言出す)。消す操作も無い
+        Assert.Equal(0, await office.GetByTestId("replace-form").CountAsync());
+        Assert.Equal(0, await office.Locator("input[type=file]").CountAsync());
+        Assert.Equal("差し替えは、経理と管理者だけができます。", await office.GetByTestId("replace-not-allowed").InnerTextAsync());
+        await AssertNoDeleteOperationAsync(office);
+
+        // 管理者が、新しいファイル(PDF)で差し替える。理由が無いと断られ、版は増えない
+        await admin.SignInAsync(fixture.OfficeUrl, SampleAccounts.Admin);
+        await admin.GotoAsync(documentUrl);
+        await admin.GetByTestId("replace-form").WaitForAsync();
+        var replacement = Encoding.UTF8.GetBytes("%PDF-1.7\n%注文書 4/5 みなも南町ストア(見本)\n%%EOF\n");
+        await admin.GetByTestId("replace-file").SetInputFilesAsync(
+            new FilePayload { Name = ReplacementFileName, MimeType = "application/pdf", Buffer = replacement });
+        await admin.GetByTestId("replace-file-info").Filter(new() { HasText = ReplacementFileName }).WaitForAsync();
+        await admin.GetByRole(AriaRole.Button, new() { Name = "差し替える" }).ClickAsync();
+        Assert.Equal("差し替えの理由を入れてください。", await admin.GetByTestId("error").InnerTextAsync());
+        Assert.Equal(1, await admin.GetByTestId("version-row").CountAsync());
+
+        // 理由を1行書いて差し替えると、版2と理由が、版の履歴に出る(版1も、そのまま残る)
+        await admin.GetByLabel("差し替えの理由(1行)").FillAsync(ReplaceReason);
+        await admin.GetByRole(AriaRole.Button, new() { Name = "差し替える" }).ClickAsync();
+        Assert.Equal("差し替えました(版2)。", await admin.GetByTestId("notice").InnerTextAsync());
+        await AssertReplacementHistoryAsync(admin);
+        await AssertNoDeleteOperationAsync(admin);
+
+        // 事務が読み込み直しても、版2と理由が見える(差し替えの欄は無いまま)。版1(PNG)・版2(PDF)とも、開ける
+        await office.ReloadAsync();
+        await office.Heading($"保存した書類 {ReplacementFileName}").WaitForAsync();
+        await AssertReplacementHistoryAsync(office);
+        Assert.Equal(0, await office.GetByTestId("replace-form").CountAsync());
+        var versions = office.GetByTestId("version-row");
+        foreach (var (index, contentType, content) in new[] { (0, "image/png", OrderPng), (1, "application/pdf", replacement) })
+        {
+            var version = versions.Nth(index);
+            var opened = await office.Context.APIRequest.GetAsync(
+                $"{fixture.OfficeUrl}/{await version.GetByTestId("open-file").GetAttributeAsync("href")}");
+            Assert.Equal(200, opened.Status);
+            Assert.Equal(contentType, opened.Headers["content-type"]);
+            var body = await opened.BodyAsync();
+            Assert.Equal(content, body);
+            Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(body)), await version.GetByTestId("version-sha256").InnerTextAsync());
+        }
+    });
+
+    /// <summary>差し替えのあとの版の履歴:版1(取り込んだ原本。事務)と版2(差し替え。管理者。理由つき)。</summary>
+    private static async Task AssertReplacementHistoryAsync(IPage page)
+    {
+        Assert.Equal("2", await page.GetByTestId("latest-version").InnerTextAsync());
+        var versions = page.GetByTestId("version-row");
+        Assert.Equal(["1", "2"], await versions.GetByTestId("version-number").AllInnerTextsAsync());
+        Assert.Equal([OrderFileName, ReplacementFileName], await versions.GetByTestId("version-file-name").AllInnerTextsAsync());
+        Assert.Equal(["事務(見本)", "管理者(見本)"], await versions.GetByTestId("version-stored-by").AllInnerTextsAsync());
+        Assert.Equal(["—", ReplaceReason], await versions.GetByTestId("version-reason").AllInnerTextsAsync());
+        Assert.Equal(["2027/04/05", "2027/04/05"], await versions.GetByTestId("version-transaction-date").AllInnerTextsAsync());
+    }
 
     /// <summary>
     /// 事務のアプリで、得意先Cに出荷して都度請求の請求書を出し、請求の金額を確かめる(事務と倉庫に、ログインしておく)。

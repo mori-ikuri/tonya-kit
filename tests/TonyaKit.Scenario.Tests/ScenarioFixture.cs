@@ -215,8 +215,8 @@ public sealed class ScenarioFixture : IAsyncLifetime
     /// <summary>
     /// 書類を、書類の保存のユースケース(<see cref="StoredDocumentService.StoreAsync"/>)で、テストのDBと書類の置き場所
     /// (3つのアプリと同じもの)に保存し、書類の Id を返す。保存した人は、事務(見本)。筋書きの準備だけに使う
-    /// (期1-4の手順5では、画面から書類を保存する入口が無い。注文書は手順8の取り込みの画面から入り、仕入先の請求書は期2。
-    /// 差し替えの画面と、ファイルを開く口の、中身の種類ごとの返し方を確かめるために、受け取った書類を置く)。
+    /// (画面から書類が入る入口は、注文書の取り込み(確定すると、原本が保存した書類になる。PDF と画像だけ)で、仕入先の請求書は期2。
+    /// 差し替えの画面と、ファイルを開く口の、中身の種類ごとの返し方(HTML・文字・SVG も)を確かめるために、受け取った書類を、ここから置く)。
     /// </summary>
     public async Task<Guid> StoreDocumentAsync(StoredDocumentUpload upload)
     {
