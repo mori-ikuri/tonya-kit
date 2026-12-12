@@ -15,5 +15,6 @@
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/TonyaKit.DevTools/TonyaKit.DevTools.csproj" />
+    <Project Path="tools/TonyaKit.SampleDocuments/TonyaKit.SampleDocuments.csproj" />
   </Folder>
 </Solution>

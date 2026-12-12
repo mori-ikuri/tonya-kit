@@ -19,7 +19,7 @@
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
   </ItemGroup>
 
-  <!-- テストが使うもの -->
+  <!-- テストが使うもの(Microsoft.Playwright は、見本の注文書を作る道具 tools/TonyaKit.SampleDocuments も使う) -->
   <ItemGroup>
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageVersion Include="Microsoft.Playwright" Version="1.63.0" />
