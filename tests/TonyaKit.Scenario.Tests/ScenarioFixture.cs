@@ -4,6 +4,7 @@ using Microsoft.Playwright;
 using Npgsql;
 using TonyaKit.Application;
 using TonyaKit.Application.Documents;
+using TonyaKit.Domain.Audit;
 using TonyaKit.Domain.Auth;
 using TonyaKit.Infrastructure;
 using TonyaKit.Infrastructure.Clock;
@@ -199,7 +200,7 @@ public sealed class ScenarioFixture : IAsyncLifetime
 
     /// <summary>
     /// その番号の伝票(売上・請求書など)を対象にした監査の記録を、古い順に、テストのDBから読む。筋書きの確かめだけに使う
-    /// (監査の記録を探す画面は期1-4で入るので、それまでは、監査の記録に残ったことを、DBで確かめる)。
+    /// (記録に残ったことを、画面を通さずに、DBで確かめる。監査の記録の画面で探せることは、その画面の筋書き(AuditLogScreenTests)で確かめる)。
     /// </summary>
     public async Task<IReadOnlyList<AuditRecord>> AuditRecordsOfAsync(string targetNumber)
     {
@@ -242,6 +243,31 @@ public sealed class ScenarioFixture : IAsyncLifetime
         return saved.IsSuccess
             ? saved.Value.Id
             : throw new InvalidOperationException($"書類を保存できませんでした:{saved.Error.Message}");
+    }
+
+    /// <summary>
+    /// 監査の記録を、記録の口(作業のまとまり)から、渡した中身のまま足す。筋書きの準備だけに使う
+    /// (監査の記録の画面で、200件より多く当たったときの知らせを確かめるために、たくさんの記録を、業務の操作を通さずに置く)。
+    /// 監査の記録は消せないので、足した記録は、筋書きのテストの終わりまで残る。ほかの筋書きとぶつからない日付と番号で足す。
+    /// </summary>
+    public async Task AddAuditLogsAsync(IReadOnlyList<AuditLog> logs)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddTonyaKitInfrastructure(_database.ConnectionString);
+        await using var provider = services.BuildServiceProvider();
+
+        await using var unitOfWork = provider.GetRequiredService<IUnitOfWorkFactory>().Begin();
+        foreach (var log in logs)
+        {
+            unitOfWork.AuditLogs.Add(log);
+        }
+
+        var saved = await unitOfWork.SaveChangesAsync();
+        if (saved.IsFailure)
+        {
+            throw new InvalidOperationException($"監査の記録を足せませんでした:{saved.Error.Message}");
+        }
     }
 
     /// <summary>
