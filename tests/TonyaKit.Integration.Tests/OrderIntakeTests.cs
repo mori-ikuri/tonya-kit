@@ -46,6 +46,9 @@ public sealed class OrderIntakeTests : IAsyncLifetime
     /// <summary>見本ではない画像(答えに無い。ファクスを写した画像のつもり)。</summary>
     private static readonly byte[] UnknownPng = [.. PngSignature, .. Encoding.UTF8.GetBytes("見本ではない注文書の画像")];
 
+    /// <summary>そろえると同じになる品名(全角と半角の違いだけ)の行が2つある注文書の PDF の代わり。答えは、このテストだけで渡す。</summary>
+    private static readonly byte[] TwiceNamedPdf = Encoding.UTF8.GetBytes("%PDF-1.7\n同じ品名の行が2つある注文書の代わり");
+
     /// <summary>もう1人の事務(2人が同じ時に確定するときに使う)。</summary>
     private static readonly Actor OtherClerk = new(Guid.CreateVersion7(), "事務2(見本)", [UserRole.Office]);
 
@@ -71,8 +74,20 @@ public sealed class OrderIntakeTests : IAsyncLifetime
                     new SampleOrderDocumentFile("order-a.png", Sha256Hex(OrderPng)),
                 ],
             };
+
+            // そろえると同じになる品名の行が2つある注文書の答え(得意先は見本と同じ得意先A。2行とも、読み取り役の候補は P0001)
+            var twiceNamed = answer with
+            {
+                Description = "そろえると同じになる品名の行が2つある注文書",
+                Files = [new SampleOrderDocumentFile("order-a-twice-named.pdf", Sha256Hex(TwiceNamedPdf))],
+                Lines =
+                [
+                    new OrderDocumentReadingLine("お茶 2リットル", 1, QuantityUnit.Case, "P0001"),
+                    new OrderDocumentReadingLine("お茶\u3000２リットル", 1, QuantityUnit.Case, "P0001"),
+                ],
+            };
             services.Replace(ServiceDescriptor.Singleton<IOrderDocumentReader>(
-                new CountingReader(new SampleOrderDocumentReader([answer]))));
+                new CountingReader(new SampleOrderDocumentReader([answer, twiceNamed]))));
 
             // 書類のファイルの置き場所は、頼んだときだけ失敗させられるように包む
             var files = (IFileStore)services.Single(descriptor => descriptor.ServiceType == typeof(IFileStore)).ImplementationInstance!;
@@ -352,6 +367,36 @@ public sealed class OrderIntakeTests : IAsyncLifetime
         // 次の下書き(得意先の候補は、コードで引いた得意先A)には、得意先Cの呼び名は当てない
         var next = await FindAsync((await ReadAsync(OrderPdf)).Id);
         Assert.Equal(("C0001", "P0011", IntakeProductSource.Reader), (next.Draft.Customer!.Code, next.Draft.Lines[1].Product!.Code, next.Draft.Lines[1].ProductSource));
+    }
+
+    [Fact(DisplayName = "そろえると同じ書き方になる行が2つあって、別々の商品に直して確定すると、呼び名の表には、あとの行の商品で1つだけ入る(監査:作成の1件)")]
+    public async Task Later_line_is_learned_when_two_lines_share_a_written_name()
+    {
+        var read = await FindAsync((await ReadAsync(TwiceNamedPdf, "chumon-twice-named.pdf")).Id);
+        Assert.Equal(
+            [
+                (1, "お茶 2リットル", (int?)1, QuantityUnit.Case, "P0001 緑茶 500ml", IntakeProductSource.Reader),
+                (2, "お茶\u3000２リットル", 1, QuantityUnit.Case, "P0001 緑茶 500ml", IntakeProductSource.Reader),
+            ],
+            DraftLines(read.Draft));
+
+        // 1行目を P0002 麦茶 2L、2行目を P0011 ほうじ茶 2L に直して確定する
+        var barleyTea = await _app.ProductAsync("P0002");
+        var roastedTea = await _app.ProductAsync("P0011");
+        await ConfirmAsync(WithProduct(WithProduct(await AsShownAsync(read), 1, barleyTea.Id), 2, roastedTea.Id));
+
+        Assert.Equal(["C0001:お茶 2リットル:P0011"], await AliasesAsync());
+        Assert.Equal(1, await CountAsync("audit_logs WHERE target_type = 'CustomerProductAlias'"));
+        var (_, created) = await AuditJsonAsync("CustomerProductAlias", "Create");
+        Assert.Equal(
+            (roastedTea.Id.ToString(), "お茶 2リットル"),
+            (created.GetProperty("ProductId").GetString(), created.GetProperty("WrittenName").GetString()));
+
+        // 次の下書きでは、2行とも、覚えた商品(あとの行の商品)が呼び名の表の候補になる
+        var next = await FindAsync((await ReadAsync(TwiceNamedPdf, "chumon-twice-named-2.pdf")).Id);
+        Assert.Equal(
+            [("P0011", IntakeProductSource.Alias), ("P0011", IntakeProductSource.Alias)],
+            next.Draft.Lines.Select(line => (line.Product!.Code, line.ProductSource)));
     }
 
     [Fact(DisplayName = "知らないファイル(見本でない画像)は、「読めませんでした」の下書きになる(得意先も明細も空・注文書の日付は今日)。事務が原本を見ながら手で入れて確定でき、直した所は得意先・日付・足した行。呼び名は覚えない")]
