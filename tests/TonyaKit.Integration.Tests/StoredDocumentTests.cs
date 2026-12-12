@@ -355,6 +355,28 @@ public sealed class StoredDocumentTests : IAsyncLifetime
             name => name.EndsWith("_RequireStoredDocumentReplaceReason", StringComparison.Ordinal));
     }
 
+    [Fact(DisplayName = "差し替えたあとに、理由の列を足す前まで戻した(Down で理由の列を消した)DB も、上げ直すと、差し替えの理由をDBでも守るマイグレーションが止まる(理由は空のまま戻り、足すだけの表なので、埋め直せない)")]
+    public async Task Replace_reason_check_migration_stops_after_the_reason_column_was_rolled_back()
+    {
+        var saved = await StoreAsync(Upload());
+        var replaced = await Documents.ReplaceAsync(Replacement(saved.Id, expectedVersion: 1), Accountant);
+        Assert.True(replaced.IsSuccess, replaced.Error?.Message);
+        await MigrateToBeforeAsync("_AddStoredDocumentReplaceReason");
+
+        var exception = await Assert.ThrowsAsync<PostgresException>(() => _app.PrepareDatabaseAsync());
+
+        Assert.Equal(
+            (PostgresErrorCodes.CheckViolation, StoredDocumentVersionConfiguration.ReplaceReasonCheckName),
+            (exception.SqlState, exception.ConstraintName));
+        Assert.Equal(
+            ["1 null", "2 null"],
+            await _app.QueryStringsAsync(
+                "SELECT version::text || ' ' || coalesce(replace_reason, 'null') FROM stored_document_versions ORDER BY version"));
+        var refill = await Assert.ThrowsAsync<PostgresException>(() => _app.ExecuteAsync(
+            $"UPDATE stored_document_versions SET replace_reason = '{Reason}' WHERE version > 1"));
+        Assert.Contains("足すだけの表", refill.MessageText);
+    }
+
     [Fact(DisplayName = "入力のまちがいでは、書類も、監査の記録も、ファイルも残さない")]
     public async Task Invalid_input_leaves_nothing()
     {
