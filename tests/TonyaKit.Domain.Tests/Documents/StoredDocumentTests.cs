@@ -202,6 +202,70 @@ public class StoredDocumentTests
         Assert.True(stored.IsSuccess, stored.Error?.Message);
     }
 
+    [Theory(DisplayName = "ファイル名に、制御文字(NUL・タブ・改行など)・行と段落の区切り(LS・PS)・文字の向きを変える文字(ALM・LRM・RLM・LRE〜RLO・LRI〜PDI)があると、保存も差し替えもできず、版は増えない")]
+    [InlineData(0x0000)]
+    [InlineData(0x0009)]
+    [InlineData(0x000A)]
+    [InlineData(0x000D)]
+    [InlineData(0x001F)]
+    [InlineData(0x007F)]
+    [InlineData(0x0085)]
+    [InlineData(0x009F)]
+    [InlineData(0x2028)]
+    [InlineData(0x2029)]
+    [InlineData(0x061C)]
+    [InlineData(0x200E)]
+    [InlineData(0x200F)]
+    [InlineData(0x202A)]
+    [InlineData(0x202B)]
+    [InlineData(0x202C)]
+    [InlineData(0x202D)]
+    [InlineData(0x202E)]
+    [InlineData(0x2066)]
+    [InlineData(0x2067)]
+    [InlineData(0x2068)]
+    [InlineData(0x2069)]
+    public void File_name_with_an_invalid_character_is_rejected(int codePoint)
+    {
+        // 名前の途中に入れる(前後のタブや改行は、空白として除くので、断らない。下の確かめ)
+        var input = Input() with { FileName = $"chumonsho{(char)codePoint}fdp.exe" };
+        var document = Store();
+
+        var stored = StoredDocument.Store(Guid.CreateVersion7(), StoredDocumentType.OrderDocument, Guid.CreateVersion7(), input);
+        var replaced = document.Replace(Guid.CreateVersion7(), input, Reason);
+
+        Assert.Equal(DocumentErrors.FileNameHasInvalidCharacter, stored.Error);
+        Assert.Equal(DocumentErrors.FileNameHasInvalidCharacter, replaced.Error);
+        Assert.Single(document.Versions);
+    }
+
+    [Fact(DisplayName = "ファイル名の前後のタブや改行は、空白として除いて残す。途中の全角の空白と、絵文字をつなぐ文字(ZWJ。向きは変えない)は使える")]
+    public void File_name_with_ordinary_characters_is_accepted()
+    {
+        var tab = (char)0x0009;
+        var lineBreak = $"{(char)0x000D}{(char)0x000A}";
+        var ideographicSpace = (char)0x3000;
+
+        // 家族の絵文字(男の人・女の人・女の子を、ZWJ でつないだもの)
+        var family = string.Join((char)0x200D, char.ConvertFromUtf32(0x1F468), char.ConvertFromUtf32(0x1F469), char.ConvertFromUtf32(0x1F467));
+        (string Given, string Kept)[] names =
+        [
+            ($"{tab}chumonsho.pdf{lineBreak}", "chumonsho.pdf"),
+            ($"注文書{ideographicSpace}1月.pdf", $"注文書{ideographicSpace}1月.pdf"),
+            ($"{family}の写真.png", $"{family}の写真.png"),
+        ];
+
+        foreach (var (given, kept) in names)
+        {
+            var document = Store();
+
+            var replaced = document.Replace(Guid.CreateVersion7(), Input() with { FileName = given }, Reason);
+
+            Assert.True(replaced.IsSuccess, replaced.Error?.Message);
+            Assert.Equal(kept, replaced.Value.FileName);
+        }
+    }
+
     [Theory(DisplayName = "ハッシュ値が SHA-256 の16進(小文字64文字)でないのは、プログラムのまちがい(例外)")]
     [InlineData("")]
     [InlineData("abc")]

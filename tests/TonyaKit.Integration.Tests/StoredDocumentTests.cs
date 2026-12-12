@@ -366,7 +366,7 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         Assert.Empty(StoredFiles());
     }
 
-    [Fact(DisplayName = "差し替えの入力のまちがいでは、版は増えない")]
+    [Fact(DisplayName = "差し替えの入力のまちがい(ファイル名の NUL など、使えない文字を含む)では、例外にならず、版は増えない")]
     public async Task Invalid_replacement_adds_no_version()
     {
         var saved = await StoreAsync(Upload());
@@ -374,7 +374,12 @@ public sealed class StoredDocumentTests : IAsyncLifetime
         var failed = await Documents.ReplaceAsync(
             Replacement(saved.Id, expectedVersion: 1, amount: 0.5m), Accountant);
 
+        // ファイル名の NUL は、DB が受け取らない(保存のところで例外になる)ので、DB に届く前に、入力のまちがいとして断る
+        var nul = await Documents.ReplaceAsync(
+            Replacement(saved.Id, expectedVersion: 1, fileName: $"chumonsho{(char)0}-2.pdf"), Accountant);
+
         Assert.Equal(DocumentErrors.InvalidAmount, failed.Error);
+        Assert.Equal(DocumentErrors.FileNameHasInvalidCharacter, nul.Error);
         await AssertNothingReplacedAsync(saved.Id);
     }
 

@@ -29,6 +29,11 @@ public sealed class StoredDocumentVersion
     // 差し替えの理由で、改行とみなす文字(string.ReplaceLineEndings が改行とみなすもの:CR・LF・FF・NEL・LS・PS)
     private const string LineBreakCharacters = "\r\n\f\u0085\u2028\u2029";
 
+    // ファイル名に使えない文字のうち、制御文字(Unicode の Cc。char.IsControl で見る)のほかのもの:
+    // 行と段落の区切り(LS・PS)と、文字の向きを変える文字(Unicode の Bidi_Control:ALM・LRM・RLM・LRE・RLE・PDF・LRO・RLO・LRI・RLI・FSI・PDI)
+    private const string InvalidFileNameCharacters =
+        "\u2028\u2029\u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069";
+
     // 保存の仕組みが読み出すときに使う
     private StoredDocumentVersion()
     {
@@ -103,6 +108,26 @@ public sealed class StoredDocumentVersion
     public static bool IsSha256Hex(string? value) =>
         value is { Length: Sha256Length }
         && value.AsSpan().IndexOfAnyExcept("0123456789abcdef") < 0;
+
+    /// <summary>
+    /// ファイル名に、使えない文字があるか:制御文字(NUL・タブ・改行など。Unicode の Cc)・行と段落の区切り(LS・PS)・
+    /// 文字の向きを変える文字(Unicode の Bidi_Control)。前後の空白を除いたあとの名前を渡す(前後のタブや改行は、空白として除く)。
+    /// ファイル名は、使う人が選んだファイルの名前のまま入り、一覧・監査の記録・開くときの名前に出る。
+    /// 向きを変える文字があると、拡張子が違って見える名前(例:「請求書」RLO「fdp.exe」が「請求書exe.pdf」と見える)を作れ、
+    /// NUL は DB が受け取らない(保存のところで例外になる)ため、保存の前に断る。
+    /// </summary>
+    internal static bool HasInvalidFileNameCharacter(string fileName)
+    {
+        foreach (var character in fileName)
+        {
+            if (char.IsControl(character) || InvalidFileNameCharacters.Contains(character, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <param name="replaceReason">差し替えの理由。版1(初めての保存)は null を渡し、版2からは、使う人が書いた理由を渡す。</param>
     internal static Result<StoredDocumentVersion> Create(
@@ -205,6 +230,11 @@ public sealed class StoredDocumentVersion
         if (input.FileName.Trim().Length > FileNameMaxLength)
         {
             return DocumentErrors.FileNameTooLong;
+        }
+
+        if (HasInvalidFileNameCharacter(input.FileName.Trim()))
+        {
+            return DocumentErrors.FileNameHasInvalidCharacter;
         }
 
         if (string.IsNullOrWhiteSpace(input.ContentType))
