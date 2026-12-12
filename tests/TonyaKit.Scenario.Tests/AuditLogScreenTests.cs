@@ -8,7 +8,7 @@ using TonyaKit.Infrastructure.SampleData;
 namespace TonyaKit.Scenario.Tests;
 
 /// <summary>
-/// 監査の記録の画面(期1-4の手順9)。事務のアプリのリンクから開き、操作で残った記録を、期間(日本時間の日付)・対象の種類・操作・
+/// 監査の記録の画面(期1-4の手順9)。事務のホームのリンクから開き、操作で残った記録を、期間(日本時間の日付)・対象の種類・操作・
 /// だれが・対象の番号でしぼって探せること。200件より多く当たると、新しい200件と、条件をしぼるよう知らせが出ること。
 /// 操作は、注文書の取り込み(見本の読み取り役が読めない画像を取り込む。取り込みの「作成」が、ファイル名を対象の番号にして残る)。
 /// 取り込むだけで確定しないので、受注・在庫・保存した書類は変わらない。日付は、ほかの筋書きが使っていない 2027年7月。
@@ -50,9 +50,8 @@ public sealed class AuditLogScreenTests(ScenarioFixture fixture)
         await page.OpenOrderIntakeAsync(fixture.OfficeUrl);
         await page.ReadOrderDocumentAsync(new FilePayload { Name = SecondFile, MimeType = "image/png", Buffer = Png });
 
-        // 事務のアプリのリンクから、監査の記録の画面を開く。はじめは、条件なしで探す(記録は200件より多いので、知らせが出る)
-        await page.GotoAsync(fixture.OfficeUrl + "/sales-orders");
-        await page.Heading("受注の一覧").WaitForAsync();
+        // 事務のホームのリンクから、監査の記録の画面を開く。はじめは、条件なしで探す(記録は200件より多いので、知らせが出る)
+        await page.OpenOfficeHomeAsync(fixture.OfficeUrl);
         await page.GetByRole(AriaRole.Link, new() { Name = "監査の記録", Exact = true }).ClickAsync();
         await page.Heading("監査の記録").WaitForAsync();
         await page.GetByTestId("search-results").And(page.Locator("[data-search='1']"))

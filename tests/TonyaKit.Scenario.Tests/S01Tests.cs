@@ -49,11 +49,10 @@ public sealed partial class S01Tests(ScenarioFixture fixture)
         var png = await File.ReadAllBytesAsync(Path.Combine(SampleDirectory, PngName));
         var pdfSha256 = Convert.ToHexStringLower(SHA256.HashData(pdf));
 
-        // 1/4(月)の朝。時計を決めてからログインし、事務のアプリのリンクから、注文書の取り込みの画面を開く
+        // 1/4(月)の朝。時計を決めてからログインし、事務のホームのリンクから、注文書の取り込みの画面を開く
         fixture.Clock.Set(new DateTimeOffset(2027, 1, 4, 9, 0, 0, TimeSpan.FromHours(9)));
         await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
-        await page.GotoAsync(fixture.OfficeUrl + "/sales-orders");
-        await page.Heading("受注の一覧").WaitForAsync();
+        await page.OpenOfficeHomeAsync(fixture.OfficeUrl);
         await page.GetByRole(AriaRole.Link, new() { Name = "注文書の取り込み", Exact = true }).ClickAsync();
         await page.Heading("注文書の取り込み").WaitForAsync();
 

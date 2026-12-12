@@ -38,10 +38,9 @@ public sealed partial class S13Tests(ScenarioFixture fixture)
         Assert.Equal(1, await page.GetByTestId("no-invoice-payments").CountAsync());
         Assert.Equal("9,514円", await page.GetByTestId("invoice-open-amount").InnerTextAsync());
 
-        // 1/27(水):振込手数料が差し引かれた入金があった。事務のアプリのリンクから、入金の画面を開く
+        // 1/27(水):振込手数料が差し引かれた入金があった。事務のホームのリンクから、入金の画面を開く
         fixture.Clock.Set(new DateTimeOffset(2027, 1, 27, 10, 0, 0, TimeSpan.FromHours(9)));
-        await page.GotoAsync(fixture.OfficeUrl + "/sales-orders");
-        await page.Heading("受注の一覧").WaitForAsync();
+        await page.OpenOfficeHomeAsync(fixture.OfficeUrl);
         await page.GetByRole(AriaRole.Link, new() { Name = "入金", Exact = true }).ClickAsync();
         await page.Heading("入金").WaitForAsync();
 

@@ -18,8 +18,9 @@ public sealed class CompanySettingsTests(ScenarioFixture fixture)
     {
         try
         {
-            // 事務:管理者が「会社の設定」を開く。見本の中身が出ている
+            // 事務:管理者が、ホームのリンクから「会社の設定」を開く。見本の中身が出ている
             await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Admin);
+            await page.Heading("ホーム").WaitForAsync();
             await page.GetByRole(AriaRole.Link, new() { Name = "会社の設定" }).ClickAsync();
             await page.Heading("会社の設定").WaitForAsync();
             Assert.Equal(OriginalName, await page.GetByLabel("会社名").InputValueAsync());
@@ -64,7 +65,7 @@ public sealed class CompanySettingsTests(ScenarioFixture fixture)
     public Task Office_clerk_cannot_open_company_settings() => fixture.RunAsync("company-settings-denied", async page =>
     {
         await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
-        await page.Heading("受注の一覧").WaitForAsync();
+        await page.Heading("ホーム").WaitForAsync();
         Assert.Equal(0, await page.GetByRole(AriaRole.Link, new() { Name = "会社の設定" }).CountAsync());
 
         await page.GotoAsync(fixture.OfficeUrl + "/settings/company");

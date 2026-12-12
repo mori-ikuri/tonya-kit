@@ -107,6 +107,13 @@ internal static class PageExtensions
         return shipmentNumber;
     }
 
+    /// <summary>事務のアプリのホーム(最初の画面。各画面へのリンクが並ぶ)を開く(事務にログインしておく)。</summary>
+    public static async Task OpenOfficeHomeAsync(this IPage page, string officeUrl)
+    {
+        await page.GotoAsync(officeUrl + "/");
+        await page.Heading("ホーム").WaitForAsync();
+    }
+
     /// <summary>事務のアプリの受注の一覧で、その受注の行を返す(事務にログインしておく)。</summary>
     public static async Task<ILocator> OfficeOrderRowAsync(this IPage page, string officeUrl, string orderNumber)
     {

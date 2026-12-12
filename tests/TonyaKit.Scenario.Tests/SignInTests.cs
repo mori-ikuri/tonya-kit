@@ -12,8 +12,8 @@ public sealed class SignInTests(ScenarioFixture fixture)
     {
         (string BaseUrl, string UserName, string AppName, string DisplayName, string Heading)[] cases =
         [
-            (fixture.OfficeUrl, SampleAccounts.Office, "事務", "事務(見本)", "受注の一覧"),
-            (fixture.OfficeUrl, SampleAccounts.Admin, "事務", "管理者(見本)", "受注の一覧"),
+            (fixture.OfficeUrl, SampleAccounts.Office, "事務", "事務(見本)", "ホーム"),
+            (fixture.OfficeUrl, SampleAccounts.Admin, "事務", "管理者(見本)", "ホーム"),
             (fixture.WarehouseUrl, SampleAccounts.Warehouse, "倉庫", "倉庫(見本)", "出荷待ち"),
             (fixture.PortalUrl, SampleAccounts.PartnerA, "取引先の窓口", "得意先Aの担当(見本)", "注文の状況"),
             (fixture.PortalUrl, SampleAccounts.PartnerB, "取引先の窓口", "得意先Bの担当(見本)", "注文の状況"),
@@ -49,14 +49,14 @@ public sealed class SignInTests(ScenarioFixture fixture)
     [Fact(DisplayName = "ログインのあとに、よそのサイトへは送られない")]
     public Task Sign_in_does_not_redirect_to_another_site() => fixture.RunAsync("sign-in-open-redirect", async page =>
     {
-        // 戻る場所は、URLで渡される。よそのサイトを指していても、アプリの最初のページに行く。
+        // 戻る場所は、URLで渡される。よそのサイトを指していても、アプリの最初のページ(事務は、ホーム)に行く。
         // (example.com は、見本のための名前。うまく動いていれば、そこへはつなぎに行かない)
         foreach (var returnUrl in new[] { "https://example.com/", "//example.com/", "/\\example.com/" })
         {
             await page.GotoAsync($"{fixture.OfficeUrl}/login?ReturnUrl={Uri.EscapeDataString(returnUrl)}");
             await page.SubmitSignInAsync(SampleAccounts.Office);
 
-            await page.Heading("受注の一覧").WaitForAsync();
+            await page.Heading("ホーム").WaitForAsync();
             Assert.StartsWith(fixture.OfficeUrl, page.Url);
             Assert.Equal("/", page.PathAndQuery());
 

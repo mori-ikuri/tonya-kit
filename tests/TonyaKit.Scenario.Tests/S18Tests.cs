@@ -67,9 +67,8 @@ public sealed class S18Tests(ScenarioFixture fixture)
         // 写しのファイル名は、請求書の番号.html
         var (aFile, bFile, cFile) = ($"{a}.html", $"{b}.html", $"{c}.html");
 
-        // 事務のアプリのリンクから、保存した書類の画面を開く。はじめは、条件なしで、全部の書類が出る
-        await office.GotoAsync(fixture.OfficeUrl + "/sales-orders");
-        await office.Heading("受注の一覧").WaitForAsync();
+        // 事務のホームのリンクから、保存した書類の画面を開く。はじめは、条件なしで、全部の書類が出る
+        await office.OpenOfficeHomeAsync(fixture.OfficeUrl);
         await office.GetByRole(AriaRole.Link, new() { Name = "保存した書類", Exact = true }).ClickAsync();
         await office.Heading("保存した書類").WaitForAsync();
         await office.GetByTestId("search-results").And(office.Locator("[data-search='1']"))
