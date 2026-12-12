@@ -13,6 +13,8 @@ namespace TonyaKit.Integration.Tests;
 /// ランタイム 10.0.16 から、ASCII でない文字を含む、256 文字より長い名前は、Identity の名前の正規化で例外になる。
 /// 境目(前後の空白を除いて 256 文字ちょうど)の名前が Identity に渡ることは、倉庫の役だけを持つ 256 文字の名前の利用者で、
 /// 結果(このアプリを使えない)の違いで確かめる(1-4。確かめ役の指摘から)。
+/// 長すぎる名前を Identity に渡していないことは、利用者を探す文をDBに打っていないことで確かめる
+/// (英字だけの長い名前は、渡っても、その利用者はいないので、結果では見分けられないため)。
 /// </summary>
 public sealed class SignInServiceTests : IAsyncLifetime
 {
@@ -32,14 +34,19 @@ public sealed class SignInServiceTests : IAsyncLifetime
         { "前後の空白を除いても 257 文字(英字 256 文字と、ひらがな 1 文字)", "  " + new string('a', 256) + "あ  " },
     };
 
-    [Theory(DisplayName = "前後の空白を除いて 256 文字より長い利用者名は、Identity に渡す前に「利用者名かパスワードが違います。」になる(例外にならない)")]
+    [Theory(DisplayName = "前後の空白を除いて 256 文字より長い利用者名は、Identity に渡す前に「利用者名かパスワードが違います。」になる(例外にならない。利用者を探す文も、DBに打たない)")]
     [MemberData(nameof(TooLongUserNames))]
     public async Task Too_long_user_name_is_rejected_before_identity(string label, string userName)
     {
-        var result = await SignIn.SignInAsync(userName, SampleAccounts.Password, AppKind.Office);
+        var (result, statements) = await _app.Sql.RecordAsync(
+            () => SignIn.SignInAsync(userName, SampleAccounts.Password, AppKind.Office));
 
         Assert.True(result.IsFailure, label);
         Assert.Equal(ApplicationErrors.InvalidCredentials, result.Error);
+
+        // 英字だけの長い名前は、Identity に渡っても、その利用者はいないので、同じ失敗になる。
+        // 渡していないことは、利用者を探す文を打っていないことで見分ける(渡ると打つ。下の境目の確かめ)
+        Assert.Empty(statements);
     }
 
     [Fact(DisplayName = "前後の空白を除いて 256 文字ちょうどの利用者名(境目)は、Identity に渡る:倉庫の役だけを持つ、256 文字の英字の名前の利用者が、正しいパスワードで事務のアプリに入ろうとすると、「利用者名かパスワードが違います。」ではなく「この利用者は、このアプリを使えません。」になる")]
@@ -52,9 +59,13 @@ public sealed class SignInServiceTests : IAsyncLifetime
 
         foreach (var input in new[] { userName, " " + userName + " " })
         {
-            var result = await SignIn.SignInAsync(input, SampleAccounts.Password, AppKind.Office);
+            var (result, statements) = await _app.Sql.RecordAsync(
+                () => SignIn.SignInAsync(input, SampleAccounts.Password, AppKind.Office));
 
             Assert.Equal(ApplicationErrors.AppNotAllowed, result.Error);
+
+            // Identity に渡ると、利用者を探す文をDBに打つ(上の、長すぎる名前で文を打たないことの確かめが、空振りでないことも示す)
+            Assert.NotEmpty(statements);
         }
     }
 
