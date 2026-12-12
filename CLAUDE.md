@@ -52,6 +52,7 @@
 | テスト(単体だけ) | `dotnet test tests/TonyaKit.Domain.Tests` |
 | テスト(DBつきだけ) | `dotnet test tests/TonyaKit.Integration.Tests` |
 | テスト(筋書きだけ) | `dotnet test tests/TonyaKit.Scenario.Tests` |
+| テスト(期1の受け入れの通しだけ) | `dotnet test tests/TonyaKit.Scenario.Tests --filter "DisplayName~期1の受け入れの通し"` |
 | DBの準備 | `dotnet run --project tools/TonyaKit.DevTools -- prepare-db` |
 | 起動(3つのアプリ) | `dotnet run --project tools/TonyaKit.DevTools -- start` |
 | 在庫を足す(開発の環境だけ) | `dotnet run --project tools/TonyaKit.DevTools -- add-stock <商品コード> <数量>` |
@@ -66,6 +67,7 @@
 - 起動したアプリは、事務が 5101、倉庫が 5102、取引先の窓口が 5103 番で動く。止めるときは Ctrl+C。
 - 時計を差し替えるとき(開発の環境だけ)は、時差つきの日時を1行書いたファイル(例:`2027-01-04T09:00:00+09:00`)を作り、その場所(フルパス)を環境変数 `Clock__File` に入れてから起こす(例:`Clock__File="$HOME/tonyakit-clock.txt" dotnet run --project tools/TonyaKit.DevTools -- start`)。ファイルを書き換えると日付が変わり、消すと本物の時計に戻る。くわしくは `README.md` の「動かし方」。
 - 筋書きのテストのブラウザは、環境変数 `CHROME_PATH` があればそのChrome、なければ Playwright の Chromium を使う。Playwright の Chromium は、ビルドのあとに `pwsh tests/TonyaKit.Scenario.Tests/bin/Debug/net10.0/playwright.ps1 install chromium` で入れる(PowerShell 7 が要る)。
+- 期1の受け入れの通しの筋書き(`tests/TonyaKit.Scenario.Tests/Phase1AcceptanceTests.cs`)は、`README.md` の「期1の受け入れの手順」と、同じ順・同じ画面の操作で通す。どちらか(手順か、そこに出る画面の言葉)を直したら、もう一方も直し、上の表の「テスト(期1の受け入れの通しだけ)」を打つ。
 - 見本の注文書を作る道具には、字体のファイル(Noto Sans JP Regular の OTF。リポジトリには置かない)の場所を渡す。ブラウザは、筋書きのテストと同じ選び方。作り直すと、見本の PDF・PNG と答えの JSON が書き換わる(PDF には作った日時が入るので、ハッシュが毎回変わる)。作り直すつもりがないときは、`git checkout -- src/TonyaKit.Infrastructure/SampleData/OrderDocuments` で戻す(パスを付けない `git checkout` では戻らない)。くわしくは `src/TonyaKit.Infrastructure/SampleData/OrderDocuments/README.md`。
 - 構成と環境変数(DBの接続先・時計・書類の置き場所 `FileStore__Root`・テストのための `Database__ThrowOnMultipleCollectionInclude`)の一覧は、`README.md` の「構成と環境変数(一覧)」にある。
 
