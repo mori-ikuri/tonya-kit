@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using TonyaKit.Application.OrderIntake;
 using TonyaKit.Domain.Documents;
 using TonyaKit.Domain.OrderIntake;
@@ -11,11 +12,17 @@ namespace TonyaKit.Integration.Tests;
 /// <summary>
 /// 見本の読み取り役(docs/05-architecture.md の10。期1-4)。鍵なしで動き、取り込んだファイルの SHA-256 で見本を見分けて、
 /// 見本ごとの答え(SampleData/OrderDocuments の *.answer.json。アプリに埋め込む)を返す。知らないファイルは「読めませんでした」。
-/// 見本の PDF と PNG は手順7で作り、そのときに答えのハッシュも書き換わるので、ここでは答えの中身と、ハッシュでの見分け方を確かめる
-/// (埋め込んだ答えのハッシュは、答えに書いてあるものを読んで使う。決まった値に頼らない)。DBは使わない。
+/// 見本の注文書(同じ置き場所の PDF と PNG。作る道具は tools/TonyaKit.SampleDocuments)は、リポジトリのファイルを読んで、
+/// 答えのハッシュと合うこと・読み取り役が両方を見分けること・埋め込まれた字体を確かめる(作り直して、答えのハッシュを直し忘れると落ちる)。
+/// ハッシュは、決まった値をテストに書かず、答えに書いてあるものを読んで使う(作り直すたびに変わるため)。DBは使わない。
 /// </summary>
-public sealed class SampleOrderDocumentReaderTests
+public sealed partial class SampleOrderDocumentReaderTests
 {
+    /// <summary>見本の注文書の PDF と PNG の名前(答えの files と同じ)。</summary>
+    private const string PdfFileName = "order-customer-a-2027-01-04.pdf";
+
+    private const string PngFileName = "order-customer-a-2027-01-04.png";
+
     [Fact(DisplayName = "アプリに埋め込んだ見本の答えは、得意先Aの 1/4 付の注文書(PDF と PNG)。8%の商品2つと10%の商品1つで、2行目の候補は、わざと P0011(正しくは P0002)")]
     public void Embedded_answer_is_the_order_of_customer_a()
     {
@@ -91,6 +98,70 @@ public sealed class SampleOrderDocumentReaderTests
         Assert.Equal("見本の読み取り役", reader.Name);
         Assert.Equal(ExpectedReading, reading, ReadingComparer.Instance);
     }
+
+    [Fact(DisplayName = "リポジトリの見本の注文書(PDF と PNG)の SHA-256 は、アプリに埋め込んだ答えの files と合う(作り直して、答えのハッシュを直し忘れると落ちる)")]
+    public async Task Repository_files_match_the_answer_hashes()
+    {
+        var answer = Assert.Single(SampleOrderDocumentReader.LoadEmbeddedAnswers());
+
+        foreach (var file in answer.Files)
+        {
+            var actual = Sha256Hex(await File.ReadAllBytesAsync(SampleFilePath(file.Name)));
+
+            Assert.True(
+                actual == file.Sha256,
+                $"{file.Name} の SHA-256 が、答えと違います(答え:{file.Sha256}。ファイル:{actual})。" +
+                "見本を作り直したら、答えのハッシュも直します(SampleData/OrderDocuments/README.md)。");
+        }
+    }
+
+    [Fact(DisplayName = "アプリの既定の読み取り役は、リポジトリの見本の PDF と PNG の両方を見分けて、同じ答え(得意先A・明細3行・2行目の候補は P0011)を返す。どちらも、取り込みが受け取る形(中身の頭のバイトで PDF と PNG)")]
+    public async Task App_reader_reads_repository_pdf_and_png()
+    {
+        await using var app = new TestApp();
+        var reader = app.Get<IOrderDocumentReader>();
+
+        foreach (var (name, contentType) in new[] { (PdfFileName, DocumentContentType.Pdf), (PngFileName, DocumentContentType.Png) })
+        {
+            var content = await File.ReadAllBytesAsync(SampleFilePath(name));
+            Assert.Equal(contentType, DocumentContentType.Detect(content));
+
+            var reading = await reader.ReadAsync(new OrderDocumentFile(name, contentType, content, Sha256Hex(content)));
+
+            Assert.Equal(ExpectedReading, reading, ReadingComparer.Instance);
+        }
+    }
+
+    [Fact(DisplayName = "リポジトリの見本の PDF に埋め込まれた字体は、Noto Sans JP の Regular(NotoSansJP-Regular の部分集合)だけ")]
+    public async Task Repository_pdf_embeds_only_noto_sans_jp()
+    {
+        // 字体の辞書は、圧縮せずに書かれている(Chrome の PDF の部品の書き方)ので、字体の名前を中身から拾える。
+        // 名前を1つも拾えなくなったら(字体の辞書を圧縮する作り方に変わったら)、pdffonts で確かめて、このテストを直す
+        var pdf = Encoding.Latin1.GetString(await File.ReadAllBytesAsync(SampleFilePath(PdfFileName)));
+        var fontNames = FontName().Matches(pdf).Select(match => match.Groups["name"].Value).Distinct().ToList();
+
+        Assert.NotEmpty(fontNames);
+        Assert.All(fontNames, name => Assert.Matches("^[A-Z]{6}\\+NotoSansJP-Regular$", name));
+    }
+
+    /// <summary>リポジトリの中の、見本の注文書の場所。テストの出力先から上へたどって、リポジトリのいちばん上を探す。</summary>
+    private static string SampleFilePath(string name)
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "TonyaKit.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        var root = directory?.FullName ?? throw new InvalidOperationException("リポジトリのいちばん上が見つかりません。");
+        return Path.Combine(root, "src", "TonyaKit.Infrastructure", "SampleData", "OrderDocuments", name);
+    }
+
+    private static string Sha256Hex(byte[] content) => Convert.ToHexStringLower(SHA256.HashData(content));
+
+    /// <summary>PDF の字体の名前(字体の辞書の BaseFont と、字体の説明の FontName)。</summary>
+    [GeneratedRegex(@"/(?:BaseFont|FontName)\s*/(?<name>[^\s/<>\[\]()]+)")]
+    private static partial Regex FontName();
 
     /// <summary>見本の注文書の答え(docs/phase-1.md 1-4 の決定と、設計の書き付けの形)。</summary>
     private static OrderDocumentReading ExpectedReading => new(
