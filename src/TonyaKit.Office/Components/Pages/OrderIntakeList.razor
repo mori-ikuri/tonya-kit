@@ -27,6 +27,10 @@
     {
         <div class="form-text" data-testid="intake-file-info">@($"{fileName}({DisplayFormat.Bytes(content.Length)})")</div>
     }
+    @if (fileReadsInProgress > 0)
+    {
+        <div class="form-text" data-testid="intake-file-reading">ファイルを読み込んでいます…</div>
+    }
     <button type="button" class="btn btn-primary mt-2" disabled="@busy" data-testid="read" @onclick="ReadAsync">取り込む</button>
     @if (busy)
     {
@@ -92,8 +96,17 @@ else
     private string? fileName;
     private byte[]? content;
 
-    /// <summary>選んだファイルの読み込み。取り込むときは、読み終わるのを待ってから送る(前に選んだファイルで取り込まない)。</summary>
+    /// <summary>いちばん新しく選んだファイルの読み込み。取り込むときは、読み終わるのを待ってから送る(前に選んだファイルで取り込まない)。</summary>
     private Task fileRead = Task.CompletedTask;
+
+    /// <summary>
+    /// いちばん新しく選んだファイルの読み込みを止める印。選び直したときに止める。止めた読み込みは、あとで終わっても、中身を入れない
+    /// (大きいファイルを選んで、読み終わる前に選び直したとき、前のファイルで上書きしない。保存した書類の差し替えの欄と同じ)。
+    /// </summary>
+    private CancellationTokenSource fileReadCancellation = new();
+
+    /// <summary>終わっていない読み込みの数(止めたものも、終わるまでは数える)。0 でなければ「読み込んでいます」を出す。</summary>
+    private int fileReadsInProgress;
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
@@ -102,16 +115,19 @@ else
 
     private Task OnFileSelected(InputFileChangeEventArgs e)
     {
-        fileRead = ReadFileAsync(e);
+        // 前に選んだファイルの読み込みを止める
+        fileReadCancellation.Cancel();
+        fileReadCancellation = new CancellationTokenSource();
+        fileRead = ReadFileAsync(e, fileReadCancellation.Token);
         return fileRead;
     }
 
     /// <summary>
     /// 選んだファイルを読む。大きすぎるファイルは、読まずに知らせる(保存した書類の差し替えの欄と同じ)。
     /// 読む上限は、書類の大きさの上限にする(InputFile の既定の上限(500KB)では、ふつうの PDF でも読めないことがあるため)。
-    /// 中身の種類は、取り込むときにユースケースが中身で確かめる。
+    /// 中身の種類は、取り込むときにユースケースが中身で確かめる。読み終わる前に止められたら(選び直されたら)、読んだ中身は入れない。
     /// </summary>
-    private async Task ReadFileAsync(InputFileChangeEventArgs e)
+    private async Task ReadFileAsync(InputFileChangeEventArgs e, CancellationToken cancellationToken)
     {
         fileName = null;
         content = null;
@@ -128,17 +144,29 @@ else
             return;
         }
 
+        fileReadsInProgress++;
         try
         {
-            await using var stream = file.OpenReadStream(StoredDocumentVersion.MaxContentLength);
+            await using var stream = file.OpenReadStream(StoredDocumentVersion.MaxContentLength, cancellationToken);
             using var buffer = new MemoryStream();
-            await stream.CopyToAsync(buffer);
-            content = buffer.ToArray();
-            fileName = file.Name;
+            await stream.CopyToAsync(buffer, cancellationToken);
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                content = buffer.ToArray();
+                fileName = file.Name;
+            }
+        }
+        catch (Exception) when (cancellationToken.IsCancellationRequested)
+        {
+            // 止めた読み込み(止めたことで出た例外と、選び直してファイルの一覧が変わったために読めなかったとき)。何も入れない
         }
         catch (IOException)
         {
             error = "ファイルを読み込めませんでした。もう一度、選んでください。";
+        }
+        finally
+        {
+            fileReadsInProgress--;
         }
     }
 
@@ -157,8 +185,12 @@ else
         error = null;
         try
         {
-            // ファイルを選んですぐ押したときは、読み終わるのを待つ
-            await fileRead;
+            // ファイルを選んですぐ押したときは、読み終わるのを待つ(待つ間に選び直されたら、それも待つ)
+            while (!fileRead.IsCompleted)
+            {
+                await fileRead;
+            }
+
             if (error is not null)
             {
                 return;

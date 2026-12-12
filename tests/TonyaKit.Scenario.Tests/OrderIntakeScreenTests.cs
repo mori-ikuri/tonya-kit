@@ -7,8 +7,9 @@ namespace TonyaKit.Scenario.Tests;
 /// <summary>
 /// 注文書の取り込みの画面のうち、筋書き(S01・S18)の外で確かめるもの(期1-4の手順8)。
 /// 原本を開く口の返し方(中身の種類・CSP・nosniff・no-store・ファイル名、無い取り込み、ログイン)。InputFile の既定の上限(500KB)を超える
-/// ファイルも取り込めること。PDF でも画像でもないファイルは断ること。得意先を選び直したあとの読み込みの途中に届いた「確定する」では
-/// 確定しないこと(入金の登録の画面と同じ形)と、読み込みの間は押せないこと。2人が同じ取り込みを確定すると、あとの人には、ぶつかったと出ること。
+/// ファイルも取り込めること。PDF でも画像でもないファイルは断ること。ファイルを選び直したときと、選んですぐ押したときも、選んだファイルを
+/// 取り込むこと。得意先を選び直したあとの読み込みの途中に届いた「確定する」では確定しないこと(入金の登録の画面と同じ形)と、
+/// 読み込みの間は押せないこと。2人が同じ取り込みを確定すると、あとの人には、ぶつかったと出ること。
 /// 取り込むファイルは、どれも見本の読み取り役が読めないもの(得意先も明細も、手で入れる)。
 /// 確定する受注は、ほかの筋書きが使っていない得意先(C0008 洋食みなも軒)で、日付は、ほかの筋書きが使っていない 2027年6月。
 /// 商品は、在庫の足りるもの(ビール 350ml 缶は、S01 の1ケースを引いても足りる。乾麺 そばは、ほかの筋書きが使っていない)。
@@ -100,6 +101,40 @@ public sealed class OrderIntakeScreenTests(ScenarioFixture fixture)
         Assert.Equal("読み取り済み", await row.GetByTestId("intake-status").InnerTextAsync());
         Assert.Equal("—", await row.GetByTestId("intake-customer").InnerTextAsync());
         Assert.Equal("—", await row.GetByTestId("intake-order-number").InnerTextAsync());
+    });
+
+    [Fact(DisplayName = "注文書の取り込みの画面で、大きいファイルを選び、読み終わる前に小さいファイルに選び直すと、前のファイルの読み込みがあとから終わっても、選び直したファイルが残り、それを取り込む。ファイルを選んで、読み終わるのを待たずに「取り込む」を押しても、読み終わるのを待って、選んだファイルを取り込む")]
+    public Task Read_uses_the_file_chosen_last() => fixture.RunAsync("order-intake-reselect", async page =>
+    {
+        await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
+        await page.OpenOrderIntakeAsync(fixture.OfficeUrl);
+        var fileInput = page.GetByTestId("intake-file");
+        var reading = page.GetByTestId("intake-file-reading");
+        var read = page.GetByTestId("read");
+
+        // 大きいファイル(16MB)を選び、読み始めたら(「読み込んでいます」が出たら)、読み終わる前に、小さいファイル(PNG)に選び直す。
+        // 前のファイルの読み込みも終わる(「読み込んでいます」が消える)まで待ってから見ても、選び直したファイルが残っている
+        var large = LargePdf(16 * 1024 * 1024);
+        await fileInput.SetInputFilesAsync(new FilePayload { Name = "intake-reselect-scan.pdf", MimeType = "application/pdf", Buffer = large });
+        await reading.WaitForAsync();
+        await fileInput.SetInputFilesAsync(new FilePayload { Name = "intake-reselect.png", MimeType = "image/png", Buffer = Png });
+        await page.GetByTestId("intake-file-info").Filter(new() { HasText = "intake-reselect.png" }).WaitForAsync();
+        await reading.WaitForAsync(new() { State = WaitForSelectorState.Detached });
+        Assert.Equal("intake-reselect.png(69バイト)", await page.GetByTestId("intake-file-info").InnerTextAsync());
+
+        // 取り込むと、選び直した小さいファイルの取り込みになる(原本も、そのファイル)
+        await read.ClickAsync();
+        await page.Heading("注文書の取り込み intake-reselect.png").WaitForAsync();
+        Assert.Equal(Png, await OriginalOfOpenIntakeAsync(page));
+
+        // ファイルを選んで、読み終わるのを待たずに押しても、読み終わるのを待ってから、選んだファイルを取り込む
+        await page.OpenOrderIntakeAsync(fixture.OfficeUrl);
+        await fileInput.SetInputFilesAsync(new FilePayload { Name = "intake-pressed-at-once.pdf", MimeType = "application/pdf", Buffer = large });
+        await read.ClickAsync();
+        await page.Locator("[data-testid=error], h1:has-text('intake-pressed-at-once.pdf')").First.WaitForAsync();
+        Assert.Equal(0, await page.GetByTestId("error").CountAsync());
+        await page.Heading("注文書の取り込み intake-pressed-at-once.pdf").WaitForAsync();
+        Assert.Equal(large, await OriginalOfOpenIntakeAsync(page));
     });
 
     [Fact(DisplayName = "注文書の取り込みの画面で、得意先を選び直してすぐ「確定する」を押し、ボタンが押せなくなる前に届いても、確定せず、選び直した得意先の納品先と単価を出して、確かめて押し直すよう知らせる。押し直すと、その中身で確定する")]
@@ -242,6 +277,15 @@ public sealed class OrderIntakeScreenTests(ScenarioFixture fixture)
     });
 
     private static ILocator ConfirmButton(IPage page) => page.GetByRole(AriaRole.Button, new() { Name = "確定する", Exact = true });
+
+    /// <summary>開いている取り込みの画面の、原本を開く口から読んだ中身。</summary>
+    private async Task<byte[]> OriginalOfOpenIntakeAsync(IPage page)
+    {
+        var intakeId = Guid.Parse(new Uri(page.Url).Segments[^1]);
+        var opened = await page.Context.APIRequest.GetAsync($"{fixture.OfficeUrl}/order-intake/{intakeId}/file");
+        Assert.Equal(200, opened.Status);
+        return await opened.BodyAsync();
+    }
 
     /// <summary>PDF の印(%PDF-)で始まる、決まった大きさの中身(見本の読み取り役の答えには無い)。</summary>
     private static byte[] LargePdf(int size)
