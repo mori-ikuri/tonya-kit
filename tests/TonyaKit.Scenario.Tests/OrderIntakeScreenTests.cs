@@ -253,25 +253,20 @@ public sealed class OrderIntakeScreenTests(ScenarioFixture fixture)
         await page.ReadOrderDocumentAsync(new FilePayload { Name = "intake-disabled.png", MimeType = "image/png", Buffer = Png });
         Assert.True(await ConfirmButton(page).IsEnabledAsync());
 
-        // 読み込みは短いので、終わってから見ても分からない。選ぶ前から、押せなくなったボタンを書き留めておく
-        await page.EvaluateAsync(
-            """
-            () => {
-                window.tonyakitDisabledButtons = [];
-                const observer = new MutationObserver(records => records
-                    .filter(record => record.oldValue === null)
-                    .forEach(record => window.tonyakitDisabledButtons.push(record.target.textContent.trim())));
-                document.querySelectorAll('button').forEach(button =>
-                    observer.observe(button, { attributeFilter: ['disabled'], attributeOldValue: true }));
-            }
-            """);
-        await page.GetByLabel("得意先").SelectOptionAsync(new SelectOptionValue { Label = "C0007 みなも南町ストア" });
+        // 画面は、得意先を選んだ処理(納品先と単価の読み込み)がその場で終わらなかったときだけ、終わる前に一度描いて、押せない形を出す。
+        // 読み込みは短く、DBの返事がもう届いているとその場で終わり、押せない形を一度も出さない(待つものが無いので、それでよい)。
+        // 押せなくなったボタンを書き留める形では、そのために時間しだいで落ちた(負荷をかけると、多くの回でその場で終わった)。
+        // そこで、読み込みがはじめに読む納品先の表に鍵をかけておき、得意先を選んで、読み込みが鍵を待ち始めたのを見届けてから、
+        // 押せない形がブラウザに届くのを待つ(鍵の間は、読み込みが終わらないので、時間に頼らずに、読み込みの途中を見られる)
+        await using (var shipTos = await fixture.LockTableAsync("ship_tos"))
+        {
+            await page.GetByLabel("得意先").SelectOptionAsync(new SelectOptionValue { Label = "C0007 みなも南町ストア" });
+            await shipTos.WaitUntilBlockingAsync();
+            await page.GetByRole(AriaRole.Button, new() { Name = "確定する", Exact = true, Disabled = true }).WaitForAsync();
+        }
+
+        // 鍵を放すと、読み終わって、納品先が入る。そのときには、また押せる(納品先が入るのと、押せるに戻るのは、同じ描き直し)
         await page.WaitForFunctionAsync("() => !!document.getElementById('intake-ship-to')?.value");
-
-        var disabled = await page.EvaluateAsync<string[]>("() => window.tonyakitDisabledButtons");
-        Assert.Contains("確定する", disabled);
-
-        // 読み終わったら、また押せる
         Assert.True(await ConfirmButton(page).IsEnabledAsync());
     });
 
