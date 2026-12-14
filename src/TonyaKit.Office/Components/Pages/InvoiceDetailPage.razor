@@ -1,5 +1,6 @@
 @page "/invoices/{Id:guid}"
 @inject InvoiceService Invoices
+@inject CustomerPaymentService Payments
 @inject NavigationManager Navigation
 
 <PageTitle>@Title - 事務</PageTitle>
@@ -79,17 +80,19 @@ else
         <dd class="col-sm-10">@DisplayFormat.DateTime(detail.IssuedAt)</dd>
         <dt class="col-sm-2">写し</dt>
         <dd class="col-sm-10">
-            @if (detail.CopyDocumentId is not null)
-            {
-                @* 写しは、書類の保存に入れた、発行した時のファイル。別の画面で開く *@
-                <a href="@InvoiceCopyEndpoint.PathOf(detail.Id)" target="_blank" rel="noopener" data-testid="copy-link">写しを開く(発行した時のファイル)</a>
-            }
-            else
-            {
-                <span class="text-secondary">写しはありません(写しを保存する前の版で出した請求書です)。</span>
-            }
+            @* 写しは、書類の保存に入れた、発行した時のファイル(どの請求書にもある)。別の画面で開く *@
+            <a href="@InvoiceCopyEndpoint.PathOf(detail.Id)" target="_blank" rel="noopener" data-testid="copy-link">写しを開く(発行した時のファイル)</a>
+            <span class="ms-2">
+                <a href="documents/@detail.CopyDocumentId" data-testid="copy-document-link">保存した書類を見る(ハッシュ値・版の履歴)</a>
+            </span>
         </dd>
     </dl>
+
+    @if (detail.ReplacesInvoiceNumber is { } replacedNumber)
+    {
+        @* 出し直した請求書には、写しに載せたのと同じ1行を出す(どの請求書を取り消して出し直したものか) *@
+        <p data-testid="reissue-note">この請求書は、@replacedNumber を取り消して出し直したものです。</p>
+    }
 
     <p class="fs-5">
         ご請求金額 <strong data-testid="invoice-total">@DisplayFormat.Yen(detail.TotalAmount)</strong>(税込)
@@ -171,6 +174,63 @@ else
         <li data-testid="tax-note">消費税額は、税率ごとの合計に1回だけかけて出しています(端数処理:@DisplayFormat.Rounding(detail.RoundingMode))。</li>
     </ul>
 
+    @* 入金の欄:この請求書に消し込んだ入金(消込の行。登録した順)と、請求の残り *@
+    <h2 class="h5 mt-4">入金</h2>
+    @if (payments is { } invoicePayments)
+    {
+        @if (invoicePayments.Payments.Count == 0)
+        {
+            <p data-testid="no-invoice-payments">この請求書に消し込んだ入金は、まだありません。</p>
+        }
+        else
+        {
+            <table class="table align-middle w-auto">
+                <thead>
+                    <tr>
+                        <th>入金</th>
+                        <th>入金日</th>
+                        <th class="text-end">消し込んだ額</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var payment in invoicePayments.Payments)
+                    {
+                        <tr data-testid="invoice-payment">
+                            <td><a href="payments/@payment.PaymentId">@payment.PaymentNumber</a></td>
+                            <td>@DisplayFormat.Date(payment.ReceivedOn)</td>
+                            <td class="text-end">@DisplayFormat.Yen(payment.Amount)</td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <th colspan="2">合計</th>
+                        <th class="text-end" data-testid="invoice-applied-amount">@DisplayFormat.Yen(invoicePayments.AppliedAmount)</th>
+                    </tr>
+                </tfoot>
+            </table>
+        }
+
+        @if (invoicePayments.Status == InvoiceStatus.Issued)
+        {
+            <p>
+                請求の残り <strong data-testid="invoice-open-amount">@DisplayFormat.Yen(invoicePayments.OpenAmount)</strong>
+                (ご請求金額 − 消し込んだ額)
+            </p>
+        }
+        else
+        {
+            @* 取り消した請求書は、売掛に入らない。取り消しとぶつかって残った消込の額は、得意先の繰り越しの残りに入っている *@
+            <p class="text-secondary" data-testid="invoice-open-amount-note">
+                取り消した請求書は、売掛に入りません(請求の残りはありません)。
+                @if (invoicePayments.HasPayments)
+                {
+                    <span>この請求書に消し込んだ額は、得意先の繰り越しの残りに入っています(次の入金で使えます)。</span>
+                }
+            </p>
+        }
+    }
+
     @* 出し直しの履歴:同じ締めの日(都度請求なら、同じ売上)の請求書。取り消した請求書も残る *@
     <h2 class="h5 mt-4">出し直しの履歴</h2>
     <table class="table align-middle">
@@ -208,13 +268,18 @@ else
         </tbody>
     </table>
 
-    @if (detail.CanCancel)
+    @if (detail.CanCancel && payments is { HasPayments: true })
+    {
+        @* 入金を消し込んだ請求書は、取り消しも出し直しもできない(取り消しの頼みを受けたときに返す理由と同じ言葉) *@
+        <p class="text-secondary" data-testid="cancel-unavailable">@(BillingErrors.InvoiceHasPayments.Message)(取り消して出し直すこともできません)</p>
+    }
+    else if (detail.CanCancel)
     {
         @* 取り消すと元に戻せない(取り消した請求書も残る)ので、確かめてから取り消す *@
         @if (confirming == Confirming.None)
         {
             <p class="d-flex flex-wrap gap-2">
-                <button type="button" class="btn btn-outline-primary" disabled="@busy" @onclick="() => confirming = Confirming.Reissue">
+                <button type="button" class="btn btn-outline-primary" disabled="@busy" @onclick="ConfirmReissueAsync">
                     取り消して出し直す
                 </button>
                 <button type="button" class="btn btn-outline-danger" disabled="@busy" @onclick="() => confirming = Confirming.Cancel">
@@ -224,11 +289,34 @@ else
         }
         else if (confirming == Confirming.Reissue)
         {
+            @* 確かめの欄に並べた売上を、そのまま入れる。出し直すまでの間に売上が変わったら、何も変えずに「ぶつかった」が返る *@
             <div class="alert alert-warning" data-testid="reissue-confirmation">
                 <p>
                     この請求書を取り消し、いまの中身で出し直します(@ReissueScope)。
+                    入れる売上は @reissueSales.Count 件、合計 @(DisplayFormat.Yen(reissueSales.Sum(sale => sale.TotalAmount)))(税抜)です。
                     取り消した請求書も、番号と中身を残します。出し直した請求書には、新しい番号が付きます。
                 </p>
+                <table class="table table-sm align-middle">
+                    <thead>
+                        <tr>
+                            <th>売上番号</th>
+                            <th>種類</th>
+                            <th>売上の日</th>
+                            <th class="text-end">金額(税抜)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var sale in reissueSales)
+                        {
+                            <tr data-testid="reissue-sale">
+                                <td>@sale.Number</td>
+                                <td>@DisplayFormat.Kind(sale.Kind)</td>
+                                <td>@DisplayFormat.Date(sale.SalesDate)</td>
+                                <td class="text-end">@DisplayFormat.Yen(sale.TotalAmount)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
                 <div class="d-flex gap-2">
                     <button type="button" class="btn btn-primary" disabled="@busy" @onclick="ReissueAsync">出し直す</button>
                     <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="() => confirming = Confirming.None">
@@ -262,6 +350,8 @@ else
 
 @code {
     private InvoiceDetail? detail;
+    private InvoicePayments? payments;
+    private IReadOnlyList<UninvoicedSale> reissueSales = [];
     private bool loaded;
     private Guid? loadedId;
     private bool keepMessages;
@@ -315,13 +405,41 @@ else
     {
         confirming = Confirming.None;
         detail = await Invoices.FindAsync(Id);
+
+        // 入金の欄(消込と請求の残り)。入金を消し込んだ請求書には、取り消しと出し直しの操作を出さない
+        payments = detail is null ? null : await Payments.FindInvoicePaymentsAsync(Id);
         loadedId = Id;
         loaded = true;
     }
 
     /// <summary>
-    /// 取り消して出し直す。画面で読み出したときの版を付けて送る。
-    /// その後にほかの人が取り消していたら、「ぶつかった」が返り、何も変わらない。出し直したら、新しい請求書の場所へ移る。
+    /// 出し直しの確かめを開く。出し直した請求書に入る売上を読み、確かめの欄に並べる(開き直すと、いまの売上で並べ直す)。
+    /// </summary>
+    private async Task ConfirmReissueAsync()
+    {
+        if (busy || detail is null)
+        {
+            return;
+        }
+
+        busy = true;
+        notice = null;
+        error = null;
+        try
+        {
+            reissueSales = await Invoices.ListReissueSalesAsync(detail.Id);
+            confirming = Confirming.Reissue;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    /// <summary>
+    /// 取り消して出し直す。画面で読み出したときの版と、確かめの欄に並べた売上を付けて送る。
+    /// その後にほかの人が取り消していたら、また、その期間の売上が立っていたら、「ぶつかった」が返り、何も変わらない。
+    /// 出し直したら、新しい請求書の場所へ移る。
     /// </summary>
     private async Task ReissueAsync()
     {
@@ -336,8 +454,8 @@ else
         try
         {
             // だれが取り消して出し直したかを、監査の記録に残す
-            var result = await Invoices.ReissueAsync(
-                new InvoiceReissueRequest(detail.Id, detail.Version), (await AuthenticationState).User.ToActor());
+            var request = new InvoiceReissueRequest(detail.Id, detail.Version, reissueSales.Select(sale => sale.SaleId).ToList());
+            var result = await Invoices.ReissueAsync(request, (await AuthenticationState).User.ToActor());
             if (result.IsFailure)
             {
                 // 失敗したとき(ほかの人とぶつかったときも)は、理由を出すだけにする(自動では読み直さない)

@@ -45,9 +45,15 @@ internal sealed class StoredDocumentQueries(IDbContextFactory<TonyaKitDbContext>
             latest = latest.Where(version => version.CounterpartyName.Contains(counterparty));
         }
 
+        var documents = db.StoredDocuments.AsNoTracking();
+        if (search.DocumentType is { } documentType)
+        {
+            documents = documents.Where(document => document.DocumentType == documentType);
+        }
+
         var rows = await (
                 from version in latest
-                join document in db.StoredDocuments on version.StoredDocumentId equals document.Id
+                join document in documents on version.StoredDocumentId equals document.Id
                 orderby version.TransactionDate, document.Id
                 select new { document.Id, document.DocumentType, Version = version })
             .ToListAsync(cancellationToken);

@@ -29,4 +29,8 @@ public static class BillingErrors
 
     public static readonly Error AlreadyCancelled =
         new("billing.already_cancelled", "この請求書は、もう取り消してあります。");
+
+    /// <summary>消込のある請求書は、取り消しも、取り消して出し直すこともできない(仮決め。入金は取り消さないので、当てた先を消さない)。</summary>
+    public static readonly Error InvoiceHasPayments =
+        new("billing.invoice_has_payments", "入金を消し込んだ請求書は、取り消せません。");
 }

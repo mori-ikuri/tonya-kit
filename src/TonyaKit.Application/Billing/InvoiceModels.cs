@@ -5,7 +5,11 @@ using TonyaKit.Domain.Sales;
 
 namespace TonyaKit.Application.Billing;
 
-/// <summary>まだ請求していない売上(取り消していない請求書に入っていない売上)の1行。金額は税抜。</summary>
+/// <summary>
+/// まだ請求していない売上(取り消していない請求書に入っていない売上)の1行。金額は税抜。
+/// 出し直しで入る売上(<see cref="IInvoiceQueries.ListReissueSalesAsync"/>)も、この形で返す
+/// (前の請求書の売上は、取り消すと、まだ請求していない売上に戻るため)。
+/// </summary>
 public sealed record UninvoicedSale(
     Guid SaleId,
     string Number,
@@ -52,7 +56,8 @@ public sealed record InvoiceSummary(
 
 /// <summary>
 /// 請求書の中身。Version は、取り消しと出し直しのときに、そのまま渡す(ぶつかりを見つけるため)。
-/// CopyDocumentId は、書類の保存に入れた写し(手順8のあいだに出した請求書だけ、無いことがある)。
+/// ReplacesInvoiceNumber は、出し直した請求書なら、取り消した前の請求書の番号(発行した時に写したもの。写しに載せた1行を、画面にも出す)。
+/// CopyDocumentId は、書類の保存に入れた写し(どの請求書にもある)。
 /// RoundingMode は、消費税額の端数処理(発行した時の会社の設定を写したもの)。
 /// </summary>
 public sealed record InvoiceDetail(
@@ -70,7 +75,8 @@ public sealed record InvoiceDetail(
     string? BillingAddress,
     DateTimeOffset IssuedAt,
     DateTimeOffset? CancelledAt,
-    Guid? CopyDocumentId,
+    string? ReplacesInvoiceNumber,
+    Guid CopyDocumentId,
     RoundingMode RoundingMode,
     IReadOnlyList<InvoiceDetailLine> Lines,
     IReadOnlyList<InvoiceDetailTax> TaxSummaries,
@@ -141,8 +147,11 @@ public sealed record InvoiceCancelRequest(Guid InvoiceId, RowVersion Version);
 /// <summary>
 /// 請求書を取り消して出し直す。Version は、画面で請求書を読み出したときの版。
 /// 出し直した請求書には、締め請求なら同じ締めの日までの、都度請求なら同じ売上の、いまの中身が入る。
+/// ExpectedSaleIds は、確かめの欄で見ていた、出し直した請求書に入る売上(<see cref="IInvoiceQueries.ListReissueSalesAsync"/>)。
+/// いまの売上と違えば(確かめを開いたあとに、その期間の売上が立った)、何も変えずに「ぶつかった」を返す
+/// (請求書の版は、売上が立っても進まないので、版だけでは見つからない)。
 /// </summary>
-public sealed record InvoiceReissueRequest(Guid InvoiceId, RowVersion Version);
+public sealed record InvoiceReissueRequest(Guid InvoiceId, RowVersion Version, IReadOnlyCollection<Guid> ExpectedSaleIds);
 
 /// <summary>発行した請求書。</summary>
 public sealed record InvoiceIssued(Guid Id, string Number);

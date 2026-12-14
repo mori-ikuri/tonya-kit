@@ -45,7 +45,8 @@ public sealed class Invoice
         BillingAddress = input.Recipient.BillingAddress;
         RoundingMode = input.RoundingMode;
         IssuedAt = input.IssuedAt;
-        ReplacesInvoiceId = input.ReplacesInvoiceId;
+        ReplacesInvoiceId = input.Replaces?.Id;
+        ReplacesInvoiceNumber = input.Replaces?.Number;
     }
 
     public Guid Id { get; private set; }
@@ -101,10 +102,17 @@ public sealed class Invoice
     public Guid? ReplacesInvoiceId { get; private set; }
 
     /// <summary>
-    /// 写し(発行した時の請求書のファイル。書類の保存に、種類「請求書」で入れたもの)。発行と同じ作業のまとまりで付ける。
-    /// 写しを付ける前の版のDB(期1-3の手順8のあいだ)で出した請求書だけ、null のことがある。
+    /// 出し直した請求書なら、取り消した前の請求書の番号(発行した時に写して持つ。発行した請求書は書き換えないため)。
+    /// 写しと画面に「この請求書は、IV-2701-0001 を取り消して出し直したものです」と載せる。
+    /// 期1-4 より前に出し直した請求書は、番号を写していないので null(写しにも載っていない。前の請求書は <see cref="ReplacesInvoiceId"/> で分かる)。
     /// </summary>
-    public Guid? CopyDocumentId { get; private set; }
+    public string? ReplacesInvoiceNumber { get; private set; }
+
+    /// <summary>
+    /// 写し(発行した時の請求書のファイル。書類の保存に、種類「請求書」で入れたもの)。発行と同じ作業のまとまりで、保存の前に付ける。
+    /// 付ける前は Guid.Empty。保存した請求書には、かならずある(DBでも必須で、書類の保存の書類を指す。付け忘れると、保存で断られる)。
+    /// </summary>
+    public Guid CopyDocumentId { get; private set; }
 
     /// <summary>行(売上の日・売上の番号・売上の行の順)。</summary>
     public IReadOnlyList<InvoiceLine> Lines => _lines.OrderBy(line => line.LineNumber).ToList();
@@ -113,8 +121,13 @@ public sealed class Invoice
     public IReadOnlyList<InvoiceTaxSummary> TaxSummaries =>
         _taxSummaries.OrderBy(summary => summary.TaxCategory).ThenByDescending(summary => summary.TaxPercent).ToList();
 
-    /// <summary>この請求書に入れた売上。取り消すと、どれも「取り消した」の印が付く(別の請求書に入れられるようになる)。</summary>
-    public IReadOnlyList<InvoiceSale> Sales => _sales;
+    /// <summary>
+    /// この請求書に入れた売上(売上の Id の順)。取り消すと、どれも「取り消した」の印が付く(別の請求書に入れられるようになる)。
+    /// DBからは集まりごとに文を分けて読むので、読んだ順は、DBの読み方しだいになる。発行の時と読み直した時で、
+    /// 並び(監査の記録の中身など)が揺れないように、Id の順にそろえて返す。
+    /// .NET の Guid の比べ方は、文字の形(xxxxxxxx-xxxx-…)の順と同じなので、時刻順の UUID(版7)の順と、DBの uuid の並びに合う。
+    /// </summary>
+    public IReadOnlyList<InvoiceSale> Sales => _sales.OrderBy(sale => sale.SaleId).ToList();
 
     /// <summary>税抜の合計(税率ごとの差し引きの額の合計)。</summary>
     public decimal TaxableAmount => _taxSummaries.Sum(summary => summary.TaxableAmount);
@@ -212,7 +225,7 @@ public sealed class Invoice
             throw new ArgumentException("写しの書類の Id が空です。", nameof(documentId));
         }
 
-        if (CopyDocumentId is not null)
+        if (CopyDocumentId != Guid.Empty)
         {
             throw new InvalidOperationException("この請求書には、もう写しが付いています。写しは、発行するときに1回だけ付けます。");
         }
@@ -277,6 +290,11 @@ public sealed class Invoice
             throw new ArgumentException("同じ売上が、2回渡されています。", nameof(source));
         }
 
+        if (input.Replaces is { } replaced && (replaced.Id == Guid.Empty || string.IsNullOrWhiteSpace(replaced.Number)))
+        {
+            throw new ArgumentException("出し直しの、取り消した前の請求書は、Id と番号を渡します。", nameof(input));
+        }
+
         foreach (var sale in source.Sales)
         {
             if (sale.CustomerId != recipient.CustomerId)
@@ -294,7 +312,7 @@ public sealed class Invoice
 
 /// <summary>請求書を発行するときに渡すもの(発行する会社・宛名・日付・端数処理)。</summary>
 /// <param name="Period">締めの期間(締め請求だけ。都度請求は null)。</param>
-/// <param name="ReplacesInvoiceId">出し直しなら、取り消した前の請求書。</param>
+/// <param name="Replaces">出し直しなら、取り消した前の請求書(Id と番号)。</param>
 public sealed record InvoiceInput(
     InvoiceIssuer Issuer,
     InvoiceRecipient Recipient,
@@ -303,7 +321,10 @@ public sealed record InvoiceInput(
     DateOnly DueDate,
     RoundingMode RoundingMode,
     DateTimeOffset IssuedAt,
-    Guid? ReplacesInvoiceId = null);
+    ReplacedInvoice? Replaces = null);
+
+/// <summary>出し直しで取り消した、前の請求書(Id と番号)。番号は、出し直した請求書に写して、写しに載せる。</summary>
+public readonly record struct ReplacedInvoice(Guid Id, string Number);
 
 /// <summary>請求書を出す会社(発行した時の会社の設定を写す)。登録番号が無ければ、請求書は出せない。</summary>
 public sealed record InvoiceIssuer(string CompanyName, string? Address, string? Phone, string? RegistrationNumber);

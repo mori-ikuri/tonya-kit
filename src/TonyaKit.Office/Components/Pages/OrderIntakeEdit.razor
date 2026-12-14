@@ -1,0 +1,527 @@
+@page "/order-intake/{Id:guid}"
+@inject OrderIntakeService Intakes
+@inject MasterDataService MasterData
+
+<PageTitle>@Title - 事務</PageTitle>
+
+<h1>@Title</h1>
+
+@if (notice is not null)
+{
+    <div class="alert alert-success" role="status" data-testid="notice">@notice</div>
+}
+
+@if (error is not null)
+{
+    <div class="alert alert-danger" role="alert" data-testid="error">@error</div>
+}
+
+@if (!loaded)
+{
+    <p>読み込み中…</p>
+}
+else if (detail is null)
+{
+    <p>この取り込みは、見つかりませんでした。</p>
+}
+else
+{
+    var filePath = OrderIntakeFileEndpoint.PathOf(detail.Id);
+    var draft = detail.Draft;
+
+    <dl class="row">
+        <dt class="col-sm-3">状態</dt>
+        <dd class="col-sm-9" data-testid="intake-status">@DisplayFormat.Status(detail.Status)</dd>
+        <dt class="col-sm-3">読み取り役</dt>
+        <dd class="col-sm-9" data-testid="reader-name">@detail.ReaderName</dd>
+        <dt class="col-sm-3">取り込んだ人と時刻</dt>
+        <dd class="col-sm-9" data-testid="read-by">@detail.ReadByName @DisplayFormat.DateTime(detail.ReadAt)</dd>
+        @if (detail.ConfirmedAt is { } confirmedAt)
+        {
+            <dt class="col-sm-3">確定した人と時刻</dt>
+            <dd class="col-sm-9" data-testid="confirmed-by">@detail.ConfirmedByName @DisplayFormat.DateTime(confirmedAt)</dd>
+        }
+    </dl>
+
+    @* 読み取り役が読めなかった所(原本を見ながら、手で入れる所) *@
+    @if (draft.UnreadableParts.Count > 0)
+    {
+        <div class="alert alert-warning" data-testid="unreadable-parts">
+            <p class="mb-1">読めなかった所があります。原本を見ながら、手で入れてください。</p>
+            <ul class="mb-0">
+                @foreach (var part in draft.UnreadableParts)
+                {
+                    <li data-testid="unreadable-part">@part</li>
+                }
+            </ul>
+        </div>
+    }
+    else
+    {
+        <p class="text-secondary small" data-testid="no-unreadable-parts">読み取り役が読めなかった所は、ありません。</p>
+    }
+
+    @* 広い画面では、左に原本、右に下書き(原本と見比べながら直す)。狭い画面では、原本の下に下書き *@
+    <div class="row g-4">
+        <section class="col-lg-5" aria-labelledby="original-heading">
+            <h2 id="original-heading" class="h5">原本</h2>
+            @* 原本は、開く口から出す(開くたびに、取り込んだときのハッシュ値と比べる。合わなければ出ない) *@
+            @if (IsImage(detail.ContentType))
+            {
+                <img src="@filePath" alt="原本 @detail.FileName" class="img-fluid border" data-testid="original-image" />
+            }
+            else
+            {
+                <iframe src="@filePath" title="原本 @detail.FileName" class="w-100 border" style="height: 75vh"
+                        data-testid="original-frame"></iframe>
+            }
+            <p class="small mt-2 mb-1">
+                <a href="@filePath" target="_blank" rel="noopener" data-testid="open-original">原本を別の画面で開く</a>
+            </p>
+            <p class="small text-secondary">
+                @($"{detail.FileName}({DisplayFormat.Bytes(detail.Size)})")。SHA-256:<code class="text-break" data-testid="original-sha256">@detail.Sha256</code>
+            </p>
+        </section>
+
+        <section class="col-lg-7" aria-labelledby="draft-heading">
+            @if (detail.Status == OrderDocumentIntakeStatus.Confirmed)
+            {
+                @* 確定した取り込みは、書き換えない。作った受注・原本を入れた保存した書類・直した所と、見せた下書きを、読むだけで出す *@
+                <h2 id="draft-heading" class="h5">確定した結果</h2>
+                <dl class="row">
+                    <dt class="col-sm-4">受注</dt>
+                    <dd class="col-sm-8">
+                        <a href="sales-orders/@detail.SalesOrderId" data-testid="intake-order-link">@detail.SalesOrderNumber</a>
+                    </dd>
+                    <dt class="col-sm-4">原本(保存した書類)</dt>
+                    <dd class="col-sm-8">
+                        <a href="documents/@detail.StoredDocumentId" data-testid="intake-document-link">保存した書類を開く</a>
+                    </dd>
+                </dl>
+
+                <h3 class="h6 mt-3">直した所(読み取り役の下書きと、確定した中身の違い)</h3>
+                @if (detail.Amendments.Count == 0)
+                {
+                    <p data-testid="no-amendments">直した所は、ありません(下書きのまま確定しました)。</p>
+                }
+                else
+                {
+                    <table class="table table-sm align-middle" data-testid="amendments">
+                        <thead>
+                            <tr>
+                                <th>行</th>
+                                <th>直した所</th>
+                                <th>下書き</th>
+                                <th>確定</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var amendment in detail.Amendments)
+                            {
+                                <tr data-testid="amendment">
+                                    <td class="text-nowrap" data-testid="amendment-line">@LineText(amendment.LineNumber)</td>
+                                    <td data-testid="amendment-kind">@DisplayFormat.Kind(amendment.Kind)</td>
+                                    <td data-testid="amendment-before">@(amendment.Before ?? "—")</td>
+                                    <td data-testid="amendment-after">@(amendment.After ?? "—")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+
+                <h3 class="h6 mt-3">読み取り役の下書き(取り込んだときのまま)</h3>
+                <dl class="row">
+                    <dt class="col-sm-4">得意先の候補</dt>
+                    <dd class="col-sm-8">@(draft.Customer is { } candidate ? $"{candidate.Code} {candidate.Name}" : "—")</dd>
+                    <dt class="col-sm-4">得意先の書き方</dt>
+                    <dd class="col-sm-8" data-testid="customer-written-name">@(draft.CustomerWrittenName ?? "—")</dd>
+                    <dt class="col-sm-4">注文書の日付</dt>
+                    <dd class="col-sm-8">@DisplayFormat.Date(draft.DocumentDate)</dd>
+                    <dt class="col-sm-4">希望の納期</dt>
+                    <dd class="col-sm-8">@DateText(draft.RequestedDeliveryDate)</dd>
+                </dl>
+                <table class="table table-sm align-middle">
+                    <thead>
+                        <tr>
+                            <th>行</th>
+                            <th>得意先の書き方</th>
+                            <th>商品の候補</th>
+                            <th>出どころ</th>
+                            <th>数量</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var line in draft.Lines)
+                        {
+                            <tr data-testid="draft-line">
+                                <td>@line.LineNumber</td>
+                                <td>@line.WrittenName</td>
+                                <td>@(line.Product is { } product ? $"{product.Code} {product.Name}" : "(候補なし)")</td>
+                                <td>@DisplayFormat.Source(line.ProductSource)</td>
+                                <td class="text-nowrap">@QuantityText(line.Quantity, line.Unit)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else
+            {
+                <h2 id="draft-heading" class="h5">下書き</h2>
+                <p class="text-secondary small">
+                    読み取り役が読んだ下書きです。原本と見比べて、違う所を直してから「確定する」を押してください。
+                    確定すると、受注ができ(在庫を引き当て、倉庫のアプリの「出荷待ち」に出ます)、原本は保存した書類になります。
+                    下書きは保存しません(確定する前に、この画面を離れると、直した所は消えます)。
+                </p>
+
+                <div class="row g-3 mb-3">
+                    <div class="col-md-6">
+                        <label for="intake-customer" class="form-label">得意先</label>
+                        <select id="intake-customer" class="form-select" @bind="customerId" @bind:after="OnCustomerChangedAsync">
+                            <option value="">(選んでください)</option>
+                            @foreach (var customer in customers)
+                            {
+                                <option value="@customer.Id">@customer.Code @customer.Name</option>
+                            }
+                        </select>
+                        <div class="form-text">注文書の書き方:<span data-testid="customer-written-name">@(draft.CustomerWrittenName ?? "—")</span></div>
+                    </div>
+                    <div class="col-md-6">
+                        <label for="intake-ship-to" class="form-label">納品先</label>
+                        <select id="intake-ship-to" class="form-select" @bind="shipToId" disabled="@(customerId is null)">
+                            <option value="">(選んでください)</option>
+                            @foreach (var shipTo in shipTos)
+                            {
+                                <option value="@shipTo.Id">@($"{shipTo.Name}({shipTo.Address})")</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label for="intake-document-date" class="form-label">注文書の日付</label>
+                        <input id="intake-document-date" type="date" class="form-control" @bind="documentDate" @bind:format="yyyy-MM-dd" />
+                    </div>
+                    <div class="col-md-6">
+                        <label for="intake-requested-delivery-date" class="form-label">希望の納期(無くてもよい)</label>
+                        <input id="intake-requested-delivery-date" type="date" class="form-control"
+                               @bind="requestedDeliveryDate" @bind:format="yyyy-MM-dd" />
+                    </div>
+                </div>
+
+                <h3 class="h6">明細</h3>
+                <p class="text-secondary small">
+                    出どころは、商品の候補をどこから出したか(読み取り役:読み取り役の候補。呼び名の表:前に人が直して確定したときに覚えた対応。
+                    手で足した:この画面で足した行)。商品を直して確定すると、その得意先の書き方と商品の対応を、呼び名の表に覚えます。
+                    単価は、バラ1つの値段(税抜)です。得意先ごとの単価があればそれ、なければ商品の標準の単価で、受注に入ります(この画面では直せません)。
+                </p>
+                @* 明細は、1行ずつの枠で出す(原本の横の、狭い欄でも崩れないように) *@
+                @foreach (var line in lines)
+                {
+                    var product = ProductOf(line);
+                    <div @key="line" class="border rounded p-2 mb-2" data-testid="intake-line">
+                        <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                            <div>
+                                <span class="fw-semibold me-2" data-testid="line-number">@LineText(line.DraftLineNumber, added: true)</span>
+                                <span class="small text-secondary">得意先の書き方:</span><span data-testid="line-written-name">@(line.WrittenName ?? "—")</span>
+                            </div>
+                            <button type="button" class="btn btn-outline-secondary btn-sm text-nowrap" @onclick="() => lines.Remove(line)">
+                                行を消す
+                            </button>
+                        </div>
+                        <div class="row g-2 align-items-end">
+                            <div class="col-sm-5">
+                                <div class="small text-secondary">商品</div>
+                                <select class="form-select" aria-label="商品" @bind="line.ProductId">
+                                    <option value="">(選んでください)</option>
+                                    @foreach (var option in products)
+                                    {
+                                        <option value="@option.Id">@option.Code @option.Name</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-4 col-sm-3">
+                                <div class="small text-secondary">単位</div>
+                                <select class="form-select" aria-label="単位" @bind="line.Unit">
+                                    <option value="@QuantityUnit.Piece">バラ</option>
+                                    <option value="@QuantityUnit.Case">ケース</option>
+                                </select>
+                            </div>
+                            <div class="col-4 col-sm-2">
+                                <div class="small text-secondary">数量</div>
+                                <input type="number" class="form-control text-end" aria-label="数量" min="1" step="1" @bind="line.Quantity" />
+                            </div>
+                            <div class="col-4 col-sm-2 text-end">
+                                <div class="small text-secondary">単価(税抜)</div>
+                                <div class="py-2 text-nowrap" data-testid="line-unit-price">@UnitPriceText(line)</div>
+                            </div>
+                        </div>
+                        <div class="form-text">
+                            出どころ:<span data-testid="line-source">@SourceText(line)</span>
+                            ・税率の区分:<span data-testid="line-tax-category">@(product is null ? "—" : DisplayFormat.TaxCategoryName(product.TaxCategory))</span>
+                            @if (product is not null)
+                            {
+                                <span data-testid="units-per-case">・入数 @product.UnitsPerCase</span>
+                            }
+                        </div>
+                    </div>
+                }
+
+                <p>
+                    <button type="button" class="btn btn-outline-primary" @onclick="AddLine">行を足す</button>
+                </p>
+
+                <p class="text-secondary small">
+                    確定すると、取り込みは書き換えられません(受注を取り消すときは、受注の画面から取り消します)。
+                    得意先・納品先・日付・明細を、原本と見比べてから確定してください。
+                </p>
+                @* 得意先を選び直したあとの読み込み(納品先と単価)が終わるまでは、押せない *@
+                <button type="button" class="btn btn-primary" disabled="@(busy || CustomerLoading)" data-testid="confirm" @onclick="ConfirmAsync">
+                    確定する
+                </button>
+            }
+        </section>
+    </div>
+}
+
+<p class="mt-4">
+    <a href="order-intake">注文書の取り込みに戻る</a>
+</p>
+
+@code {
+    /// <summary>手で足した行の出どころ(下書きに無い行)。</summary>
+    private const string AddedSource = "手で足した";
+
+    private IReadOnlyList<CustomerOption> customers = [];
+    private IReadOnlyList<ProductOption> products = [];
+    private IReadOnlyList<ShipToOption> shipTos = [];
+    private IReadOnlyDictionary<Guid, decimal> defaultUnitPrices = new Dictionary<Guid, decimal>();
+    private OrderIntakeDetail? detail;
+    private Guid? customerId;
+    private Guid? shipToId;
+    private DateOnly? documentDate;
+    private DateOnly? requestedDeliveryDate;
+    private List<LineInput> lines = [];
+    private bool optionsLoaded;
+    private bool loaded;
+    private Guid? loadedId;
+    private bool busy;
+    private string? notice;
+    private string? error;
+
+    /// <summary>
+    /// 得意先を選び直したあとの読み込み(納品先と単価)。終わるまでは、確定を押せない。
+    /// 押せなくなる前に送られた押し下げを、サーバーが読み込みの途中に扱ったときは、読み込みが終わるのを待ってから、確定せずに、確かめて押し直すよう知らせる
+    /// (受注の画面は、待ってから送る。取り込みの確定は、受注を作って確定し、原本を保存した書類にするので、
+    /// 取り消しの手間が大きい。入金の登録の画面と同じく、使う人がまだ見ていない中身では確定しない)。
+    /// 押せなくなる前に送られた押し下げでも、サーバーが扱ったのが読み込みのあと(読み込みがその場で終わったときを含む)なら、
+    /// ふつうの押し下げと見分けられないので、確定する(この隙間は、閉じていない)。
+    /// </summary>
+    private Task customerChange = Task.CompletedTask;
+
+    [Parameter]
+    public Guid Id { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private string Title => detail is null ? "注文書の取り込み" : $"注文書の取り込み {detail.FileName}";
+
+    /// <summary>得意先を選び直したあとの読み込みの途中か。</summary>
+    private bool CustomerLoading => !customerChange.IsCompleted;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded && loadedId == Id)
+        {
+            return;
+        }
+
+        // 別の取り込みに移ったので、読み終わるまでは「読み込み中…」を出す(前の取り込みの中身を、一瞬でも見せない)
+        loaded = false;
+        detail = null;
+        notice = null;
+        error = null;
+        if (!optionsLoaded)
+        {
+            customers = await MasterData.ListCustomersAsync();
+            products = await MasterData.ListProductsAsync();
+            optionsLoaded = true;
+        }
+
+        await LoadAsync();
+        loadedId = Id;
+        loaded = true;
+    }
+
+    /// <summary>
+    /// 取り込みを読む。まだ確定していなければ、下書きを欄に入れる(得意先は候補、納品先は、その得意先の納品先が1つだけなら、それ)。
+    /// </summary>
+    private async Task LoadAsync()
+    {
+        detail = await Intakes.FindAsync(Id);
+        if (detail is not { Status: OrderDocumentIntakeStatus.Read })
+        {
+            return;
+        }
+
+        var draft = detail.Draft;
+        customerId = draft.Customer?.Id;
+        documentDate = draft.DocumentDate;
+        requestedDeliveryDate = draft.RequestedDeliveryDate;
+        lines = draft.Lines.Select(line => new LineInput
+        {
+            DraftLineNumber = line.LineNumber,
+            WrittenName = line.WrittenName,
+            DraftSource = line.ProductSource,
+            HasCandidate = line.Product is not null,
+            ProductId = line.Product?.Id,
+            Unit = line.Unit,
+            Quantity = line.Quantity,
+        }).ToList();
+
+        await LoadCustomerOptionsAsync();
+        shipToId = shipTos.Count == 1 ? shipTos[0].Id : null;
+    }
+
+    /// <summary>得意先の納品先と、その得意先の単価を読む。</summary>
+    private async Task LoadCustomerOptionsAsync()
+    {
+        if (customerId is { } id)
+        {
+            shipTos = await MasterData.ListShipTosAsync(id);
+            defaultUnitPrices = await MasterData.GetDefaultUnitPricesAsync(id);
+        }
+        else
+        {
+            shipTos = [];
+            defaultUnitPrices = new Dictionary<Guid, decimal>();
+        }
+    }
+
+    /// <summary>
+    /// 得意先を選び直したとき:納品先を選び直し(1つだけなら、それを選ぶ)、単価を、その得意先のものにする。
+    /// 読み終わるまでは、確定を押せない。
+    /// </summary>
+    private Task OnCustomerChangedAsync()
+    {
+        customerChange = ApplyCustomerAsync(customerChange);
+        return customerChange;
+    }
+
+    private async Task ApplyCustomerAsync(Task previous)
+    {
+        // 続けて選び直したときは、前の読み込みが終わってから読む(読み終わる順が入れ替わって、前の得意先の納品先で終わらないように)
+        await previous;
+        await LoadCustomerOptionsAsync();
+        shipToId = shipTos.Count == 1 ? shipTos[0].Id : null;
+    }
+
+    private void AddLine() => lines.Add(new LineInput { Unit = QuantityUnit.Case });
+
+    /// <summary>
+    /// 確定する:画面の中身で、受注を作って確定し、原本を保存した書類にし、直した所と呼び名の表を残す(1つの作業のまとまり)。
+    /// 画面を開いたときの取り込みの版を付けて送る。その後にほかの人が確定していたら、「ぶつかった」が返り、何も変わらない。
+    /// 確定できたら、同じ画面で読み直して、作った受注・保存した書類・直した所を出す。
+    /// 得意先を選び直したあとの読み込みの途中に届いた押し下げでは、確定しない(読み込んだ中身を出して、押し直してもらう)。
+    /// </summary>
+    private async Task ConfirmAsync()
+    {
+        if (busy || detail is null)
+        {
+            return;
+        }
+
+        busy = true;
+        notice = null;
+        error = null;
+        try
+        {
+            // 押し下げを扱う時点で、まだ得意先の読み込みの途中なら(得意先を選び直してすぐ押し、ボタンが押せなくなる前に送られた押し下げなど)、読み込みが終わるのを待つが、送らない。
+            // 読み込むと、納品先(選び直した得意先のもの)と単価が入れ替わる。確定は受注を作るので、使う人がまだ見ていない、その中身では確定しない。
+            // 待つのは、読み込んだ中身が画面に出てから知らせるため(待つ間に選び直されたら、それも待つ)
+            if (CustomerLoading)
+            {
+                while (CustomerLoading)
+                {
+                    await customerChange;
+                }
+
+                error = "得意先の納品先と単価を読み込んでいる途中だったので、確定していません。納品先と明細を確かめてから、もう一度「確定する」を押してください。";
+                return;
+            }
+
+            var confirmation = new OrderIntakeConfirmation(
+                detail.Id,
+                detail.Version,
+                customerId ?? Guid.Empty,
+                shipToId,
+                documentDate ?? default,
+                requestedDeliveryDate,
+                lines.Select(line => new OrderIntakeConfirmationLine(
+                    line.DraftLineNumber, line.ProductId ?? Guid.Empty, line.Quantity ?? 0, line.Unit)).ToList());
+
+            // だれが確定したかを、監査の記録に残す
+            var confirmed = await Intakes.ConfirmAsync(confirmation, (await AuthenticationState).User.ToActor());
+            if (confirmed.IsFailure)
+            {
+                // 失敗したとき(ほかの人とぶつかったときも)は、理由を出すだけにする。
+                // 直した中身は消さず、自動では読み直さない(読み直すかどうかは、使う人が決める)
+                error = confirmed.Error.Message;
+                return;
+            }
+
+            await LoadAsync();
+            notice = $"確定しました。受注 {confirmed.Value.SalesOrderNumber} を作り、原本を保存した書類にしました。倉庫のアプリの「出荷待ち」に出ます。";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private ProductOption? ProductOf(LineInput line) =>
+        products.FirstOrDefault(product => product.Id == line.ProductId);
+
+    /// <summary>単価(得意先ごとの単価か、商品の標準の単価)。得意先か商品が決まっていなければ「—」。</summary>
+    private string UnitPriceText(LineInput line) =>
+        line.ProductId is { } productId && defaultUnitPrices.TryGetValue(productId, out var unitPrice)
+            ? DisplayFormat.UnitPrice(unitPrice)
+            : "—";
+
+    /// <summary>出どころ:下書きの行は、候補の出どころ(候補が無かった行は、そう添える)。この画面で足した行は「手で足した」。</summary>
+    private static string SourceText(LineInput line) =>
+        line.DraftLineNumber is null
+            ? AddedSource
+            : DisplayFormat.Source(line.DraftSource) + (line.HasCandidate ? "" : "(候補なし)");
+
+    private static bool IsImage(string contentType) => contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>行の番号の書き方。直した所の得意先と日付には、行が無い(「—」)。この画面で足した行は、確定するまで番号が無い。</summary>
+    private static string LineText(int? lineNumber, bool added = false) =>
+        lineNumber is { } number ? $"{number}行目" : added ? "足した行" : "—";
+
+    private static string DateText(DateOnly? date) => date is { } value ? DisplayFormat.Date(value) : "—";
+
+    private static string QuantityText(int? quantity, QuantityUnit unit) =>
+        quantity is { } value ? $"{value}{(unit == QuantityUnit.Case ? "ケース" : "バラ")}" : "(読めなかった)";
+
+    private sealed class LineInput
+    {
+        /// <summary>下書きのどの行から来たか(この画面で足した行は null)。</summary>
+        public int? DraftLineNumber { get; init; }
+
+        /// <summary>書いてある品名(得意先の書き方)。足した行には無い。</summary>
+        public string? WrittenName { get; init; }
+
+        /// <summary>下書きの、商品の候補の出どころ。</summary>
+        public IntakeProductSource DraftSource { get; init; }
+
+        /// <summary>下書きに、商品の候補があったか。</summary>
+        public bool HasCandidate { get; init; }
+
+        public Guid? ProductId { get; set; }
+
+        public QuantityUnit Unit { get; set; } = QuantityUnit.Piece;
+
+        /// <summary>数量(Unit の単位で数えた数)。読めなかったときは空。</summary>
+        public int? Quantity { get; set; }
+    }
+}

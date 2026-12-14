@@ -4,6 +4,7 @@ using TonyaKit.Application.Billing;
 using TonyaKit.Application.Documents;
 using TonyaKit.Application.Inventory;
 using TonyaKit.Application.MasterData;
+using TonyaKit.Application.OrderIntake;
 using TonyaKit.Application.Sales;
 using TonyaKit.Domain;
 using TonyaKit.Domain.Inventory;
@@ -56,11 +57,17 @@ internal sealed class InterruptingUnitOfWorkFactory(IUnitOfWorkFactory inner) : 
 
         public IInvoiceRepository Invoices => inner.Invoices;
 
+        public ICustomerPaymentRepository CustomerPayments => inner.CustomerPayments;
+
         public ICompanySettingsRepository CompanySettings => inner.CompanySettings;
 
         public IStockRepository Stock => this;
 
         public IStoredDocumentRepository StoredDocuments => inner.StoredDocuments;
+
+        public IOrderIntakeRepository OrderIntakes => inner.OrderIntakes;
+
+        public ICustomerProductAliasRepository CustomerProductAliases => inner.CustomerProductAliases;
 
         public IAuditLogRepository AuditLogs => inner.AuditLogs;
 

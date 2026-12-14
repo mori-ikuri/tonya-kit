@@ -15,6 +15,7 @@ namespace TonyaKit.Infrastructure.Billing;
 /// 請求書の値は、どれもHTMLの決まりで書き換えてから入れる(宛名などに &lt; が入っていても、タグにならない)。
 /// 載せるもの(docs/03 の6つ):発行する会社の名前と登録番号・取引の年月日(返品は、返品の日と元の売上の日)・
 /// 取引の内容(軽減税率の対象に ※)・税率ごとの合計と税率・税率ごとの消費税額・受け取る会社の名前。
+/// 出し直した請求書には、どの請求書を取り消して出し直したものかも載せる(1-4)。
 /// 日付と金額の書き方は、画面(Web.Shared の DisplayFormat)と同じにする。
 /// </summary>
 internal sealed class HtmlInvoiceRenderer : IInvoiceRenderer
@@ -55,6 +56,12 @@ internal sealed class HtmlInvoiceRenderer : IInvoiceRenderer
             .Append("<style>\n").Append(Style).Append("</style>\n")
             .Append("</head>\n<body>\n<article class=\"invoice\">\n<h1>請求書</h1>\n");
         AppendHeading(html, invoice);
+        if (invoice.ReplacesInvoiceNumber is { } replacedNumber)
+        {
+            // 出し直した請求書には、どの請求書を取り消して出し直したものかを載せる(前の請求書と取り違えないように)
+            html.Append("<p>").Append(Encode($"この請求書は、{replacedNumber} を取り消して出し直したものです。")).Append("</p>\n");
+        }
+
         html.Append("<p class=\"total\">ご請求金額 <strong>").Append(Encode(Yen(invoice.TotalAmount))).Append("</strong>(税込)</p>\n");
         AppendLines(html, invoice);
         AppendTaxes(html, invoice);

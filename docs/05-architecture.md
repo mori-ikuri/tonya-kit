@@ -174,8 +174,8 @@ tonya-kit/
 
 | 場所 | .NET | PostgreSQL |
 | --- | --- | --- |
-| 手元(Windows・Mac・Linux) | .NET 10 SDK を入れる | 入れてあるものを使うか、`docker compose up -d` で起こす |
-| クラウドの作業場(Claude Code) | 環境の Setup script で入れる | 入っているものを `service postgresql start` で起こす |
+| 手元(Windows・Mac・Linux) | .NET 10 SDK を入れる(10.0.16 以上。下限と確かめ方は、README の「動かし方」) | 入れてあるものを使うか、`docker compose up -d` で起こす |
+| クラウドの作業場(Claude Code) | 環境の Setup script で入れる。始めるたびに、CLAUDE.md の最初の命令(`apt-get update && apt-get install -y dotnet-sdk-10.0`)で上げる | 入っているものを `service postgresql start` で起こす |
 | CI | setup-dotnet | サービスコンテナ |
 
 - アプリの接続先は、構成の `ConnectionStrings:Default` で渡す。
@@ -190,6 +190,7 @@ tonya-kit/
 - nullable を有効にする。警告はエラーにする。ただし、NuGet の弱点の知らせ(NU1900〜NU1904)だけは、警告のままにする(コードを変えていなくても、弱点が公表された日から急に出て、関係のない作業のビルドまで止めるため)。設定は、`Directory.Build.props` と `Directory.Solution.props` の両方に置く。
 - 名前空間はファイルスコープ。非同期は async/await。
 - パッケージを足すときは、ライセンスを確かめ、PRの説明に書く。使えるのは MIT・Apache-2.0・BSD・PostgreSQL License のものだけ。
+- パッケージの版を上げるときは、道具(`dotnet-tools.json`)の版と、README の .NET の下限も、いっしょに見直す。弱点の知らせでパッケージを上げるPRでは、README の下限もいっしょに上げる。
 - 仲介や写し替えのための部品(MediatR・AutoMapperのようなもの)は使わない。ふつうの呼び出しと、手書きの写し替えで足りる。
 - 個人が分かる情報と、鍵やパスワードを、ログに出さない。
 

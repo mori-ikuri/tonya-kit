@@ -1,0 +1,199 @@
+@page "/"
+@inject HomeService HomeReader
+
+<PageTitle>ホーム - 事務</PageTitle>
+
+<h1>ホーム</h1>
+
+@* 事務のアプリの各画面へのリンク。会社の設定は、管理者だけ(会社の設定の画面と同じ決まり) *@
+<p class="d-flex flex-wrap gap-2">
+    <a class="btn btn-primary" href="sales-orders/new">受注を登録する</a>
+    <a class="btn btn-outline-primary" href="sales-orders">受注の一覧</a>
+    <a class="btn btn-outline-primary" href="order-intake">注文書の取り込み</a>
+    <a class="btn btn-outline-primary" href="shipments">出荷の状況</a>
+    <a class="btn btn-outline-primary" href="sales">売上の一覧</a>
+    <a class="btn btn-outline-primary" href="billing">請求</a>
+    <a class="btn btn-outline-primary" href="invoices">請求書の一覧</a>
+    <a class="btn btn-outline-primary" href="payments">入金</a>
+    <a class="btn btn-outline-primary" href="documents">保存した書類</a>
+    <a class="btn btn-outline-primary" href="audit-logs">監査の記録</a>
+    <AuthorizeView Roles="@UserRole.Admin">
+        <a class="btn btn-outline-secondary" href="settings/company">会社の設定</a>
+    </AuthorizeView>
+</p>
+
+<p>
+    <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="LoadAsync">最新にする</button>
+</p>
+
+@if (home is null)
+{
+    <p>読み込み中…</p>
+}
+else
+{
+    @* 今日は、会社の時計の、日本時間の日付(上の帯の日付と同じ) *@
+    <h2 class="h5 mt-4" data-testid="todays-orders-heading">今日の受注(@(home.TodaysOrders.Count)件)</h2>
+    @if (home.TodaysOrders.Count == 0)
+    {
+        <p>今日の受注は、まだありません。</p>
+    }
+    else
+    {
+        <table class="table table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>受注番号</th>
+                    <th>得意先</th>
+                    <th>状態</th>
+                    <th class="text-end">数量の合計</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var order in home.TodaysOrders)
+                {
+                    <tr data-testid="todays-order">
+                        <td><a href="sales-orders/@order.Id">@order.Number</a></td>
+                        <td>@order.CustomerName</td>
+                        <td>
+                            @DisplayFormat.Status(order.Status)
+                            @if (order.HasBackorder)
+                            {
+                                <span class="badge text-bg-warning ms-1">受注残あり @order.BackorderQuantity</span>
+                            }
+                        </td>
+                        <td class="text-end">@order.TotalQuantity</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+
+    @* 出荷待ち:引き当てた分。倉庫が「出荷の確定」をするのを待っている(中身は、出荷の状況で見る) *@
+    <h2 class="h5 mt-4">出荷待ち</h2>
+    <p>
+        出荷待ちは <span class="fw-bold" data-testid="pending-shipment-count">@home.PendingShipmentCount</span> 件です。
+        <a href="shipments">出荷の状況を見る</a>
+    </p>
+
+    @* 在庫切れ:使える在庫(在庫 − 引当)が0以下の商品。受注残は、在庫が増えると、古い受注から順に引き当てる *@
+    <h2 class="h5 mt-4">在庫切れ(@(home.OutOfStockProducts.Count)品目)</h2>
+    @if (home.OutOfStockProducts.Count == 0)
+    {
+        <p>在庫切れの商品は、ありません。</p>
+    }
+    else
+    {
+        <p class="text-secondary small">使える在庫 = 在庫 − 引当。数はバラで、どの棚の分も合わせた数です。</p>
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th>商品</th>
+                    <th class="text-end">在庫</th>
+                    <th class="text-end">引当</th>
+                    <th class="text-end">使える在庫</th>
+                    <th class="text-end">受注残</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var product in home.OutOfStockProducts)
+                {
+                    <tr data-testid="out-of-stock">
+                        <td>@product.ProductCode @product.ProductName</td>
+                        <td class="text-end">@product.Quantity</td>
+                        <td class="text-end">@product.AllocatedQuantity</td>
+                        <td class="text-end">@product.AvailableQuantity</td>
+                        <td class="text-end fw-bold">@product.BackorderQuantity</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+
+    <h2 class="h5 mt-4">締めの予定</h2>
+    @if (home.ClosingSchedules.Count == 0)
+    {
+        <p>締め請求の得意先は、ありません。</p>
+    }
+    else
+    {
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th>得意先</th>
+                    <th>締日</th>
+                    <th>次の締めの日</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var schedule in home.ClosingSchedules)
+                {
+                    <tr data-testid="closing-schedule">
+                        <td class="text-nowrap">@schedule.CustomerCode @schedule.CustomerName</td>
+                        <td class="text-nowrap">@DisplayFormat.ClosingDay(schedule.ClosingDay)</td>
+                        <td class="text-nowrap">@DisplayFormat.DateWithWeekday(schedule.NextClosingDate)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+
+    @* まだ出していない締め:今日までに来た締めの日の請求書を、まだ出していなくて、請求する売上がある得意先(請求の画面で出す) *@
+    <h3 class="h6 mt-3">まだ出していない締め(@(home.UnissuedClosings.Count)件)</h3>
+    @if (home.UnissuedClosings.Count == 0)
+    {
+        <p>まだ出していない締めは、ありません。</p>
+    }
+    else
+    {
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th>得意先</th>
+                    <th>締めの日</th>
+                    <th>期間</th>
+                    <th class="text-end">まだ請求していない売上</th>
+                    <th class="text-end">金額(税抜)</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var closing in home.UnissuedClosings)
+                {
+                    <tr data-testid="unissued-closing">
+                        <td class="text-nowrap">@closing.CustomerCode @closing.CustomerName</td>
+                        <td class="text-nowrap">@DisplayFormat.Date(closing.ClosingDate)</td>
+                        <td class="text-nowrap">@DisplayFormat.Period(closing.PeriodStart, closing.ClosingDate)</td>
+                        <td class="text-end text-nowrap">@closing.Sales.Count 件</td>
+                        <td class="text-end text-nowrap">@DisplayFormat.Yen(closing.TotalAmount)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+    <p><a href="billing">請求の画面で、締めの請求書を出す</a></p>
+}
+
+@code {
+    private HomeOverview? home;
+    private bool busy;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        try
+        {
+            home = await HomeReader.ReadAsync();
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

@@ -18,10 +18,12 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+            modelBuilder.HasSequence("customer_payment_number_seq");
 
             modelBuilder.HasSequence("sale_number_seq");
 
@@ -251,6 +253,83 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                     b.ToTable("audit_logs", (string)null);
                 });
 
+            modelBuilder.Entity("TonyaKit.Domain.Billing.CustomerPayment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<decimal>("CarryForwardUsed")
+                        .HasPrecision(12)
+                        .HasColumnType("numeric(12,0)")
+                        .HasColumnName("carry_forward_used");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<int>("CustomerSequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("customer_sequence");
+
+                    b.Property<decimal>("DifferenceAmount")
+                        .HasPrecision(12)
+                        .HasColumnType("numeric(12,0)")
+                        .HasColumnName("difference_amount");
+
+                    b.Property<string>("DifferenceKind")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("difference_kind");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("number");
+
+                    b.Property<decimal>("ReceivedAmount")
+                        .HasPrecision(12)
+                        .HasColumnType("numeric(12,0)")
+                        .HasColumnName("received_amount");
+
+                    b.Property<DateOnly>("ReceivedOn")
+                        .HasColumnType("date")
+                        .HasColumnName("received_on");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recorded_at");
+
+                    b.Property<string>("RecordedByName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("recorded_by_name");
+
+                    b.Property<Guid>("RecordedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recorded_by_user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_customer_payments");
+
+                    b.HasIndex("Number")
+                        .IsUnique()
+                        .HasDatabaseName("ix_customer_payments_number");
+
+                    b.HasIndex(new[] { "CustomerId", "CustomerSequence" }, "ix_customer_payments_customer_sequence")
+                        .IsUnique()
+                        .HasDatabaseName("ix_customer_payments_customer_sequence");
+
+                    b.ToTable("customer_payments", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_customer_payments_amounts", "received_amount >= 0 AND carry_forward_used >= 0 AND difference_amount >= 0 AND received_amount + carry_forward_used > 0 AND customer_sequence > 0");
+
+                            t.HasCheckConstraint("ck_customer_payments_difference", "(difference_kind IS NULL AND difference_amount = 0) OR (difference_kind IS NOT NULL AND difference_kind IN ('Fee', 'Discount', 'CarryForward') AND difference_amount > 0)");
+                        });
+                });
+
             modelBuilder.Entity("TonyaKit.Domain.Billing.Invoice", b =>
                 {
                     b.Property<Guid>("Id")
@@ -276,7 +355,7 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasColumnType("date")
                         .HasColumnName("closing_date");
 
-                    b.Property<Guid?>("CopyDocumentId")
+                    b.Property<Guid>("CopyDocumentId")
                         .HasColumnType("uuid")
                         .HasColumnName("copy_document_id");
 
@@ -337,6 +416,11 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("ReplacesInvoiceId")
                         .HasColumnType("uuid")
                         .HasColumnName("replaces_invoice_id");
+
+                    b.Property<string>("ReplacesInvoiceNumber")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("replaces_invoice_number");
 
                     b.Property<string>("RoundingMode")
                         .IsRequired()
@@ -458,6 +542,11 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(255)")
                         .HasColumnName("file_name");
 
+                    b.Property<string>("ReplaceReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("replace_reason");
+
                     b.Property<string>("Sha256")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -508,7 +597,10 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_stored_document_versions_stored_document_id_version");
 
-                    b.ToTable("stored_document_versions", (string)null);
+                    b.ToTable("stored_document_versions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_stored_document_versions_replace_reason", "(version = 1 AND replace_reason IS NULL) OR (version > 1 AND replace_reason IS NOT NULL AND replace_reason <> '')");
+                        });
                 });
 
             modelBuilder.Entity("TonyaKit.Domain.Inventory.Location", b =>
@@ -814,6 +906,53 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                     b.ToTable("customer_prices", (string)null);
                 });
 
+            modelBuilder.Entity("TonyaKit.Domain.MasterData.CustomerProductAlias", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("product_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<string>("WrittenName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("written_name");
+
+                    b.HasKey("Id")
+                        .HasName("pk_customer_product_aliases");
+
+                    b.HasIndex("ProductId")
+                        .HasDatabaseName("ix_customer_product_aliases_product_id");
+
+                    b.HasIndex("CustomerId", "WrittenName")
+                        .IsUnique()
+                        .HasDatabaseName("ix_customer_product_aliases_customer_id_written_name");
+
+                    b.ToTable("customer_product_aliases", (string)null);
+                });
+
             modelBuilder.Entity("TonyaKit.Domain.MasterData.Product", b =>
                 {
                     b.Property<Guid>("Id")
@@ -903,6 +1042,120 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_ship_tos_customer_id");
 
                     b.ToTable("ship_tos", (string)null);
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.OrderIntake.OrderDocumentIntake", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Amendments")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("amendments");
+
+                    b.Property<DateTimeOffset?>("ConfirmedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("confirmed_at");
+
+                    b.Property<string>("ConfirmedByName")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("confirmed_by_name");
+
+                    b.Property<Guid?>("ConfirmedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("confirmed_by_user_id");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("content_type");
+
+                    b.Property<string>("Draft")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("draft");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("file_name");
+
+                    b.Property<DateTimeOffset>("ReadAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("read_at");
+
+                    b.Property<string>("ReadByName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("read_by_name");
+
+                    b.Property<Guid>("ReadByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("read_by_user_id");
+
+                    b.Property<string>("ReaderName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("reader_name");
+
+                    b.Property<string>("Reading")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("reading");
+
+                    b.Property<Guid?>("SalesOrderId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sales_order_id");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("sha256")
+                        .IsFixedLength();
+
+                    b.Property<long>("Size")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<Guid?>("StoredDocumentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("stored_document_id");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("pk_order_document_intakes");
+
+                    b.HasIndex("ReadAt")
+                        .HasDatabaseName("ix_order_document_intakes_read_at");
+
+                    b.HasIndex("SalesOrderId")
+                        .HasDatabaseName("ix_order_document_intakes_sales_order_id");
+
+                    b.HasIndex("StoredDocumentId")
+                        .HasDatabaseName("ix_order_document_intakes_stored_document_id");
+
+                    b.ToTable("order_document_intakes", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_order_document_intakes_status", "(status = 'Read' AND confirmed_by_user_id IS NULL AND confirmed_by_name IS NULL AND confirmed_at IS NULL AND sales_order_id IS NULL AND stored_document_id IS NULL AND amendments IS NULL) OR (status = 'Confirmed' AND confirmed_by_user_id IS NOT NULL AND confirmed_by_name IS NOT NULL AND confirmed_at IS NOT NULL AND sales_order_id IS NOT NULL AND stored_document_id IS NOT NULL AND amendments IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("TonyaKit.Domain.Sales.Sale", b =>
@@ -1316,12 +1569,63 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_user_tokens_users_user_id");
                 });
 
+            modelBuilder.Entity("TonyaKit.Domain.Billing.CustomerPayment", b =>
+                {
+                    b.HasOne("TonyaKit.Domain.MasterData.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_customer_payments_customers_customer_id");
+
+                    b.OwnsMany("TonyaKit.Domain.Billing.PaymentApplication", "Applications", b1 =>
+                        {
+                            b1.Property<Guid>("CustomerPaymentId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("customer_payment_id");
+
+                            b1.Property<Guid>("InvoiceId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("invoice_id");
+
+                            b1.Property<decimal>("Amount")
+                                .HasPrecision(12)
+                                .HasColumnType("numeric(12,0)")
+                                .HasColumnName("amount");
+
+                            b1.HasKey("CustomerPaymentId", "InvoiceId")
+                                .HasName("pk_customer_payment_applications");
+
+                            b1.HasIndex("InvoiceId")
+                                .HasDatabaseName("ix_customer_payment_applications_invoice_id");
+
+                            b1.ToTable("customer_payment_applications", null, t =>
+                                {
+                                    t.HasCheckConstraint("ck_customer_payment_applications_amount", "amount > 0");
+                                });
+
+                            b1.WithOwner()
+                                .HasForeignKey("CustomerPaymentId")
+                                .HasConstraintName("fk_customer_payment_applications_customer_payments_customer_pa");
+
+                            b1.HasOne("TonyaKit.Domain.Billing.Invoice", null)
+                                .WithMany()
+                                .HasForeignKey("InvoiceId")
+                                .OnDelete(DeleteBehavior.Restrict)
+                                .IsRequired()
+                                .HasConstraintName("fk_customer_payment_applications_invoices_invoice_id");
+                        });
+
+                    b.Navigation("Applications");
+                });
+
             modelBuilder.Entity("TonyaKit.Domain.Billing.Invoice", b =>
                 {
                     b.HasOne("TonyaKit.Domain.Documents.StoredDocument", null)
                         .WithMany()
                         .HasForeignKey("CopyDocumentId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
                         .HasConstraintName("fk_invoices_stored_documents_copy_document_id");
 
                     b.HasOne("TonyaKit.Domain.MasterData.Customer", null)
@@ -1603,6 +1907,23 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_customer_prices_products_product_id");
                 });
 
+            modelBuilder.Entity("TonyaKit.Domain.MasterData.CustomerProductAlias", b =>
+                {
+                    b.HasOne("TonyaKit.Domain.MasterData.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_customer_product_aliases_customers_customer_id");
+
+                    b.HasOne("TonyaKit.Domain.MasterData.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_customer_product_aliases_products_product_id");
+                });
+
             modelBuilder.Entity("TonyaKit.Domain.MasterData.ShipTo", b =>
                 {
                     b.HasOne("TonyaKit.Domain.MasterData.Customer", null)
@@ -1611,6 +1932,21 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_ship_tos_customers_customer_id");
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.OrderIntake.OrderDocumentIntake", b =>
+                {
+                    b.HasOne("TonyaKit.Domain.Sales.SalesOrder", null)
+                        .WithMany()
+                        .HasForeignKey("SalesOrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_order_document_intakes_sales_orders_sales_order_id");
+
+                    b.HasOne("TonyaKit.Domain.Documents.StoredDocument", null)
+                        .WithMany()
+                        .HasForeignKey("StoredDocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_order_document_intakes_stored_documents_stored_document_id");
                 });
 
             modelBuilder.Entity("TonyaKit.Domain.Sales.Sale", b =>

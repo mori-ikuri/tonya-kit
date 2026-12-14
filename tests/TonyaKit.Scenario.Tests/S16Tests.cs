@@ -93,7 +93,20 @@ public sealed partial class S16Tests(ScenarioFixture fixture)
         await target.GetByRole(AriaRole.Link, new() { Name = invoiceNumber }).ClickAsync();
         await page.GetByTestId("invoice-number").Filter(new() { HasText = invoiceNumber }).WaitForAsync();
         await page.GetByRole(AriaRole.Button, new() { Name = "取り消して出し直す" }).ClickAsync();
-        await page.GetByTestId("reissue-confirmation").GetByRole(AriaRole.Button, new() { Name = "出し直す", Exact = true }).ClickAsync();
+
+        // 確かめの欄に、出し直した請求書に入る売上が並ぶ(前の請求書の1月の2件と、発行のあとに立った赤と黒)
+        var reissueConfirmation = page.GetByTestId("reissue-confirmation");
+        await reissueConfirmation.WaitForAsync();
+        Assert.Equal(
+            [
+                $"{january5} 出荷 2027/01/05 4,768円",
+                $"{january29} 出荷 2027/01/29 2,280円",
+                $"{reversal} 赤(取り消し) 2027/01/29 -2,280円",
+                $"{correction} 黒(正しい伝票) 2027/01/29 2,180円",
+            ],
+            await RowsAsync(reissueConfirmation.GetByTestId("reissue-sale")));
+        Assert.Contains("入れる売上は 4 件、合計 6,948円(税抜)です。", Normalize(await reissueConfirmation.InnerTextAsync()));
+        await reissueConfirmation.GetByRole(AriaRole.Button, new() { Name = "出し直す", Exact = true }).ClickAsync();
         var notice = page.GetByTestId("notice");
         await notice.WaitForAsync();
         var match = ReissuedNotice().Match(await notice.InnerTextAsync());
@@ -103,6 +116,14 @@ public sealed partial class S16Tests(ScenarioFixture fixture)
         await page.GetByTestId("invoice-number").Filter(new() { HasText = reissuedNumber }).WaitForAsync();
 
         Assert.Equal("発行済み", await page.GetByTestId("invoice-status").InnerTextAsync());
+
+        // 出し直した請求書の画面と写しには、どの請求書を取り消して出し直したものかが1行出る
+        var reissueNote = $"この請求書は、{invoiceNumber} を取り消して出し直したものです。";
+        Assert.Equal(reissueNote, await page.GetByTestId("reissue-note").InnerTextAsync());
+        var copyPath = await page.GetByTestId("copy-link").GetAttributeAsync("href");
+        var copy = await page.Context.APIRequest.GetAsync($"{fixture.OfficeUrl}/{copyPath}");
+        Assert.Equal(200, copy.Status);
+        Assert.Contains($"<p>{reissueNote}</p>", await copy.TextAsync());
         Assert.Equal("2027/01/01〜2027/01/31", await page.GetByTestId("closing-period").InnerTextAsync());
         var reissuedLines = await RowsAsync(page.GetByTestId("invoice-line"));
         Assert.Equal(
@@ -129,6 +150,7 @@ public sealed partial class S16Tests(ScenarioFixture fixture)
         await page.GetByTestId("invoice-history").GetByRole(AriaRole.Link, new() { Name = invoiceNumber }).ClickAsync();
         await page.GetByTestId("invoice-number").Filter(new() { HasText = invoiceNumber }).WaitForAsync();
         Assert.StartsWith("取消", await page.GetByTestId("invoice-status").InnerTextAsync());
+        Assert.Equal(0, await page.GetByTestId("reissue-note").CountAsync());
         Assert.Equal(3, await page.GetByTestId("invoice-line").CountAsync());
         Assert.Equal("7,687円", await page.GetByTestId("invoice-total").InnerTextAsync());
         Assert.Equal(0, await page.GetByRole(AriaRole.Button, new() { Name = "取り消して出し直す" }).CountAsync());

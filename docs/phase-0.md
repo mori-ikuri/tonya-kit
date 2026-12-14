@@ -24,7 +24,7 @@
 
 | 確かめること | 見るもの |
 | --- | --- |
-| .NET SDK | `dotnet --version` が 10.0 系か |
+| .NET SDK | `dotnet --version` が 10.0 系か。`dotnet --list-runtimes` に、10.0.16 以上の Microsoft.AspNetCore.App と Microsoft.NETCore.App があるか |
 | パッケージの取得 | NuGet からの取得(restore)が通るか |
 | PostgreSQL | `service postgresql start` で起き、接続できるか |
 | Chrome | 環境変数 `CHROME_PATH` と、その版 |

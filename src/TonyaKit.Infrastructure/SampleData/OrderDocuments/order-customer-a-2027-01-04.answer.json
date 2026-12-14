@@ -1,0 +1,40 @@
+{
+  "description": "得意先A(みなも東町ストア)の注文書(2027年1月4日付)。8%の商品2つと10%の商品1つを、得意先の書き方で書いてある。2行目の商品の候補は、わざと違えてある(答えは P0011 ほうじ茶 2L。正しくは P0002 麦茶 2L)。files の sha256 は、同じ置き場所の見本の PDF と PNG の SHA-256。作り直すと、作る道具(tools/TonyaKit.SampleDocuments)が書き換える(作り方は、同じ置き場所の README.md)。",
+  "files": [
+    {
+      "name": "order-customer-a-2027-01-04.pdf",
+      "sha256": "049c8b92c1217cd012a0ee187d3176f90e244b093df526c69e248172fcd70c0a"
+    },
+    {
+      "name": "order-customer-a-2027-01-04.png",
+      "sha256": "f052082cf08013b9fc3bdfd8d8568bd94366cc72a36c3eff3ffbcf6a94515e4a"
+    }
+  ],
+  "documentDate": "2027-01-04",
+  "requestedDeliveryDate": "2027-01-05",
+  "customer": {
+    "writtenName": "みなも東町ストア",
+    "customerCode": "C0001"
+  },
+  "lines": [
+    {
+      "writtenName": "お茶 500ペット",
+      "quantity": 2,
+      "unit": "Case",
+      "productCode": "P0001"
+    },
+    {
+      "writtenName": "麦茶 2リットル",
+      "quantity": 3,
+      "unit": "Case",
+      "productCode": "P0011"
+    },
+    {
+      "writtenName": "缶ビール 350",
+      "quantity": 1,
+      "unit": "Case",
+      "productCode": "P0023"
+    }
+  ],
+  "unreadableParts": []
+}

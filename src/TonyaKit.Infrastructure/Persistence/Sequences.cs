@@ -6,4 +6,5 @@ internal static class Sequences
     public const string SalesOrderNumber = "sales_order_number_seq";
     public const string ShipmentNumber = "shipment_number_seq";
     public const string SaleNumber = "sale_number_seq";
+    public const string CustomerPaymentNumber = "customer_payment_number_seq";
 }

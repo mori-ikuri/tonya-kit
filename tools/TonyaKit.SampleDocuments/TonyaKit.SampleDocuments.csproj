@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    見本の注文書(PDF と PNG)を、HTML からブラウザ(Playwright)で作る道具。製品のアプリには含めない。
+    使い方は、src/TonyaKit.Infrastructure/SampleData/OrderDocuments/README.md にある。
+    開発の道具(TonyaKit.DevTools)に入れないのは、DevTools は起動と DB の準備に使い、ブラウザの部品を持たせると重くなるため。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Playwright" />
+  </ItemGroup>
+
+</Project>

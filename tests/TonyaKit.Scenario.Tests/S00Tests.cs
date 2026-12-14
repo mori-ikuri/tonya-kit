@@ -74,8 +74,10 @@ public sealed class S00Tests(ScenarioFixture fixture)
         Assert.Equal("出荷済み", await page.GetByTestId("shipment-status").InnerTextAsync());
 
         // 出荷待ちに戻ると、その出荷は消えている
+        // (見出しは、一覧を読み終える前から出ている。一覧を読み終えると「最新にする」が出るので、それを待ってから数える)
         await page.GetByRole(AriaRole.Link, new() { Name = "出荷待ちに戻る" }).ClickAsync();
         await page.Heading("出荷待ち").WaitForAsync();
+        await page.GetByRole(AriaRole.Button, new() { Name = "最新にする" }).WaitForAsync();
         Assert.Equal(0, await card.CountAsync());
 
         // 窓口:ログインしたままの得意先Aの担当が、画面を開き直すと、その注文が「受付」から「出荷済み」に変わっている

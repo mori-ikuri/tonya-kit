@@ -51,5 +51,27 @@ public readonly record struct ClosingPeriod
         return Of(closingDay, closingDate).Value;
     }
 
+    /// <summary>
+    /// その日より後に来る、いちばん近い締めの日(その日を含まない)。締めの日の当日は、次の月の締めの日になる
+    /// (当日の締めは、<see cref="LatestUpTo"/> の側で、もう来た締めとして扱う)。
+    /// 例:20日締めで、2027/1/19 なら 2027/1/20、2027/1/20 なら 2027/2/20。末日締めで、2027/1/31 なら 2027/2/28。
+    /// </summary>
+    public static DateOnly NextClosingDateAfter(DayOfMonth closingDay, DateOnly today)
+    {
+        if (!closingDay.IsValid)
+        {
+            throw new ArgumentException("締日が、決まりに合いません。", nameof(closingDay));
+        }
+
+        var closingDate = closingDay.In(today.Year, today.Month);
+        if (closingDate <= today)
+        {
+            var nextMonth = FirstOfMonth(today).AddMonths(1);
+            closingDate = closingDay.In(nextMonth.Year, nextMonth.Month);
+        }
+
+        return closingDate;
+    }
+
     private static DateOnly FirstOfMonth(DateOnly date) => new(date.Year, date.Month, 1);
 }

@@ -205,6 +205,22 @@ public sealed class AuditLogTests : IAsyncLifetime
         Assert.Equal("事務(見本)", Assert.Single(await LogsAsync()).ActorName);
     }
 
+    [Fact(DisplayName = "対象の種類と操作は、名前で残すので、どの名前も、DBの列の長さに収まる(種類や操作を足したときの見落としを見つける)")]
+    public async Task Every_target_type_and_action_name_fits_its_column()
+    {
+        var lengths = await _app.QueryStringsAsync(
+            """
+            SELECT column_name || ':' || character_maximum_length
+            FROM information_schema.columns
+            WHERE table_name = 'audit_logs' AND column_name IN ('target_type', 'action')
+            ORDER BY column_name
+            """);
+        Assert.Equal(["action:30", "target_type:30"], lengths);
+
+        Assert.All(Enum.GetNames<AuditTargetType>(), name => Assert.InRange(name.Length, 1, 30));
+        Assert.All(Enum.GetNames<AuditAction>(), name => Assert.InRange(name.Length, 1, 30));
+    }
+
     private async Task<List<AuditLog>> LogsAsync()
     {
         await using var db = _app.CreateDbContext();

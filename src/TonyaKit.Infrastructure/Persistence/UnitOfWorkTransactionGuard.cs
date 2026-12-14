@@ -8,7 +8,8 @@ namespace TonyaKit.Infrastructure.Persistence;
 /// 作業のまとまりは、はじめの読み出しで REPEATABLE READ のトランザクションを始め、どの表も同じ時点の中身で読む。
 /// 新しい読み出しの口で、トランザクションを始め忘れると、その読み出しだけ時点がずれる。ふつうに動くので気づきにくい。
 /// その忘れを、テストなどで、その口をはじめて通ったときに見つける。
-/// 同じ印(<see cref="TonyaKitDbContext.RequiresTransaction"/>)を立てた読み出し(いくつもの文に分けて、同じ時点の中身で読む、請求書の詳細)も、同じように見張る。
+/// 同じ印(<see cref="TonyaKitDbContext.RequiresTransaction"/>)を立てた読み出し(いくつもの文に分けて、同じ時点の中身で読む、
+/// 請求書の詳細・出し直しで入る売上・入金の登録の画面・入金の詳しく・請求書の消込・ホーム)も、同じように見張る。
 /// 印を立てていない DbContext(一覧などの読み出し・番号の採番)は、見ない。
 /// </summary>
 internal sealed class UnitOfWorkTransactionGuard : DbCommandInterceptor
@@ -75,7 +76,7 @@ internal sealed class UnitOfWorkTransactionGuard : DbCommandInterceptor
                 "トランザクションが要る DbContext(作業のまとまり・同じ時点の中身で読む読み出し)の文が、トランザクションの外で走りました。"
                 + "文を打つ前に、トランザクションを始めてください"
                 + "(作業のまとまりの読み出しの口は、はじめに EfUnitOfWork の BeginIfNotStartedAsync を呼ぶ。"
-                + "請求書の詳細の読み出しは、InvoiceQueries の FindAsync のはじめで始める)。");
+                + "同じ時点の中身で読む読み出しは、InvoiceQueries の FindAsync・ListReissueSalesAsync のように、そのはじめで始める)。");
         }
     }
 }

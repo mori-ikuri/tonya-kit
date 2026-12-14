@@ -97,6 +97,35 @@ internal sealed class CustomerPriceConfiguration : IEntityTypeConfiguration<Cust
     }
 }
 
+/// <summary>呼び名の表(得意先の書き方 → 自社の商品。期1-4)。注文書の取り込みの確定で、作ったり変えたりする。</summary>
+internal sealed class CustomerProductAliasConfiguration : IEntityTypeConfiguration<CustomerProductAlias>
+{
+    /// <summary>
+    /// 得意先ごとに、同じ書き方は1つだけ。2人が同じ時に、同じ得意先の同じ書き方を覚えようとすると(別々の取り込みの確定)、
+    /// あとの人の保存を、この索引が断る(「ぶつかった」になる)。この一意の索引の名前。
+    /// </summary>
+    public const string WrittenNameIndexName = "ix_customer_product_aliases_customer_id_written_name";
+
+    public void Configure(EntityTypeBuilder<CustomerProductAlias> builder)
+    {
+        builder.HasKey(alias => alias.Id);
+        builder.Property(alias => alias.Id).ValueGeneratedNever();
+        builder.Property(alias => alias.WrittenName).HasMaxLength(CustomerProductAlias.WrittenNameMaxLength);
+        builder.HasIndex(alias => new { alias.CustomerId, alias.WrittenName })
+            .IsUnique()
+            .HasDatabaseName(WrittenNameIndexName);
+        builder.HasOne<Customer>()
+            .WithMany()
+            .HasForeignKey(alias => alias.CustomerId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Product>()
+            .WithMany()
+            .HasForeignKey(alias => alias.ProductId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.UseXminAsConcurrencyToken();
+    }
+}
+
 internal sealed class ProductConfiguration : IEntityTypeConfiguration<Product>
 {
     public void Configure(EntityTypeBuilder<Product> builder)

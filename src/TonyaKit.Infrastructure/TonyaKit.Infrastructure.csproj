@@ -19,6 +19,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 見本の読み取り役の答え(見本の注文書ごとの JSON)。アプリに埋め込み、置き場所と同じ名前で読む -->
+    <EmbeddedResource Include="SampleData/OrderDocuments/*.answer.json" LogicalName="SampleData/OrderDocuments/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- DbContext などは外に見せない。DBつきのテストにだけ、中を見せる -->
     <InternalsVisibleTo Include="TonyaKit.Integration.Tests" />
   </ItemGroup>

@@ -11,6 +11,9 @@ public enum DocumentKind
 
     /// <summary>売上。</summary>
     Sale = 3,
+
+    /// <summary>入金。</summary>
+    CustomerPayment = 4,
 }
 
 /// <summary>伝票の連番を採る口。実装は、DBのシーケンスを使う。</summary>

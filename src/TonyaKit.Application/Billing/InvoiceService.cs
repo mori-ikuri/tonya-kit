@@ -14,6 +14,7 @@ namespace TonyaKit.Application.Billing;
 /// 請求書の番号は、発行と同じ作業のまとまりで、番号の行を進めて採る(欠番を作らない。docs/05 §7)。
 /// 発行と取り消しは、監査の記録といっしょに行う。
 /// 発行した請求書の写し(描き出したファイル)は、発行と同じ作業のまとまりで、書類の保存(種類は請求書)に入れる。
+/// 入金を消し込んだ請求書は、取り消しも出し直しもできない(<see cref="BillingErrors.InvoiceHasPayments"/>)。
 /// </summary>
 public sealed class InvoiceService(
     IUnitOfWorkFactory unitOfWorkFactory,
@@ -37,6 +38,12 @@ public sealed class InvoiceService(
     /// <summary>請求書の中身(行・税率ごとの合計・出し直しの履歴)。無ければ null。</summary>
     public Task<InvoiceDetail?> FindAsync(Guid id, CancellationToken cancellationToken = default) =>
         queries.FindAsync(id, cancellationToken);
+
+    /// <summary>
+    /// 請求書を取り消して出し直したら、出し直した請求書に入る売上(出し直しの確かめの欄に並べ、出し直すときに、そのまま渡す)。
+    /// </summary>
+    public Task<IReadOnlyList<UninvoicedSale>> ListReissueSalesAsync(Guid invoiceId, CancellationToken cancellationToken = default) =>
+        queries.ListReissueSalesAsync(invoiceId, cancellationToken);
 
     /// <summary>
     /// 締めの請求書を出す。締めの日までの、まだ請求していない売上(前の期間の残りも含む)を、まとめて1枚にする。
@@ -139,6 +146,7 @@ public sealed class InvoiceService(
     /// <summary>
     /// 請求書を取り消す。中身と番号は残る。入れていた売上は、まだ請求していない売上に戻る(次に出す請求書に入る)。
     /// 画面で読み出したあとに、ほかの人が取り消していたら、何も変えずに「ぶつかった」を返す。
+    /// 入金を消し込んだ請求書は、取り消せない。
     /// </summary>
     public async Task<Result<InvoiceCancelled>> CancelAsync(
         InvoiceCancelRequest request, Actor actor, CancellationToken cancellationToken = default)
@@ -154,6 +162,12 @@ public sealed class InvoiceService(
         }
 
         var invoice = opened.Value;
+        var withoutPayments = await EnsureNoPaymentsAsync(unitOfWork, invoice, cancellationToken);
+        if (withoutPayments.IsFailure)
+        {
+            return withoutPayments.Error;
+        }
+
         var now = clock.GetUtcNow();
         var cancelled = Cancel(unitOfWork, actor, now, invoice);
         if (cancelled.IsFailure)
@@ -174,6 +188,8 @@ public sealed class InvoiceService(
     /// 請求書を取り消して、出し直す(1つの作業のまとまりで。どちらも残る)。
     /// 出し直した請求書は、前の請求書を指し、締め請求なら同じ締めの日までの、都度請求なら同じ売上の、いまの中身で出す。
     /// 画面で読み出したあとに、ほかの人が取り消していたら、何も変えずに「ぶつかった」を返す。
+    /// 確かめの欄で見ていた売上と、いまの売上が違っても(確かめを開いたあとに、その期間の売上が立った)、「ぶつかった」を返す。
+    /// 入金を消し込んだ請求書は、出し直せない(取り消せないため)。
     /// </summary>
     public async Task<Result<InvoiceReissued>> ReissueAsync(
         InvoiceReissueRequest request, Actor actor, CancellationToken cancellationToken = default)
@@ -192,6 +208,12 @@ public sealed class InvoiceService(
         if (previous.Status == InvoiceStatus.Cancelled)
         {
             return BillingErrors.AlreadyCancelled;
+        }
+
+        var withoutPayments = await EnsureNoPaymentsAsync(unitOfWork, previous, cancellationToken);
+        if (withoutPayments.IsFailure)
+        {
+            return withoutPayments.Error;
         }
 
         var customer = await unitOfWork.Invoices.FindCustomerAsync(previous.CustomerId, cancellationToken)
@@ -222,6 +244,12 @@ public sealed class InvoiceService(
             sales = await unitOfWork.Sales.ListAsync(previous.Sales.Select(sale => sale.SaleId).ToList(), cancellationToken);
         }
 
+        // 最初の発行と同じく、画面で見ていた売上のまま出す(請求書の版は、売上が立っても進まないので、売上も比べる)
+        if (!sales.Select(sale => sale.Id).ToHashSet().SetEquals(request.ExpectedSaleIds))
+        {
+            return ApplicationErrors.Conflict;
+        }
+
         var now = clock.GetUtcNow();
         var cancelled = Cancel(unitOfWork, actor, now, previous);
         if (cancelled.IsFailure)
@@ -229,7 +257,8 @@ public sealed class InvoiceService(
             return cancelled.Error;
         }
 
-        var issued = await IssueAsync(unitOfWork, actor, customer, period, sales, previous.Id, now, cancellationToken);
+        var issued = await IssueAsync(
+            unitOfWork, actor, customer, period, sales, new ReplacedInvoice(previous.Id, previous.Number), now, cancellationToken);
         if (issued.IsFailure)
         {
             return issued.Error;
@@ -277,8 +306,26 @@ public sealed class InvoiceService(
     }
 
     /// <summary>
+    /// 入金を消し込んだ請求書は、取り消せない(取り消すと、入金が、取り消した請求書に当たったまま残る。仮決め)。
+    /// 取り消した請求書は、ここでは見ない(取り消しの決まりが「もう取り消してある」を返す)。
+    /// 同じ時に、入金の登録が、この請求書に消し込んでいたら、ここでは見えない(REPEATABLE READ では防げない重なり)。
+    /// そのときも、取り消した請求書への消込の額は、繰り越しの残りに入るので、売掛の数は崩れない(<see cref="ReceivableRule"/>)。
+    /// </summary>
+    private static async Task<Result> EnsureNoPaymentsAsync(IUnitOfWork unitOfWork, Invoice invoice, CancellationToken cancellationToken)
+    {
+        if (invoice.Status == InvoiceStatus.Issued
+            && await unitOfWork.CustomerPayments.HasApplicationsAsync(invoice.Id, cancellationToken))
+        {
+            return BillingErrors.InvoiceHasPayments;
+        }
+
+        return Result.Success();
+    }
+
+    /// <summary>
     /// 請求書を発行して、写しといっしょに、作業のまとまりに足す(保存は呼ぶ側)。
     /// 会社の設定・元の売上・商品・税率を読み、番号の行を進めて番号を採る。
+    /// 出し直しなら、取り消した前の請求書(Id と番号)を渡す(番号は、出し直した請求書に写して、写しに載る)。
     /// 発行が通らなければ、保存しないので、番号も進まない(写しのファイルだけが置かれることはある。どの版からも指されない)。
     /// </summary>
     private async Task<Result<Invoice>> IssueAsync(
@@ -287,7 +334,7 @@ public sealed class InvoiceService(
         Customer customer,
         ClosingPeriod? period,
         IReadOnlyList<Sale> sales,
-        Guid? replacesInvoiceId,
+        ReplacedInvoice? replaces,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -326,7 +373,7 @@ public sealed class InvoiceService(
                 dueDate,
                 settings.RoundingMode,
                 now,
-                replacesInvoiceId),
+                replaces),
             new InvoiceSource(sales, originals, products, taxRates));
         if (issued.IsFailure)
         {
