@@ -333,6 +333,73 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
         Assert.Equal("CP-2601-0002", reopened.Number);
     }
 
+    [Fact(DisplayName = "登録できるかの確かめ(入金の登録の画面が、確かめの1枚を出す前に呼ぶ)は、通る中身なら通り、何度呼んでも、何も変えない(入金・請求書・監査の記録・売掛の版の行が、前のまま)。伝票の番号も採らない(そのあとに登録した入金が、CP の 0001)")]
+    public async Task Check_passes_and_changes_nothing()
+    {
+        var (_, invoice) = await ShipAndInvoicePerSaleAsync();
+        var request = await RequestAsync("C0003", 2_319m - 660m, (invoice.Id, 2_319m)) with
+        {
+            DifferenceKind = PaymentDifferenceKind.Fee,
+            DifferenceAmount = 660m,
+        };
+        var before = await RowsAsync(RacedTables);
+
+        var first = await _app.Payments.CheckAsync(request, TestApp.OfficeClerk);
+        var second = await _app.Payments.CheckAsync(request, TestApp.OfficeClerk);
+
+        Assert.True(first.IsSuccess, first.Error?.Message);
+        Assert.True(second.IsSuccess, second.Error?.Message);
+        Assert.Equal(before, await RowsAsync(RacedTables));
+        Assert.Equal((2_319m, 0m, 2_319m), Describe(await ReceivableAsync("C0003")));
+
+        // 確かめは番号を採っていないので、そのあとに登録した入金が、はじめの番号になる(連番も1)
+        var registered = await RegisterAsync(request);
+        Assert.Equal("CP-2601-0001", registered.Number);
+        Assert.Equal(1, (await TargetAsync("C0003")).LastSequence);
+    }
+
+    [Fact(DisplayName = "登録できるかの確かめは、登録と同じ理由で断る(消し込む請求書が無い・差額の種類が無い・今日より後の入金日・残りより多い額・繰り越しの残りより多く使う・取り消した請求書・無い得意先・最後の連番が違う(ぶつかった))。断っても、何も変えず、番号も進めない")]
+    public async Task Check_refuses_for_the_same_reasons_as_registration()
+    {
+        var (_, cancelled) = await ShipAndInvoicePerSaleAsync();
+        await CancelInvoiceAsync(cancelled.Id);
+        var (_, settled) = await ShipAndInvoicePerSaleAsync();
+        var (_, open) = await ShipAndInvoicePerSaleAsync();
+
+        // 画面を開いたあとに、ほかの人が同じ得意先の入金を登録した形(最後の連番が0のままの中身)
+        var stale = await RequestAsync("C0003", 2_319m, (open.Id, 2_319m));
+        await RegisterAsync(await RequestAsync("C0003", 2_319m, (settled.Id, 2_319m)));
+        var valid = await RequestAsync("C0003", 2_319m, (open.Id, 2_319m));
+        var before = await RowsAsync(RacedTables);
+
+        (CustomerPaymentRequest Request, Error Expected)[] refusals =
+        [
+            (valid with { Applications = [] }, PaymentErrors.NoApplications),
+            (valid with { ReceivedAmount = 2_000m, DifferenceAmount = 319m }, PaymentErrors.DifferenceKindRequired),
+            (valid with { ReceivedOn = Today.AddDays(1) }, PaymentErrors.ReceivedOnInFuture),
+            (valid with { ReceivedAmount = 2_320m, Applications = [new(open.Id, 2_320m)] }, PaymentErrors.ApplicationExceedsOpenAmount),
+            (valid with { ReceivedAmount = 2_318m, CarryForwardUsed = 1m }, PaymentErrors.CarryForwardUsedExceedsBalance),
+            (valid with { Applications = [new(cancelled.Id, 2_319m)] }, PaymentErrors.InvoiceNotOpen),
+            (valid with { CustomerId = Guid.CreateVersion7() }, ApplicationErrors.CustomerNotFound),
+            (stale, ApplicationErrors.Conflict),
+        ];
+        foreach (var (request, expected) in refusals)
+        {
+            var check = await _app.Payments.CheckAsync(request, TestApp.OfficeClerk);
+            var registration = await _app.Payments.RegisterAsync(request, TestApp.OfficeClerk);
+            Assert.Equal(expected, check.Error);
+            Assert.Equal(expected, registration.Error);
+        }
+
+        Assert.Equal(before, await RowsAsync(RacedTables));
+
+        // 通る中身は、確かめも通る。断られた確かめと登録は、番号を進めていない(次の入金が 0002)
+        var passes = await _app.Payments.CheckAsync(valid, TestApp.OfficeClerk);
+        Assert.True(passes.IsSuccess, passes.Error?.Message);
+        var registered = await RegisterAsync(valid);
+        Assert.Equal("CP-2601-0002", registered.Number);
+    }
+
     [Fact(DisplayName = "入金を消し込んだ請求書は、取り消しも出し直しもできず、何も変わらない(消し込んでいない請求書は、いままでどおり取り消せる)")]
     public async Task Invoice_with_payments_cannot_be_cancelled_or_reissued()
     {
