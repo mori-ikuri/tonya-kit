@@ -12,7 +12,8 @@ namespace TonyaKit.Office;
 ///   ほかは、application/octet-stream の添付(attachment)で返し、ブラウザの中では開かない(ダウンロードになる)。
 /// ・HTML には、スクリプトも外の読み込みも動かさない CSP を付ける。書類の種類(自社の写しか、受け取った書類か)では分けない。
 ///   PDF と画像には、中身の読み込みを止める CSP は付けない(ブラウザの PDF の表示を止めないため。PDF と画像の中身は、スクリプトとしては動かない)。
-///   画面の中(iframe・img)に出すもの(取り込んだ注文書の原本)だけは、出してよい親を事務のアプリの画面に限る CSP(frame-ancestors 'self')を付ける。
+///   その代わりに、出してよい親を事務のアプリの画面に限る CSP(frame-ancestors 'self')を、どの口でも付ける
+///   (よそのサイトの画面の枠の中に、書類を出させない。取り込みの画面が、原本を画面の中(iframe・img)に出すのは、同じアプリなので通る)。
 /// ・どれにも、中身の種類をブラウザに推し量らせない(nosniff)・手元に残させない(no-store)の印を付ける。
 /// ・ファイル名は、日本語でも壊れないように、Content-Disposition の filename* に入れる。
 /// 開く前のハッシュ値の確かめは、<see cref="StoredDocumentService.OpenAsync"/>(原本は OrderIntakeService.OpenFileAsync)がする
@@ -25,7 +26,7 @@ internal static class StoredFileResponse
         "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 
     /// <summary>
-    /// 画面の中に出す PDF と画像の CSP。出してよい親を、同じアプリの画面に限る(よそのサイトの画面の中には出させない)。
+    /// PDF と画像の CSP。出してよい親を、同じアプリの画面に限る(よそのサイトの画面の枠の中には出させない)。
     /// 中身の読み込みは止めない(ブラウザの PDF の表示を止めないため)。
     /// </summary>
     public const string FramedContentSecurityPolicy = "frame-ancestors 'self'";
@@ -47,9 +48,8 @@ internal static class StoredFileResponse
     /// <summary>
     /// 開いたファイルを返す。無い書類・無い版・無い取り込みは 404。ファイルが無い・書き換えられていた(ハッシュ値が合わない)ときは、
     /// 中身を返さずに、理由の文を 500 で返す。
-    /// framed が true なら、PDF と画像に <see cref="FramedContentSecurityPolicy"/> を付ける(画面の中に出すもの)。
     /// </summary>
-    public static IResult Of(Result<StoredDocumentFile> opened, HttpContext context, bool framed = false)
+    public static IResult Of(Result<StoredDocumentFile> opened, HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
 
@@ -73,14 +73,10 @@ internal static class StoredFileResponse
             return Results.File(file.Content, AttachmentContentType);
         }
 
-        if (string.Equals(mediaType, Html, StringComparison.OrdinalIgnoreCase))
-        {
-            headers.ContentSecurityPolicy = HtmlContentSecurityPolicy;
-        }
-        else if (framed)
-        {
-            headers.ContentSecurityPolicy = FramedContentSecurityPolicy;
-        }
+        // ブラウザの中で開く種類には、どれにも frame-ancestors 'self' が付く(HTML は、その入った厳しい CSP。PDF と画像は、それだけ)
+        headers.ContentSecurityPolicy = string.Equals(mediaType, Html, StringComparison.OrdinalIgnoreCase)
+            ? HtmlContentSecurityPolicy
+            : FramedContentSecurityPolicy;
 
         headers.ContentDisposition = Disposition("inline", file.FileName);
         return Results.File(file.Content, file.ContentType);
