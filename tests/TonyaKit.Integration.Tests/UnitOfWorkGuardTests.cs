@@ -88,6 +88,7 @@ public sealed class UnitOfWorkGuardTests : IAsyncLifetime
             unitOfWork => unitOfWork.CustomerProductAliases.ListAsync(Guid.Empty, ["お茶 500ペット"]),
             unitOfWork => unitOfWork.CustomerPayments.LoadReceivableStateAsync(customerId, [Guid.Empty]),
             unitOfWork => unitOfWork.CustomerPayments.HasApplicationsAsync(Guid.Empty),
+            unitOfWork => unitOfWork.CustomerPayments.AdvanceReceivableVersionAsync(customerId),
         ];
 
         foreach (var read in reads)

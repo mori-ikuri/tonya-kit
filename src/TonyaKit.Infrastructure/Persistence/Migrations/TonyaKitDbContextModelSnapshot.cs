@@ -495,6 +495,28 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TonyaKit.Domain.Billing.ReceivableVersion", b =>
+                {
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint")
+                        .HasColumnName("revision");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("CustomerId")
+                        .HasName("pk_receivable_versions");
+
+                    b.ToTable("receivable_versions", (string)null);
+                });
+
             modelBuilder.Entity("TonyaKit.Domain.Documents.StoredDocument", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1834,6 +1856,16 @@ namespace TonyaKit.Infrastructure.Persistence.Migrations
                     b.Navigation("Sales");
 
                     b.Navigation("TaxSummaries");
+                });
+
+            modelBuilder.Entity("TonyaKit.Domain.Billing.ReceivableVersion", b =>
+                {
+                    b.HasOne("TonyaKit.Domain.MasterData.Customer", null)
+                        .WithOne()
+                        .HasForeignKey("TonyaKit.Domain.Billing.ReceivableVersion", "CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_receivable_versions_customers_customer_id");
                 });
 
             modelBuilder.Entity("TonyaKit.Domain.Documents.StoredDocumentVersion", b =>
