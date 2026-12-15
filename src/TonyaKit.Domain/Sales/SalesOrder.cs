@@ -9,6 +9,13 @@ namespace TonyaKit.Domain.Sales;
 /// </summary>
 public sealed class SalesOrder
 {
+    /// <summary>
+    /// 金額の上限(12桁)。明細の金額(数量 × 単価を、端数処理で円に丸めた額)も、その合計(税抜)も。
+    /// 保存した書類の金額の上限と同じ値にしておく
+    /// (注文書の取り込みの確定で、原本を保存した書類にするときに、書類の決まりで断られないように)。
+    /// </summary>
+    public const decimal MaxAmount = 999_999_999_999m;
+
     private readonly List<SalesOrderLine> _lines = [];
 
     // 保存の仕組みが読み出すときに使う
@@ -128,6 +135,7 @@ public sealed class SalesOrder
     /// <summary>
     /// 明細を、渡された中身に入れ替える。下書きのときだけできる。
     /// 1行でも決まりに反していれば、何も変えずに失敗を返す。
+    /// 金額の上限は、ここでは見ない(端数処理が要るので、保存の前に <see cref="ValidateAmounts"/> で確かめる)。
     /// </summary>
     public Result ReplaceLines(IEnumerable<SalesOrderLineInput> lines)
     {
@@ -182,6 +190,45 @@ public sealed class SalesOrder
             if (!UnitPriceRule.IsValid(input.UnitPrice))
             {
                 return SalesErrors.InvalidUnitPrice;
+            }
+        }
+
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// 明細の金額(数量 × 単価を、端数処理で円に丸めた額)と、その合計(税抜)が、上限(<see cref="MaxAmount"/>)を超えないかを確かめる。
+    /// 伝票の番号を採る前に確かめられるように、受注を作らなくても呼べる。<see cref="ValidateLines"/> を通った明細を渡す。
+    /// 受注は金額を持たない(端数処理は会社の設定で、あとから変わりうる)ので、保存するたびに、そのときの端数処理で確かめる。
+    /// 金額の式は、売上の明細の金額と同じ(明細ごとに丸めてから、足す)。
+    /// </summary>
+    public static Result ValidateAmounts(IEnumerable<SalesOrderLineInput> lines, RoundingMode roundingMode)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+
+        var total = 0m;
+        foreach (var input in lines)
+        {
+            // 単価だけで上限を超える明細は、掛ける前に断る(数量は1以上なので、どの端数処理でも、金額が上限を超える)。
+            // けた外れの単価に数量を掛けて、decimal があふれる(例外になる)のを防ぐ。
+            // 「上限より大きい」で断らないのは、切り捨てで上限ちょうどになる単価(999,999,999,999.99円 × 1)まで断らないため
+            if (input.UnitPrice >= MaxAmount + 1m)
+            {
+                return SalesErrors.AmountTooLarge;
+            }
+
+            // 明細の金額。金額は0以上なので、下の合計の比べだけでも同じ受注を断るが、決まりの言葉のとおり、明細ごとにも比べる
+            var amount = YenRounding.Round(input.Quantity * input.UnitPrice, roundingMode);
+            if (amount > MaxAmount)
+            {
+                return SalesErrors.AmountTooLarge;
+            }
+
+            // 足すたびに比べる(行がいくつあっても、合計が、上限の2倍より大きくならない)
+            total += amount;
+            if (total > MaxAmount)
+            {
+                return SalesErrors.AmountTooLarge;
             }
         }
 
