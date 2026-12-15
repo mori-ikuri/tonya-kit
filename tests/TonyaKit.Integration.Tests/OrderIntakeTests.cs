@@ -652,6 +652,77 @@ public sealed class OrderIntakeTests : IAsyncLifetime
         Assert.Equal("SO-2701-0001", confirmed.SalesOrderNumber);
     }
 
+    [Fact(DisplayName = "確定の中身の、明細の金額(数量 × 単価)か、その合計が、上限(12桁。999,999,999,999円)を超えると、受注の決まりとして、番号を採る前に断る(番号を採ったあとに、保存した書類の決まりで断るのではない)。何も変わらず(受注・引当・出荷・書類・呼び名・取り込み・監査の記録)、直せば確定でき、受注の番号も出荷の番号も1番から")]
+    public async Task Confirmations_over_the_amount_limit_are_rejected_before_numbers_are_taken()
+    {
+        var read = await ReadAsync(OrderPdf);
+        var valid = await CorrectedAsync(read.Id);
+        var rice = await _app.ProductAsync("P0016");
+        var rows = await RowsAsync();
+
+        // 3行目の商品を、白米 5kg(3,280円・入数1。得意先Aに、得意先ごとの単価は無い)に直して、数量をけた外れにする
+        OrderIntakeConfirmation[] tooLarge =
+        [
+            // 1行で超える:304,878,049 × 3,280円 = 1,000,000,000,720円
+            WithQuantity(WithProduct(valid, 3, rice.Id), 3, 304_878_049),
+
+            // 合計で超える:304,878,048 × 3,280円 = 999,999,997,440円(この行は上限の内)に、
+            // ほかの2行(緑茶 4,296円 + 麦茶 2,700円)を足すと 1,000,000,004,436円
+            WithQuantity(WithProduct(valid, 3, rice.Id), 3, 304_878_048),
+        ];
+
+        foreach (var confirmation in tooLarge)
+        {
+            var result = await Intakes.ConfirmAsync(confirmation, TestApp.OfficeClerk);
+
+            Assert.Equal(SalesErrors.AmountTooLarge, result.Error);
+            Assert.Equal(rows, await RowsAsync());
+        }
+
+        // 取り込みは読み取り済みのまま(版も同じ)なので、直して送れば確定できる。
+        // 断られた分で番号を使っていないので、受注も出荷も1番になる
+        var confirmed = await ConfirmAsync(valid);
+        Assert.Equal("SO-2701-0001", confirmed.SalesOrderNumber);
+        var pending = Assert.Single(await _app.Shipments.ListPendingAsync());
+        Assert.Equal(("SH-2701-0001", "SO-2701-0001"), (pending.Number, pending.SalesOrderNumber));
+    }
+
+    [Fact(DisplayName = "上限ちょうど(999,999,999,999円)の取り込みは確定でき、原本の保存した書類の金額も同じ額になる。端数処理を切り上げにすると、同じ中身が上限を1円超えるので、受注の決まりとして、番号を採る前に断る(受注の金額の確かめと、原本の金額は、同じ式・同じ端数処理)")]
+    public async Task Confirmation_at_the_amount_limit_stores_the_same_amount()
+    {
+        var customerA = await _app.CustomerIdAsync("C0001");
+        var detail = await FindAsync((await ReadAsync(UnknownPng, "fax-0104.png")).Id);
+
+        // バラで入れる:白米 5kg 3,280円 × 304,878,047 = 999,999,994,160円、
+        // 緑茶 89.50円 × 21 = 1,879.5円(切り捨てで 1,879円・切り上げで 1,880円)、ビール 198円 × 20 = 3,960円。
+        // 合計は、切り捨てなら 999,999,999,999円(上限ちょうど)、切り上げなら 1,000,000,000,000円(上限を1円超える)
+        var confirmation = new OrderIntakeConfirmation(
+            detail.Id,
+            detail.Version,
+            customerA,
+            await _app.ShipToIdAsync(customerA),
+            January4,
+            null,
+            [
+                new OrderIntakeConfirmationLine(null, (await _app.ProductAsync("P0016")).Id, 304_878_047, QuantityUnit.Piece),
+                new OrderIntakeConfirmationLine(null, (await _app.ProductAsync("P0001")).Id, 21, QuantityUnit.Piece),
+                new OrderIntakeConfirmationLine(null, (await _app.ProductAsync("P0023")).Id, 20, QuantityUnit.Piece),
+            ]);
+
+        // 切り上げ:受注の決まりで断り、何も変わらない(原本の金額を出すところまで進んで、保存した書類の決まりで断るのではない)
+        await ChangeRoundingModeAsync(RoundingMode.Ceiling);
+        var rows = await RowsAsync();
+        var rejected = await Intakes.ConfirmAsync(confirmation, TestApp.OfficeClerk);
+        Assert.Equal(SalesErrors.AmountTooLarge, rejected.Error);
+        Assert.Equal(rows, await RowsAsync());
+
+        // 切り捨て(見本の会社の設定)に戻す:確定でき、原本の金額は、上限ちょうど。断られた分で番号を使っていないので、受注は1番
+        await ChangeRoundingModeAsync(RoundingMode.Floor);
+        var confirmed = await ConfirmAsync(confirmation);
+        Assert.Equal("SO-2701-0001", confirmed.SalesOrderNumber);
+        Assert.Equal(999_999_999_999m, (await _app.Documents.FindAsync(confirmed.StoredDocumentId))!.Latest.Amount);
+    }
+
     [Fact(DisplayName = "確定の途中(受注を作って在庫を引き当てたあと、原本を置くところ)で失敗しても、受注・引当・出荷・書類・呼び名・取り込み・監査の記録のどれも残らない(1つの作業のまとまり)。もう一度確定すれば通る")]
     public async Task Failure_after_the_order_is_made_leaves_nothing()
     {
