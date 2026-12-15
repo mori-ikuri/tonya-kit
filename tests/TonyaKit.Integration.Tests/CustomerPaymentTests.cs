@@ -15,6 +15,7 @@ namespace TonyaKit.Integration.Tests;
 /// 入金と消込(docs/phase-1.md 1-4。docs/03-business.md の「入金と消込」。S13)。
 /// 入金を、得意先の発行済みの請求書に消し込み、差額は、手数料・値引き・繰り越しのどれかとして記録する。番号の頭は CP。
 /// 売掛の残高 = 発行済みの請求書の残りの合計 − 繰り越しの残り。
+/// 入金の登録と、請求書の取り消し・出し直しは、得意先の売掛の版を進める(同じ得意先で重なったら、あとから保存したほうが「ぶつかった」)。
 /// テストの時計の初めは、日本時間の 2026/01/05。得意先A(C0001)は20日締め・翌月末、得意先C(C0003)は都度請求・翌月末。
 /// 得意先Cの、緑茶 500ml(P0001)24本の売上の請求書は、2,148円 + 消費税 171円 = 2,319円。
 /// </summary>
@@ -27,6 +28,13 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
 
     private static readonly string[] InvoiceTables =
         ["invoices", "invoice_lines", "invoice_tax_summaries", "invoice_sales", "invoice_number_counters", "audit_logs"];
+
+    /// <summary>
+    /// 重なった作業の、あとから保存したほうが「何も変えない」ことを確かめる表
+    /// (入金・請求書と監査の記録・売掛の版・請求書の写しが入る書類の保存)。
+    /// </summary>
+    private static readonly string[] RacedTables =
+        [.. PaymentTables, .. InvoiceTables, "receivable_versions", "stored_documents", "stored_document_versions"];
 
     private readonly TestApp _app = new();
 
@@ -337,30 +345,283 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
         await CancelInvoiceAsync(other.Id);
     }
 
-    [Theory(DisplayName = "取り消しと入金の登録が同時に走ると、取り消した請求書に消込が残ることがある(REPEATABLE READ では防げない重なり)。その額は繰り越しの残りに入るので、売掛の数は崩れず、出し直した請求書に当てられる")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Cancel_racing_with_a_payment_keeps_the_receivable_consistent(bool cancelDuringRegistration)
+    [Theory(DisplayName = "請求書の取り消しと入金の登録が、同じ得意先で重なると、あとから保存したほうが「ぶつかった」になり、何も変えない。取り消した請求書に、消込は残らない(取り消しが先の順でも、入金が先の順でも。売掛の版の行が、まだ無いときも、もうあるときも)")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task Cancel_racing_with_a_payment_keeps_the_receivable_consistent(bool cancelFirst, bool versionRowExists)
     {
+        if (versionRowExists)
+        {
+            // 先に、同じ得意先の別の請求書を出して取り消し、売掛の版の行を作っておく(売掛の数は変わらない)
+            var (_, earlier) = await ShipAndInvoicePerSaleAsync();
+            await CancelInvoiceAsync(earlier.Id);
+        }
+
+        // 重ねる前の、版の行の有無。まだ無ければ、あとの保存を主キーが断り、もうあれば、同じ行の書き換えをDBが断る
+        // (DBの断り方が違うので、どちらの道も通す)
+        string[] versionsBefore = versionRowExists ? ["C0003:1"] : [];
+        Assert.Equal(versionsBefore, await ReceivableVersionsAsync());
+
         var (saleId, invoice) = await ShipAndInvoicePerSaleAsync();
         var opened = await _app.Invoices.FindAsync(invoice.Id);
         var request = await RequestAsync("C0003", 2_319m, (invoice.Id, 2_319m));
-        if (cancelDuringRegistration)
+        List<string>? afterFirst = null;
+        if (cancelFirst)
         {
             // 入金の登録が読み出しを終えて保存する直前に、ほかの人が請求書を取り消す(まだ消込が無いので、取り消せる)
-            _app.Interruptions.BeforeNextSave(() => CancelInvoiceAsync(invoice.Id));
-            await RegisterAsync(request);
+            _app.Interruptions.BeforeNextSave(async () =>
+            {
+                await CancelInvoiceAsync(invoice.Id);
+                afterFirst = await RowsAsync(RacedTables);
+            });
+            var registered = await _app.Payments.RegisterAsync(request, TestApp.OfficeClerk);
+
+            // あとから保存した入金は「ぶつかった」になり、何も足されない(先に保存した取り消しだけが残る)
+            Assert.Equal(ApplicationErrors.Conflict, registered.Error);
+            Assert.NotNull(afterFirst);
+            Assert.Equal(afterFirst, await RowsAsync(RacedTables));
+            Assert.Empty(await PaymentRowsAsync());
+            var payments = await _app.Payments.FindInvoicePaymentsAsync(invoice.Id);
+            Assert.Equal((InvoiceStatus.Cancelled, 0m), (payments!.Status, payments.AppliedAmount));
+            Assert.Equal((0m, 0m, 0m), Describe(await ReceivableAsync("C0003")));
+
+            // 画面を開き直すと、取り消した請求書には消し込めない。出し直した請求書には、消し込める
+            // (ぶつかった入金が採った番号 CP-2601-0001 は、欠番になる。docs/05 §7)
+            var again = await _app.Payments.RegisterAsync(
+                await RequestAsync("C0003", 2_319m, (invoice.Id, 2_319m)), TestApp.OfficeClerk);
+            Assert.Equal(PaymentErrors.InvoiceNotOpen, again.Error);
+            var reissued = await IssuePerSaleAsync(saleId);
+            var paid = await RegisterAsync(await RequestAsync("C0003", 2_319m, (reissued.Id, 2_319m)));
+            Assert.Equal("CP-2601-0002", paid.Number);
+            Assert.Equal((0m, 0m, 0m), Describe(await ReceivableAsync("C0003")));
         }
         else
         {
             // 取り消しが読み出しを終えて保存する直前に、ほかの人が入金を登録する(まだ発行済みなので、消し込める)
-            _app.Interruptions.BeforeNextSave(() => RegisterAsync(request));
+            _app.Interruptions.BeforeNextSave(async () =>
+            {
+                await RegisterAsync(request);
+                afterFirst = await RowsAsync(RacedTables);
+            });
             var cancelled = await _app.Invoices.CancelAsync(
                 new InvoiceCancelRequest(invoice.Id, opened!.Version), TestApp.OfficeClerk);
-            Assert.True(cancelled.IsSuccess, cancelled.Error?.Message);
+
+            // あとから保存した取り消しは「ぶつかった」になり、何も変えない(請求書は発行済みのままで、先に保存した入金の消込が残る)
+            Assert.Equal(ApplicationErrors.Conflict, cancelled.Error);
+            Assert.NotNull(afterFirst);
+            Assert.Equal(afterFirst, await RowsAsync(RacedTables));
+            var payments = await _app.Payments.FindInvoicePaymentsAsync(invoice.Id);
+            Assert.Equal((InvoiceStatus.Issued, 2_319m), (payments!.Status, payments.AppliedAmount));
+            Assert.Equal((0m, 0m, 0m), Describe(await ReceivableAsync("C0003")));
+
+            // 画面を開き直すと、入金を消し込んだ請求書なので、取り消せない
+            var reopened = await _app.Invoices.FindAsync(invoice.Id);
+            var again = await _app.Invoices.CancelAsync(
+                new InvoiceCancelRequest(invoice.Id, reopened!.Version), TestApp.OfficeClerk);
+            Assert.Equal(BillingErrors.InvoiceHasPayments, again.Error);
         }
 
-        // どちらの順でも、取り消した請求書に、消込が残る
+        // どちらの順でも、取り消した請求書を指す消込の行は、1つも無い
+        Assert.Empty(await ApplicationsOnCancelledInvoicesAsync());
+    }
+
+    [Theory(DisplayName = "請求書の出し直しと入金の登録が、同じ得意先で重なっても、あとから保存したほうが「ぶつかった」になり、何も変えない(出し直しが「ぶつかった」ときは、請求書の番号も進まず、写しも書類の保存に入らない)。出し直しは、売掛の版を1つだけ進める")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Reissue_racing_with_a_payment_conflicts(bool reissueFirst)
+    {
+        var (_, invoice) = await ShipAndInvoicePerSaleAsync();
+        var opened = await _app.Invoices.FindAsync(invoice.Id);
+        var reissue = await _app.ReissueRequestAsync(invoice.Id, opened!.Version);
+        var request = await RequestAsync("C0003", 2_319m, (invoice.Id, 2_319m));
+        List<string>? afterFirst = null;
+        if (reissueFirst)
+        {
+            // 入金の登録が読み出しを終えて保存する直前に、ほかの人が、その請求書を取り消して出し直す
+            _app.Interruptions.BeforeNextSave(async () =>
+            {
+                var other = await _app.Invoices.ReissueAsync(reissue, TestApp.OfficeClerk);
+                Assert.True(other.IsSuccess, other.Error?.Message);
+                afterFirst = await RowsAsync(RacedTables);
+            });
+            var registered = await _app.Payments.RegisterAsync(request, TestApp.OfficeClerk);
+
+            // 入金は「ぶつかった」。前の請求書は取消で、出し直した請求書は、残りが丸ごと残る
+            Assert.Equal(ApplicationErrors.Conflict, registered.Error);
+            Assert.NotNull(afterFirst);
+            Assert.Equal(afterFirst, await RowsAsync(RacedTables));
+            Assert.Empty(await PaymentRowsAsync());
+            Assert.Equal(
+                ["IV-2601-0002:Issued", "IV-2601-0001:Cancelled"],
+                (await _app.Invoices.ListAsync()).Select(summary => $"{summary.Number}:{summary.Status}"));
+            Assert.Equal((2_319m, 0m, 2_319m), Describe(await ReceivableAsync("C0003")));
+        }
+        else
+        {
+            // 出し直しが読み出しを終えて保存する直前に、ほかの人が、その請求書に入金を消し込む
+            _app.Interruptions.BeforeNextSave(async () =>
+            {
+                await RegisterAsync(request);
+                afterFirst = await RowsAsync(RacedTables);
+            });
+            var reissued = await _app.Invoices.ReissueAsync(reissue, TestApp.OfficeClerk);
+
+            // 出し直しは「ぶつかった」。請求書は発行済みの1枚のままで、番号の行も進まず、写しも足されない(行の写しでも比べている)
+            Assert.Equal(ApplicationErrors.Conflict, reissued.Error);
+            Assert.NotNull(afterFirst);
+            Assert.Equal(afterFirst, await RowsAsync(RacedTables));
+            Assert.Equal(
+                ["IV-2601-0001:Issued"],
+                (await _app.Invoices.ListAsync()).Select(summary => $"{summary.Number}:{summary.Status}"));
+            Assert.Equal(["1"], await _app.QueryStringsAsync("SELECT last_serial::text FROM invoice_number_counters"));
+            Assert.Equal(["1"], await _app.QueryStringsAsync("SELECT count(*)::text FROM stored_documents"));
+            Assert.Equal((0m, 0m, 0m), Describe(await ReceivableAsync("C0003")));
+        }
+
+        // どちらの順でも、売掛の版は、先に保存したほうの1回だけ進んでいる(出し直しは、取り消しと発行で1回)。
+        // 取り消した請求書を指す消込の行は、1つも無い
+        Assert.Equal(["C0003:1"], await ReceivableVersionsAsync());
+        Assert.Empty(await ApplicationsOnCancelledInvoicesAsync());
+    }
+
+    [Fact(DisplayName = "売掛の版は得意先ごとなので、同じ得意先なら、別の請求書の取り消しと入金の登録が重なっても、あとから保存したほうが「ぶつかった」になる。画面を開き直して、もう一度頼めば通る")]
+    public async Task Cancel_and_payment_for_different_invoices_of_the_same_customer_conflict()
+    {
+        var (_, cancelledInvoice) = await ShipAndInvoicePerSaleAsync();
+        var (_, paidInvoice) = await ShipAndInvoicePerSaleAsync();
+        var request = await RequestAsync("C0003", 2_319m, (paidInvoice.Id, 2_319m));
+        List<string>? afterFirst = null;
+
+        // 入金の登録が読み出しを終えて保存する直前に、ほかの人が、同じ得意先の別の請求書を取り消す
+        _app.Interruptions.BeforeNextSave(async () =>
+        {
+            await CancelInvoiceAsync(cancelledInvoice.Id);
+            afterFirst = await RowsAsync(RacedTables);
+        });
+        var registered = await _app.Payments.RegisterAsync(request, TestApp.OfficeClerk);
+
+        Assert.Equal(ApplicationErrors.Conflict, registered.Error);
+        Assert.NotNull(afterFirst);
+        Assert.Equal(afterFirst, await RowsAsync(RacedTables));
+        Assert.Equal((2_319m, 0m, 2_319m), Describe(await ReceivableAsync("C0003")));
+
+        // 開き直して、同じ入金を、もう一度頼むと通る(ぶつかった入金が採った番号 CP-2601-0001 は、欠番になる)
+        var again = await RegisterAsync(await RequestAsync("C0003", 2_319m, (paidInvoice.Id, 2_319m)));
+        Assert.Equal("CP-2601-0002", again.Number);
+        Assert.Equal((0m, 0m, 0m), Describe(await ReceivableAsync("C0003")));
+        Assert.Equal(["C0003:2"], await ReceivableVersionsAsync());
+    }
+
+    [Fact(DisplayName = "別の得意先どうしなら、請求書の取り消しと入金の登録が重なっても、どちらも通る(売掛の版の行は、得意先ごと)")]
+    public async Task Cancel_and_payment_for_different_customers_do_not_conflict()
+    {
+        await _app.ShipNewAsync("C0001", ("P0001", 24));
+        AdvanceTo(January20);
+        var closing = await IssueClosingAsync("C0001");
+        var (_, perSale) = await ShipAndInvoicePerSaleAsync();
+        var request = await RequestAsync("C0001", 1_000m, (closing.Id, 1_000m));
+
+        // 得意先Aの入金の登録が読み出しを終えて保存する直前に、ほかの人が、得意先Cの請求書を取り消す
+        _app.Interruptions.BeforeNextSave(() => CancelInvoiceAsync(perSale.Id));
+        var registered = await _app.Payments.RegisterAsync(request, TestApp.OfficeClerk);
+
+        Assert.True(registered.IsSuccess, registered.Error?.Message);
+        Assert.Equal(InvoiceStatus.Cancelled, (await _app.Payments.FindInvoicePaymentsAsync(perSale.Id))!.Status);
+        Assert.Equal(1_000m, (await _app.Payments.FindInvoicePaymentsAsync(closing.Id))!.AppliedAmount);
+        Assert.Equal(["C0001:1", "C0003:1"], await ReceivableVersionsAsync());
+    }
+
+    [Theory(DisplayName = "請求書の発行は、売掛の版を進めない。同じ得意先の入金の登録と重なっても、どちらも通る(発行は、新しい請求書を足すだけで、いまある請求書の状態も残りも変えない)")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Issue_does_not_conflict_with_a_payment_for_the_same_customer(bool issueFirst)
+    {
+        var (_, paidInvoice) = await ShipAndInvoicePerSaleAsync();
+        var uninvoicedSaleId = await _app.ShipNewAsync("C0003", ("P0001", 12));
+        var request = await RequestAsync("C0003", 2_319m, (paidInvoice.Id, 2_319m));
+        if (issueFirst)
+        {
+            // 入金の登録が読み出しを終えて保存する直前に、ほかの人が、同じ得意先の別の売上の請求書を出す
+            _app.Interruptions.BeforeNextSave(() => IssuePerSaleAsync(uninvoicedSaleId));
+            var registered = await _app.Payments.RegisterAsync(request, TestApp.OfficeClerk);
+            Assert.True(registered.IsSuccess, registered.Error?.Message);
+        }
+        else
+        {
+            // 発行が読み出しを終えて保存する直前に、ほかの人が、同じ得意先の入金を登録する
+            _app.Interruptions.BeforeNextSave(() => RegisterAsync(request));
+            var issued = await _app.Invoices.IssuePerSaleAsync(new PerSaleInvoiceRequest(uninvoicedSaleId), TestApp.OfficeClerk);
+            Assert.True(issued.IsSuccess, issued.Error?.Message);
+        }
+
+        // どちらの順でも、同じ結果になる:請求書は2枚とも発行済みで、入金は1枚めに消し込まれ、2枚め(1,159円)が残る
+        Assert.Equal(
+            ["IV-2601-0002:Issued", "IV-2601-0001:Issued"],
+            (await _app.Invoices.ListAsync()).Select(summary => $"{summary.Number}:{summary.Status}"));
+        Assert.Equal(2_319m, (await _app.Payments.FindInvoicePaymentsAsync(paidInvoice.Id))!.AppliedAmount);
+        Assert.Equal((1_159m, 0m, 1_159m), Describe(await ReceivableAsync("C0003")));
+
+        // 版を進めたのは、入金の登録だけ
+        Assert.Equal(["C0003:1"], await ReceivableVersionsAsync());
+    }
+
+    [Fact(DisplayName = "売掛の版は、入金の登録・請求書の取り消し・出し直しで、1つずつ進む。請求書の発行(締め・都度)と、断られた作業では、進まない")]
+    public async Task Receivable_version_advances_only_on_payment_cancel_and_reissue()
+    {
+        // 得意先A:締めの発行では、版の行もできない
+        await _app.ShipNewAsync("C0001", ("P0001", 24));
+        AdvanceTo(January20);
+        await IssueClosingAsync("C0001");
+        Assert.Empty(await ReceivableVersionsAsync());
+
+        // 得意先C:都度の発行では進まず、入金の登録・取り消し・出し直しで、1つずつ進む
+        var (_, paid) = await ShipAndInvoicePerSaleAsync();
+        Assert.Empty(await ReceivableVersionsAsync());
+        await RegisterAsync(await RequestAsync("C0003", 2_319m, (paid.Id, 2_319m)));
+        Assert.Equal(["C0003:1"], await ReceivableVersionsAsync());
+
+        var (_, cancelled) = await ShipAndInvoicePerSaleAsync();
+        Assert.Equal(["C0003:1"], await ReceivableVersionsAsync());
+        await CancelInvoiceAsync(cancelled.Id);
+        Assert.Equal(["C0003:2"], await ReceivableVersionsAsync());
+
+        var (_, replaced) = await ShipAndInvoicePerSaleAsync();
+        var opened = await _app.Invoices.FindAsync(replaced.Id);
+        var reissued = await _app.Invoices.ReissueAsync(
+            await _app.ReissueRequestAsync(replaced.Id, opened!.Version), TestApp.OfficeClerk);
+        Assert.True(reissued.IsSuccess, reissued.Error?.Message);
+        Assert.Equal(["C0003:3"], await ReceivableVersionsAsync());
+
+        // 断られた作業(入金を消し込んだ請求書の取り消し・残りより多い入金)は、保存しないので、進まない
+        var paidOpened = await _app.Invoices.FindAsync(paid.Id);
+        var refusedCancel = await _app.Invoices.CancelAsync(
+            new InvoiceCancelRequest(paid.Id, paidOpened!.Version), TestApp.OfficeClerk);
+        Assert.Equal(BillingErrors.InvoiceHasPayments, refusedCancel.Error);
+        var refusedPayment = await _app.Payments.RegisterAsync(
+            await RequestAsync("C0003", 2_320m, (reissued.Value.Issued.Id, 2_320m)), TestApp.OfficeClerk);
+        Assert.Equal(PaymentErrors.ApplicationExceedsOpenAmount, refusedPayment.Error);
+        Assert.Equal(["C0003:3"], await ReceivableVersionsAsync());
+    }
+
+    [Fact(DisplayName = "取り消しと入金の登録の重なりを防ぐ前に残った形(取り消した請求書に、消込が残っている。いまは、ユースケースからは作れない)でも、その額は繰り越しの残りに入るので、売掛の数は崩れず、出し直した請求書に当てられる")]
+    public async Task Leftover_application_on_a_cancelled_invoice_goes_to_the_carry_forward()
+    {
+        var (saleId, invoice) = await ShipAndInvoicePerSaleAsync();
+        await RegisterAsync(await RequestAsync("C0003", 2_319m, (invoice.Id, 2_319m)));
+
+        // 前の作りで重なったときに残った形を、作業のまとまりからじかに作る
+        // (ユースケースは、入金を消し込んだ請求書を取り消さない。取り消しの印だけを書くので、請求書の守りには当たらない)
+        await using (var unitOfWork = _app.Get<IUnitOfWorkFactory>().Begin())
+        {
+            var leftover = await unitOfWork.Invoices.FindAsync(invoice.Id);
+            Assert.True(leftover!.Cancel(_app.Clock.GetUtcNow()).IsSuccess);
+            Assert.True((await unitOfWork.SaveChangesAsync()).IsSuccess);
+        }
+
+        // 取り消した請求書に、消込が残っている
+        Assert.Equal(["IV-2601-0001:2319"], await ApplicationsOnCancelledInvoicesAsync());
         var payments = await _app.Payments.FindInvoicePaymentsAsync(invoice.Id);
         Assert.Equal((InvoiceStatus.Cancelled, 2_319m), (payments!.Status, payments.AppliedAmount));
 
@@ -457,7 +718,7 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
         await RegisterAsync(await RequestAsync("C0003", 2_319m, (invoice.Id, 2_319m)));
         var before = await PaymentRowsAsync();
 
-        // 入金の口(ICustomerPaymentRepository)には、足す操作しか無い。ここでは、中の DbContext をじかに使って、まちがいを作る
+        // 入金の口(ICustomerPaymentRepository)には、入金を足す操作しか無い(書き換える・消す口は無い)。ここでは、中の DbContext をじかに使って、まちがいを作る
         // (作業のまとまりを作る前に読む。作ったあとは、トランザクションの外の読み出しを、見張りが止める)
         var db = _app.CreateDbContext();
         var payment = await db.CustomerPayments.SingleAsync();
@@ -717,6 +978,15 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
 
     /// <summary>請求書の表と監査の記録の、いまの行。</summary>
     private Task<List<string>> InvoiceRowsAsync() => RowsAsync(InvoiceTables);
+
+    /// <summary>売掛の版の行(「得意先のコード:進めた回数」の、得意先のコードの順)。</summary>
+    private Task<List<string>> ReceivableVersionsAsync() => _app.QueryStringsAsync(
+        "SELECT c.code || ':' || v.revision FROM receivable_versions v JOIN customers c ON c.id = v.customer_id ORDER BY c.code");
+
+    /// <summary>取り消した請求書を指している消込の行(「請求書の番号:額」)。重なりを防げていれば、1つも無い。</summary>
+    private Task<List<string>> ApplicationsOnCancelledInvoicesAsync() => _app.QueryStringsAsync(
+        "SELECT i.number || ':' || a.amount FROM customer_payment_applications a JOIN invoices i ON i.id = a.invoice_id"
+        + " WHERE i.status = 'Cancelled' ORDER BY i.number");
 
     private async Task<List<string>> RowsAsync(IEnumerable<string> tables)
     {

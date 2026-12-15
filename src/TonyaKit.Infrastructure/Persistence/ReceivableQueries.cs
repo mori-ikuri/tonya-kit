@@ -81,7 +81,10 @@ internal sealed class ReceivableTotals
     /// <summary>発行済みの請求書への消込の合計。</summary>
     public decimal AppliedToIssued { get; init; }
 
-    /// <summary>取り消した請求書への消込の合計(取り消しと入金の登録が重なったときだけ。繰り越しの残りに入れる)。</summary>
+    /// <summary>
+    /// 取り消した請求書への消込の合計(繰り越しの残りに入れる)。いまは、取り消しと入金の登録が重なると「ぶつかった」になるので、
+    /// 新しくは残らない。その守り(得意先の売掛の版)を入れる前に、重なって残ったものだけが入る。
+    /// </summary>
     public decimal AppliedToCancelled { get; init; }
 
     /// <summary>繰り越し(差額の種類が繰り越し)の額の合計。</summary>

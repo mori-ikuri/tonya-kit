@@ -44,6 +44,8 @@ public sealed class CustomerPaymentService(
     /// 入金を登録する(番号 CP。年月は、登録した日の年月)。消込の行の請求書は、その得意先の発行済みの請求書だけ。
     /// 画面を開いたあとに、ほかの人が同じ得意先の入金を登録していたら(最後の連番が違う)、何も登録せずに「ぶつかった」を返す。
     /// 同じ時に2人が登録したときは、あとの保存が「ぶつかった」になる(同じ連番になり、DBの一意の索引が断る)。
+    /// 同じ得意先の請求書の取り消し・出し直しと、同じ時に重なったときも、あとから保存したほうが「ぶつかった」になる
+    /// (どちらも、得意先の売掛の版を進める。取り消した請求書に、消込を残さない)。
     /// </summary>
     public async Task<Result<CustomerPaymentRegistered>> RegisterAsync(
         CustomerPaymentRequest request, Actor actor, CancellationToken cancellationToken = default)
@@ -98,6 +100,10 @@ public sealed class CustomerPaymentService(
 
         var payment = registered.Value;
         unitOfWork.CustomerPayments.Add(payment);
+
+        // 売掛の版を進める:同じ得意先の請求書の取り消し・出し直しが、同じ時に走っていたら、あとから保存したほうが「ぶつかった」になる
+        // (「発行済み」と読んだ請求書が、保存までのあいだに取り消されていても、その請求書に消込を残さない)
+        await unitOfWork.CustomerPayments.AdvanceReceivableVersionAsync(customer.Id, cancellationToken);
         unitOfWork.AuditLogs.Record(
             actor,
             now,
