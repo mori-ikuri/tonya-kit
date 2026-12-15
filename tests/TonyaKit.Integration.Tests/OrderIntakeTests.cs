@@ -89,7 +89,7 @@ public sealed class OrderIntakeTests : IAsyncLifetime
             services.Replace(ServiceDescriptor.Singleton<IOrderDocumentReader>(
                 new CountingReader(new SampleOrderDocumentReader([answer, twiceNamed]))));
 
-            // 書類のファイルの置き場所は、頼んだときだけ失敗させられるように包む
+            // 書類のファイルの置き場所は、頼んだときだけ、失敗させたり、読む直前に割り込ませたりできるように包む
             var files = (IFileStore)services.Single(descriptor => descriptor.ServiceType == typeof(IFileStore)).ImplementationInstance!;
             services.Replace(ServiceDescriptor.Singleton<IFileStore>(new FaultyFileStore(files)));
         });
@@ -690,24 +690,8 @@ public sealed class OrderIntakeTests : IAsyncLifetime
     [Fact(DisplayName = "上限ちょうど(999,999,999,999円)の取り込みは確定でき、原本の保存した書類の金額も同じ額になる。端数処理を切り上げにすると、同じ中身が上限を1円超えるので、受注の決まりとして、番号を採る前に断る(受注の金額の確かめと、原本の金額は、同じ式・同じ端数処理)")]
     public async Task Confirmation_at_the_amount_limit_stores_the_same_amount()
     {
-        var customerA = await _app.CustomerIdAsync("C0001");
-        var detail = await FindAsync((await ReadAsync(UnknownPng, "fax-0104.png")).Id);
-
-        // バラで入れる:白米 5kg 3,280円 × 304,878,047 = 999,999,994,160円、
-        // 緑茶 89.50円 × 21 = 1,879.5円(切り捨てで 1,879円・切り上げで 1,880円)、ビール 198円 × 20 = 3,960円。
         // 合計は、切り捨てなら 999,999,999,999円(上限ちょうど)、切り上げなら 1,000,000,000,000円(上限を1円超える)
-        var confirmation = new OrderIntakeConfirmation(
-            detail.Id,
-            detail.Version,
-            customerA,
-            await _app.ShipToIdAsync(customerA),
-            January4,
-            null,
-            [
-                new OrderIntakeConfirmationLine(null, (await _app.ProductAsync("P0016")).Id, 304_878_047, QuantityUnit.Piece),
-                new OrderIntakeConfirmationLine(null, (await _app.ProductAsync("P0001")).Id, 21, QuantityUnit.Piece),
-                new OrderIntakeConfirmationLine(null, (await _app.ProductAsync("P0023")).Id, 20, QuantityUnit.Piece),
-            ]);
+        var confirmation = await ReadAtTheAmountLimitAsync();
 
         // 切り上げ:受注の決まりで断り、何も変わらない(原本の金額を出すところまで進んで、保存した書類の決まりで断るのではない)
         await ChangeRoundingModeAsync(RoundingMode.Ceiling);
@@ -720,6 +704,33 @@ public sealed class OrderIntakeTests : IAsyncLifetime
         await ChangeRoundingModeAsync(RoundingMode.Floor);
         var confirmed = await ConfirmAsync(confirmation);
         Assert.Equal("SO-2701-0001", confirmed.SalesOrderNumber);
+        Assert.Equal(999_999_999_999m, (await _app.Documents.FindAsync(confirmed.StoredDocumentId))!.Latest.Amount);
+    }
+
+    [Fact(DisplayName = "確定の途中で、管理者が端数処理を変えても、受注の金額の確かめと、原本の金額は、どちらも、確定が読み始めたときの端数処理で出す(確かめた額と、原本の金額がずれない)。切り上げで読み始めた確定(上限を1円超える)は、確かめの前に切り捨てに変わっても、受注の決まりとして、番号を採る前に断る。切り捨てで読み始めた確定(上限ちょうど)は、確かめのあとに切り上げに変わっても、確定でき、原本の金額は上限ちょうど")]
+    public async Task Rounding_mode_changed_during_a_confirmation_does_not_split_the_amount_check_from_the_stored_amount()
+    {
+        // 合計は、切り捨てなら 999,999,999,999円(上限ちょうど)、切り上げなら 1,000,000,000,000円(上限を1円超える)
+        var confirmation = await ReadAtTheAmountLimitAsync();
+
+        // 切り上げで読み始めた確定:取り込みを読んだあと・受注の金額を確かめる前(原本のファイルを読むところ)に、切り捨てに変わる。
+        // 確かめは、読み始めたときの切り上げでするので、受注の決まりとして、番号を採る前に断る
+        // (確かめだけを、変わったあとの切り捨てですると、通って番号を採ったあとに、切り上げで出した原本の金額が、保存した書類の決まりで断られる)
+        await ChangeRoundingModeAsync(RoundingMode.Ceiling);
+        Files.BeforeNextRead(() => ChangeRoundingModeAsync(RoundingMode.Floor));
+        var rejected = await Intakes.ConfirmAsync(confirmation, TestApp.OfficeClerk);
+        Assert.Equal(SalesErrors.AmountTooLarge, rejected.Error);
+        Assert.Equal(RoundingMode.Floor, await RoundingModeAsync());
+
+        // 切り捨てで読み始めた確定:金額を確かめたあと・原本の金額を出す前(引当に使う在庫を読むところ)に、切り上げに変わる。
+        // 原本の金額も、読み始めたときの切り捨てで出すので、確定でき、原本の金額は、上限ちょうど
+        // (番号を採ったあとに、保存した書類の決まりで断られない)。断られた分で番号を使っていないので、受注も出荷も1番になる
+        _app.Interruptions.BeforeNextAllocatableStockRead(() => ChangeRoundingModeAsync(RoundingMode.Ceiling));
+        var confirmed = await ConfirmAsync(confirmation);
+        Assert.Equal(RoundingMode.Ceiling, await RoundingModeAsync());
+        Assert.Equal("SO-2701-0001", confirmed.SalesOrderNumber);
+        var pending = Assert.Single(await _app.Shipments.ListPendingAsync());
+        Assert.Equal(("SH-2701-0001", "SO-2701-0001"), (pending.Number, pending.SalesOrderNumber));
         Assert.Equal(999_999_999_999m, (await _app.Documents.FindAsync(confirmed.StoredDocumentId))!.Latest.Amount);
     }
 
@@ -880,6 +891,29 @@ public sealed class OrderIntakeTests : IAsyncLifetime
     private async Task<OrderIntakeConfirmation> CorrectedAsync(Guid intakeId) =>
         WithProduct(await AsShownAsync(await FindAsync(intakeId)), 2, (await _app.ProductAsync("P0002")).Id);
 
+    /// <summary>
+    /// 見本ではない注文書を取り込み、金額の合計が、上限(999,999,999,999円)の1円の境目に来る確定の入力を作る(得意先A。バラで入れる)。
+    /// 白米 5kg 3,280円 × 304,878,047 = 999,999,994,160円、緑茶 89.50円 × 21 = 1,879.5円(切り捨てで 1,879円・切り上げで 1,880円)、
+    /// ビール 198円 × 20 = 3,960円。合計は、切り捨てなら 999,999,999,999円(上限ちょうど)、切り上げなら 1,000,000,000,000円(上限を1円超える)。
+    /// </summary>
+    private async Task<OrderIntakeConfirmation> ReadAtTheAmountLimitAsync()
+    {
+        var customerA = await _app.CustomerIdAsync("C0001");
+        var detail = await FindAsync((await ReadAsync(UnknownPng, "fax-0104.png")).Id);
+        return new OrderIntakeConfirmation(
+            detail.Id,
+            detail.Version,
+            customerA,
+            await _app.ShipToIdAsync(customerA),
+            January4,
+            null,
+            [
+                new OrderIntakeConfirmationLine(null, (await _app.ProductAsync("P0016")).Id, 304_878_047, QuantityUnit.Piece),
+                new OrderIntakeConfirmationLine(null, (await _app.ProductAsync("P0001")).Id, 21, QuantityUnit.Piece),
+                new OrderIntakeConfirmationLine(null, (await _app.ProductAsync("P0023")).Id, 20, QuantityUnit.Piece),
+            ]);
+    }
+
     /// <summary>会社の設定の端数処理を、管理者が「会社の設定」の画面で変えたのと同じように変える。</summary>
     private async Task ChangeRoundingModeAsync(RoundingMode roundingMode)
     {
@@ -892,6 +926,9 @@ public sealed class OrderIntakeTests : IAsyncLifetime
             CompanySettingsTests.Admin);
         Assert.True(saved.IsSuccess, saved.Error?.Message);
     }
+
+    /// <summary>会社の設定の、いまの端数処理(割り込ませた変更が、動いたことを確かめるときに使う)。</summary>
+    private async Task<RoundingMode> RoundingModeAsync() => (await _app.Get<CompanySettingsService>().FindAsync())!.RoundingMode;
 
     private async Task<OrderIntakeConfirmed> ConfirmAsync(OrderIntakeConfirmation confirmation)
     {
@@ -990,20 +1027,34 @@ public sealed class OrderIntakeTests : IAsyncLifetime
 
     /// <summary>
     /// テストのしかけ:書類のファイルの置き場所を包み、頼んだときだけ、次にファイルを置くところで失敗させる(置き場所の思いがけない失敗)。
+    /// 次にファイルを読むところの直前に、ほかの操作を1回だけ割り込ませることもできる
+    /// (取り込みの確定が、取り込みを読んだあと・受注を作る前に、原本を読むところ)。
     /// 何も頼まなければ、包んだ置き場所のまま動く。
     /// </summary>
     private sealed class FaultyFileStore(IFileStore inner) : IFileStore
     {
         private int _failNextSave;
+        private Func<Task>? _beforeNextRead;
 
         public void FailNextSave() => Interlocked.Exchange(ref _failNextSave, 1);
+
+        /// <summary>次にファイルを読むところの直前に、1回だけ <paramref name="interruption"/> を動かす。</summary>
+        public void BeforeNextRead(Func<Task> interruption) => _beforeNextRead = interruption;
 
         public Task SaveAsync(string sha256, ReadOnlyMemory<byte> content, CancellationToken cancellationToken = default) =>
             Interlocked.Exchange(ref _failNextSave, 0) == 1
                 ? throw new IOException("置き場所に書けませんでした(テストのしかけ)。")
                 : inner.SaveAsync(sha256, content, cancellationToken);
 
-        public Task<byte[]?> ReadAsync(string sha256, CancellationToken cancellationToken = default) =>
-            inner.ReadAsync(sha256, cancellationToken);
+        public async Task<byte[]?> ReadAsync(string sha256, CancellationToken cancellationToken = default)
+        {
+            // 先に外してから動かす(割り込ませた操作の中で、もう一度割り込まないように)
+            if (Interlocked.Exchange(ref _beforeNextRead, null) is { } interruption)
+            {
+                await interruption();
+            }
+
+            return await inner.ReadAsync(sha256, cancellationToken);
+        }
     }
 }
