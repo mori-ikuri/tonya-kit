@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -35,6 +36,18 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
     /// </summary>
     private static readonly string[] RacedTables =
         [.. PaymentTables, .. InvoiceTables, "receivable_versions", "stored_documents", "stored_document_versions"];
+
+    /// <summary>請求書の表だけ(監査の記録を除く)。入金の登録は、この表を書かない。</summary>
+    private static readonly string[] InvoiceOnlyTables = [.. InvoiceTables.Except(["audit_logs"])];
+
+    /// <summary>
+    /// あとの作業の保存が、DBの中で、行の鍵を待ち始めるまでの待ちの上限。保存の文の時間切れ(Npgsql の既定で30秒)より短くして、
+    /// 待ち始めなかったときは、テストの知らせで失敗させる。
+    /// </summary>
+    private static readonly TimeSpan BlockingTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>鍵を待っているつなぎを、見にいく間。</summary>
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(20);
 
     private readonly TestApp _app = new();
 
@@ -483,6 +496,78 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
         // どちらの順でも、売掛の版は、先に保存したほうの1回だけ進んでいる(出し直しは、取り消しと発行で1回)。
         // 取り消した請求書を指す消込の行は、1つも無い
         Assert.Equal(["C0003:1"], await ReceivableVersionsAsync());
+        Assert.Empty(await ApplicationsOnCancelledInvoicesAsync());
+    }
+
+    [Theory(DisplayName = "請求書の取り消しと入金の登録が、同じ得意先で、本当に同じ時に走っても(先の作業が保存の文を打って、まだコミットしていないあいだに、あとの作業が保存する)、あとの保存は、DBの中で先のコミットを待ってから「ぶつかった」になり、何も残さない。取り消した請求書に、消込は残らない(取り消しが先でも、入金が先でも。売掛の版の行が、まだ無いときも、もうあるときも)")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task Cancel_or_payment_saving_before_the_other_commits_waits_and_then_conflicts(bool cancelFirst, bool versionRowExists)
+    {
+        if (versionRowExists)
+        {
+            // 先に、同じ得意先の別の請求書を出して取り消し、売掛の版の行を作っておく(売掛の数は変わらない)
+            var (_, earlier) = await ShipAndInvoicePerSaleAsync();
+            await CancelInvoiceAsync(earlier.Id);
+        }
+
+        // 版の行がまだ無ければ、あとの保存は、先の保存が足した行(主キー)のコミットを待ち、もうあれば、同じ行の書き換えのコミットを待つ
+        // (待ったあとのDBの断り方が違うので、どちらの道も通す)
+        string[] versionsBefore = versionRowExists ? ["C0003:1"] : [];
+        Assert.Equal(versionsBefore, await ReceivableVersionsAsync());
+
+        var (_, invoice) = await ShipAndInvoicePerSaleAsync();
+        var opened = await _app.Invoices.FindAsync(invoice.Id);
+        var cancel = new InvoiceCancelRequest(invoice.Id, opened!.Version);
+        var request = await RequestAsync("C0003", 2_319m, (invoice.Id, 2_319m));
+        var invoiceRowsBefore = await RowsAsync(InvoiceOnlyTables);
+        var auditBefore = await AuditActionsAsync();
+
+        Task<Error?> CancelTheInvoiceAsync() => ErrorOfAsync(_app.Invoices.CancelAsync(cancel, TestApp.OfficeClerk));
+        Task<Error?> RegisterThePaymentAsync() => ErrorOfAsync(_app.Payments.RegisterAsync(request, TestApp.OfficeClerk));
+
+        // 先の作業が、保存の文を打ち終えて、コミットする直前に、あとの作業を走らせる(終わるのは待たない)。
+        // あとの作業は、先の作業が保存する前の中身を読むので、業務の断りには当たらずに保存まで進み、DBの中で、売掛の版の行の鍵を待つ。
+        // 待ち始めたのを見てから、先の作業をコミットさせる
+        Task<Error?>? second = null;
+        var waited = false;
+        _app.Commits.BeforeNextCommit(async () =>
+        {
+            second = cancelFirst ? RegisterThePaymentAsync() : CancelTheInvoiceAsync();
+            waited = await WaitUntilBlockedInDatabaseAsync(second);
+        });
+        var firstError = await (cancelFirst ? CancelTheInvoiceAsync() : RegisterThePaymentAsync());
+        Assert.NotNull(second);
+        var secondError = await second;
+
+        // 先の作業は通り、あとの作業は「ぶつかった」になる。あとの保存は、DBの中で、先のコミットを待っていた
+        Assert.Null(firstError);
+        Assert.Equal(ApplicationErrors.Conflict, secondError);
+        Assert.True(waited, "あとの作業の保存が、DBの中で、先の作業のコミットを待ちませんでした(このテストが見たい道を、通っていません)。");
+
+        var payments = await _app.Payments.FindInvoicePaymentsAsync(invoice.Id);
+        if (cancelFirst)
+        {
+            // 取り消しが通った:請求書は取消で、消込は無い。あとの入金は、何も残していない
+            Assert.Equal((InvoiceStatus.Cancelled, 0m), (payments!.Status, payments.AppliedAmount));
+            Assert.Empty(await PaymentRowsAsync());
+        }
+        else
+        {
+            // 入金が通った:請求書は発行済みのままで、消込が残る。あとの取り消しは、何も残していない(請求書の表の行は、前のまま)
+            Assert.Equal((InvoiceStatus.Issued, 2_319m), (payments!.Status, payments.AppliedAmount));
+            Assert.Equal(invoiceRowsBefore, await RowsAsync(InvoiceOnlyTables));
+        }
+
+        // どちらが先でも、売掛は残らず(請求書の残りも、繰り越しの残りも0)、監査の記録は、通ったほうの1件だけ増え、
+        // 売掛の版は1つだけ進み、取り消した請求書を指す消込の行は、1つも無い
+        Assert.Equal((0m, 0m, 0m), Describe(await ReceivableAsync("C0003")));
+        Assert.Equal(
+            auditBefore.Append(cancelFirst ? "Invoice:Cancel" : "CustomerPayment:Create").Order(StringComparer.Ordinal),
+            await AuditActionsAsync());
+        Assert.Equal([versionRowExists ? "C0003:2" : "C0003:1"], await ReceivableVersionsAsync());
         Assert.Empty(await ApplicationsOnCancelledInvoicesAsync());
     }
 
@@ -959,6 +1044,35 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
         Assert.True(cancelled.IsSuccess, cancelled.Error?.Message);
     }
 
+    /// <summary>作業が終わるのを待って、失敗の中身を返す(通ったら null)。結果の形が違う作業を、同じ形で待つときに使う。</summary>
+    private static async Task<Error?> ErrorOfAsync<T>(Task<Result<T>> operation) => (await operation).Error;
+
+    /// <summary>
+    /// 走らせた作業の保存が、DBの中で、ほかの作業のコミットを待ち始める(行の鍵を待つ)まで待つ。待ち始めたら true。
+    /// 待たないまま作業が終わったときと、上限まで待っても待ち始めなかったときは false(呼んだ側で、はっきり失敗させる)。
+    /// テストごとに別のDBを使うので、このDBで鍵を待っているつなぎは、その作業のものだけ。
+    /// </summary>
+    private async Task<bool> WaitUntilBlockedInDatabaseAsync(Task operation)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        while (!operation.IsCompleted && stopwatch.Elapsed < BlockingTimeout)
+        {
+            var waiting = await _app.QueryStringsAsync(
+                """
+                SELECT pid::text FROM pg_stat_activity
+                WHERE datname = current_database() AND backend_type = 'client backend' AND wait_event_type = 'Lock'
+                """);
+            if (waiting.Count > 0)
+            {
+                return true;
+            }
+
+            await Task.Delay(PollInterval);
+        }
+
+        return false;
+    }
+
     /// <summary>テストの時計を、日本時間のその日(時刻はそのまま)まで進める。</summary>
     private void AdvanceTo(DateOnly date)
     {
@@ -970,6 +1084,12 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
     private async Task<List<string>> PaymentAuditAsync() =>
         (await _app.QueryStringsAsync(
             "SELECT action || ':' || target_number FROM audit_logs WHERE target_type = 'CustomerPayment'"))
+        .Order(StringComparer.Ordinal)
+        .ToList();
+
+    /// <summary>監査の記録の全部(「対象の種類:操作」の、文字の順)。</summary>
+    private async Task<List<string>> AuditActionsAsync() =>
+        (await _app.QueryStringsAsync("SELECT target_type || ':' || action FROM audit_logs"))
         .Order(StringComparer.Ordinal)
         .ToList();
 
