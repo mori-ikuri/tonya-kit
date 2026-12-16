@@ -333,7 +333,7 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
         Assert.Equal("CP-2601-0002", reopened.Number);
     }
 
-    [Fact(DisplayName = "登録できるかの確かめ(入金の登録の画面が、確かめの1枚を出す前に呼ぶ)は、通る中身なら通り、何度呼んでも、何も変えない(入金・請求書・監査の記録・売掛の版の行が、前のまま)。伝票の番号も採らない(そのあとに登録した入金が、CP の 0001)")]
+    [Fact(DisplayName = "登録できるかの確かめ(入金の登録の画面が、確かめの1枚を出す前に呼ぶ)は、通る中身なら通り、何度呼んでも、何も変えない(入金・請求書・監査の記録・売掛の版の行が、前のまま。DBに、トランザクションの途中のつなぎも残さない)。伝票の番号も採らない(そのあとに登録した入金が、CP の 0001)")]
     public async Task Check_passes_and_changes_nothing()
     {
         var (_, invoice) = await ShipAndInvoicePerSaleAsync();
@@ -349,6 +349,10 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
 
         Assert.True(first.IsSuccess, first.Error?.Message);
         Assert.True(second.IsSuccess, second.Error?.Message);
+
+        // 確かめは、作業のまとまりを閉じてから返る(保存しないで閉じるので、トランザクションは取り消される)。
+        // 閉じ忘れると、トランザクションの途中のつなぎが残り、読んだ表の鍵を持ったままになる
+        Assert.Empty(await OpenTransactionsAsync());
         Assert.Equal(before, await RowsAsync(RacedTables));
         Assert.Equal((2_319m, 0m, 2_319m), Describe(await ReceivableAsync("C0003")));
 
@@ -1139,6 +1143,18 @@ public sealed class CustomerPaymentTests : IAsyncLifetime
 
         return false;
     }
+
+    /// <summary>
+    /// このテストのDBで、トランザクションの途中のまま残っているつなぎ(この問い合わせのつなぎを除く)。
+    /// テストごとに別のDBを使うので、ほかのテストのつなぎは入らない。自動の掃除(autovacuum)の働き手は、数えない(アプリのつなぎだけを見る)。
+    /// </summary>
+    private Task<List<string>> OpenTransactionsAsync() =>
+        _app.QueryStringsAsync(
+            """
+            SELECT pid::text FROM pg_stat_activity
+            WHERE datname = current_database() AND backend_type = 'client backend'
+                AND xact_start IS NOT NULL AND pid <> pg_backend_pid()
+            """);
 
     /// <summary>テストの時計を、日本時間のその日(時刻はそのまま)まで進める。</summary>
     private void AdvanceTo(DateOnly date)
