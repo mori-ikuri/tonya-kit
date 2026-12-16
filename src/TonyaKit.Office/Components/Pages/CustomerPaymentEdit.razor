@@ -271,9 +271,15 @@ else
     /// 押せなくなる前に送られた押し下げでも、サーバーが扱ったのが読み込みのあと(読み込みがその場で終わったときを含む)なら、
     /// ふつうの押し下げと見分けられないので、確かめの1枚を開く。開くだけで、登録はしない
     /// (登録するのは、使う人が、確かめの1枚に出た中身を見てから「登録する」を押したときだけ)。
-    /// 得意先を選び直すたびに、新しい読み込みに替わる(同じものかどうかで、その間に選び直されたかが分かる)。
     /// </summary>
     private Task customerChange = Task.CompletedTask;
+
+    /// <summary>
+    /// 得意先を選び直した回数。登録できるかを確かめている間に選び直されたかを、確かめの前と後の回数を比べて見分ける
+    /// (元の得意先に選び戻したときも、見分けられる)。読み込み(<see cref="customerChange"/>)が同じものかでは見分けない
+    /// (読み込みがその場で終わると、選び直す前と同じ、終わった Task が返ることがある)。
+    /// </summary>
+    private int customerChangeCount;
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
@@ -315,6 +321,7 @@ else
     /// </summary>
     private Task OnCustomerChangedAsync()
     {
+        customerChangeCount++;
         customerChange = ApplyCustomerAsync(customerChange);
         return customerChange;
     }
@@ -366,12 +373,12 @@ else
 
             // 送る中身は、押し下げを扱った、このときの入力の欄の値で決める(下の確かめを待つ間に、欄が打ち直されても、変えない)
             var pending = BuildConfirmation();
-            var loadedCustomer = customerChange;
+            var customerChangesBeforeCheck = customerChangeCount;
             var check = await Payments.CheckAsync(pending.Request, (await AuthenticationState).User.ToActor());
 
             // 確かめている間に、得意先が選び直されていたら、開かない(読み込みの途中の押し下げと同じ扱い)。
             // 選び直すと、入力の欄は、選び直した得意先の中身に入れ替わる(元の得意先に戻していても、読み直して、はじめの形に戻る)
-            if (!ReferenceEquals(loadedCustomer, customerChange))
+            if (customerChangeCount != customerChangesBeforeCheck)
             {
                 await NotifyPressedDuringCustomerChangeAsync();
                 return;
