@@ -9,6 +9,8 @@ namespace TonyaKit.Scenario.Tests;
 /// 入金の登録の画面(期1-4)。
 /// 「入金を登録する」を押すと、登録できるかを確かめてから、登録する中身を確かめる1枚を出す(まだ登録しない)。確かめの1枚の「登録する」で、
 /// 出していた中身のまま登録し、「戻る」で、何も登録せずに入力に戻る(入金は書き換えも取り消しもできないので、登録の前に、中身を見てもらう)。
+/// 確かめの1枚は、入力の欄の下の、「入金を登録する」のあった所に出て、出している間は、入力の欄を(出したまま)打てない。
+/// ページが伸びるだけなので、押した場所に、確かめの1枚の「登録する」や「入金に戻る」が来ない(ダブルクリックの2回めで、登録されない)。
 /// 登録できない中身(消し込む請求書が無い・足りない分の記録のしかたを選んでいない)では、確かめの1枚を出さず、理由を出す。
 /// 得意先を選んだあとの読み込み(残りのある請求書と、最後の入金の連番)が終わるまで、「入金を登録する」を押せない(受注の画面と同じ考え)。
 /// 押せなくなる前に届いた押し下げでは、確かめの1枚を開かない(受注の画面とは違い、待ってから送ることもしない。
@@ -277,7 +279,7 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
         Assert.Equal(["C0004 みなも北町マート"], await page.EvaluateAsync<string[]>("() => window.tonyakitEnabledWith"));
     });
 
-    [Fact(DisplayName = "入金の登録の画面で、「入金を登録する」を押すと、登録する中身(得意先・入金日・入金額・繰り越しを使う額・差額・消し込む請求書と当てる額)と「登録した入金は、書き換えも取り消しもできません。」が出て、まだ登録されない。「戻る」を押すと、何も登録されずに入力に戻り、打った中身が残っている。入金額を直して押し直すと、直した中身が出て、「登録する」で、その中身で登録される")]
+    [Fact(DisplayName = "入金の登録の画面で、「入金を登録する」を押すと、登録する中身(得意先・入金日・入金額・繰り越しを使う額・差額・消し込む請求書と当てる額)と「登録した入金は、書き換えも取り消しもできません。」が出て、まだ登録されない(出ている間は、入力の欄を打てない)。「戻る」を押すと、何も登録されずに入力に戻り、打った中身が残っていて、打てる。入金額を直して押し直すと、直した中身が出て、「登録する」で、その中身で登録される")]
     public Task Confirmation_shows_the_payment_and_back_returns_to_the_input() => fixture.RunAsync("payment-edit-confirmation", async page =>
     {
         await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
@@ -301,20 +303,27 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
         await page.GetByTestId("difference").Filter(new() { HasText = "足りない分 218円" }).WaitForAsync();
         await page.GetByLabel("手数料").CheckAsync();
 
-        // 「入金を登録する」を押すと、確かめの1枚に、打った中身が出る。入力の欄は出ない。場所は、入金の登録のまま
+        // 「入金を登録する」を押すと、確かめの1枚に、打った中身が出る。確かめの1枚は、「入金を登録する」のあった所(入力の欄の下)に出る。
+        // 入力の欄は、打った中身のまま出ていて、打てない(直すときは、「戻る」で戻ってから直す)。場所は、入金の登録のまま
         var confirmation = await OpenConfirmationAsync(page);
         Assert.Equal(
             new ConfirmationText(Customer, receivedOnShown, "3,000円", "0円", "手数料 218円", $"{invoiceNumber} 3,218円", "3,218円", Warning),
             await ReadConfirmationAsync(confirmation));
-        Assert.Equal(0, await page.GetByLabel("入金額").CountAsync());
         Assert.Equal(0, await RegisterButton(page).CountAsync());
+        Assert.Equal("3000", await page.GetByLabel("入金額").InputValueAsync());
+        Assert.True(await page.GetByLabel("得意先").IsDisabledAsync());
+        Assert.True(await page.GetByLabel("入金日").IsDisabledAsync());
+        Assert.True(await page.GetByLabel("入金額").IsDisabledAsync());
+        Assert.True(await page.GetByLabel("当てる", new() { Exact = true }).IsDisabledAsync());
+        Assert.True(await page.GetByLabel("当てる額").IsDisabledAsync());
+        Assert.True(await page.GetByLabel("手数料").IsDisabledAsync());
         Assert.Equal(0, await page.GetByTestId("error").CountAsync());
         Assert.EndsWith("/payments/new", page.Url);
 
         // まだ登録していない(別のタブで入金の画面を見ても、売掛も、入金の一覧も、前のまま)
         await AssertNothingRegisteredAsync(page, ("3,218円", "0円", "3,218円"), paymentsBefore);
 
-        // 「戻る」を押すと、入力に戻る。打った中身(得意先・入金日・入金額・当てる額・足りない分の記録のしかた)は、残っている
+        // 「戻る」を押すと、入力に戻る。打った中身(得意先・入金日・入金額・当てる額・足りない分の記録のしかた)は、残っていて、また打てる
         await confirmation.GetByRole(AriaRole.Button, new() { Name = "戻る", Exact = true }).ClickAsync();
         await RegisterButton(page).WaitForAsync();
         Assert.Equal(0, await page.GetByTestId("payment-confirmation").CountAsync());
@@ -328,6 +337,12 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
         Assert.Equal("3218", await page.GetByLabel("当てる額").InputValueAsync());
         Assert.Equal("足りない分 218円", await page.GetByTestId("difference").InnerTextAsync());
         Assert.True(await page.GetByLabel("手数料").IsCheckedAsync());
+        Assert.True(await page.GetByLabel("得意先").IsEnabledAsync());
+        Assert.True(await page.GetByLabel("入金日").IsEnabledAsync());
+        Assert.True(await page.GetByLabel("入金額").IsEnabledAsync());
+        Assert.True(await page.GetByLabel("当てる", new() { Exact = true }).IsEnabledAsync());
+        Assert.True(await page.GetByLabel("当てる額").IsEnabledAsync());
+        Assert.True(await page.GetByLabel("手数料").IsEnabledAsync());
 
         // 戻っただけで、何も登録されていない
         await AssertNothingRegisteredAsync(page, ("3,218円", "0円", "3,218円"), paymentsBefore);
@@ -352,6 +367,71 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
         // 登録した入金は、1件だけ。得意先Fの売掛は0
         Assert.Equal(("0円", "0円", "0円"), await page.ReceivableOfAsync(fixture.OfficeUrl, Customer));
         Assert.Equal(paymentsBefore.Count + 1, await page.GetByTestId("payment").CountAsync());
+    });
+
+    [Fact(DisplayName = "入金の登録の画面で、いちばん下までスクロールして「入金を登録する」を押し、確かめの1枚が出たあとに、同じ場所をもう一度押しても(ダブルクリックの2回め)、何も登録されず、画面も離れない(確かめの1枚は、「入金を登録する」のあった所に出て、ページが伸びるだけなので、押した場所に、確かめの1枚の「登録する」や「入金に戻る」が来ない)。よくある窓の大きさで確かめる")]
+    public Task Second_click_at_the_same_place_registers_nothing() => fixture.RunAsync("payment-edit-double-click", async page =>
+    {
+        // 用意:得意先Fの請求書(3,218円)に、全額の入金を当てる形にしておく。入金の一覧を書き留めておく(何も登録されていないことを、あとで見比べる)
+        await page.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
+        await page.SignInAsync(fixture.WarehouseUrl, SampleAccounts.Warehouse);
+        var invoiceNumber = await ShipAndInvoiceAsync(page);
+        Assert.Equal(("3,218円", "0円", "3,218円"), await page.ReceivableOfAsync(fixture.OfficeUrl, Customer));
+        var paymentsBefore = await page.GetByTestId("payment").AllInnerTextsAsync();
+        await OpenAsync(page);
+        await SelectCustomerAsync(page, Customer);
+        await page.GetByLabel("入金額").FillAsync("3218");
+        await page.GetByTestId("difference").Filter(new() { HasText = "差額なし" }).WaitForAsync();
+        var receivedOn = await ReceivedOnAsync(page);
+
+        // 窓の大きさは、ノートPC(画面 1366x768・1280x720)の窓の中や、低い窓、広い画面の窓の中。
+        // 確かめの1枚を、入力の欄の代わりに出していたときは、ページが短くなって、ブラウザがスクロールを詰め、1366x650・1280x600・1100x550 では、
+        // 押した場所に確かめの1枚の「登録する」が来て、2回めで登録された。1280x720・1920x950 では「入金に戻る」が来て、入金の一覧へ移った
+        // (ほかの筋書きは、1100x800 の窓で動くので、重ならなかった)
+        foreach (var (width, height) in new[] { (1366, 650), (1280, 600), (1100, 550), (1280, 720), (1920, 950) })
+        {
+            await page.SetViewportSizeAsync(width, height);
+
+            // いちばん下までスクロールして(低い窓では、そうしないと「入金を登録する」が見えない)、「入金を登録する」の真ん中を押す。確かめの1枚が出る
+            await page.EvaluateAsync("() => window.scrollTo(0, document.documentElement.scrollHeight)");
+            var button = await RegisterButton(page).BoundingBoxAsync() ?? throw new InvalidOperationException("「入金を登録する」の場所が分かりません。");
+            var x = button.X + (button.Width / 2);
+            var y = button.Y + (button.Height / 2);
+            await page.Mouse.ClickAsync(x, y);
+            var confirmation = page.GetByTestId("payment-confirmation");
+            await confirmation.WaitForAsync();
+
+            // 押した場所には、押せるもの(ボタン・リンク・入力の欄)が来ていない(来ていると、ダブルクリックの2回めが当たる)
+            Assert.Equal(
+                "",
+                await page.EvaluateAsync<string>(
+                    """
+                    ([x, y]) => {
+                        const hit = document.elementFromPoint(x, y)?.closest('button, a, input, select, textarea, label');
+                        return hit ? `${hit.tagName} ${hit.textContent.trim()}` : '';
+                    }
+                    """,
+                    new double[] { x, y }));
+
+            // 同じ場所を、もう一度押す(ダブルクリックの2回めが、確かめの1枚が出たあとに届いた形)。何も起きないので、「戻る」で入力に戻れる
+            // (2回めが「登録する」に当たっていたら、登録を送っている途中は戻らず、入金の詳しくへ移る。「入金に戻る」に当たっていたら、画面を離れる)
+            await page.Mouse.ClickAsync(x, y);
+            await confirmation.GetByRole(AriaRole.Button, new() { Name = "戻る", Exact = true }).ClickAsync();
+            await RegisterButton(page).WaitForAsync();
+            Assert.EndsWith("/payments/new", page.Url);
+            Assert.Equal("3218", await page.GetByLabel("入金額").InputValueAsync());
+
+            // 何も登録されていない(売掛も、入金の一覧も、前のまま)
+            await AssertNothingRegisteredAsync(page, ("3,218円", "0円", "3,218円"), paymentsBefore);
+        }
+
+        // 片付け:確かめの1枚の「登録する」で登録して、得意先Fの売掛を0に戻す
+        var shown = await OpenConfirmationAsync(page);
+        Assert.Equal(
+            new ConfirmationText(Customer, receivedOn, "3,218円", "0円", "なし", $"{invoiceNumber} 3,218円", "3,218円", Warning),
+            await ReadConfirmationAsync(shown));
+        await RegisterFromConfirmationAsync(page);
+        Assert.Equal(("0円", "0円", "0円"), await page.ReceivableOfAsync(fixture.OfficeUrl, Customer));
     });
 
     [Fact(DisplayName = "入金の登録の画面で、「入金を登録する」を押してすぐ(登録できるかを確かめている間に)入金額を打ち直しても、確かめの1枚には、押したときの中身が出て、「登録する」で、出ていた中身のまま登録される(打ち直した額では登録しない)")]
@@ -387,7 +467,8 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
             await page.GetByTestId("received-total").Filter(new() { HasText = "4,000円" }).WaitForAsync();
         }
 
-        // 確かめの1枚には、押したときの中身(3,218円。差額なし)が出る。打ち直した 4,000円(多い分 782円を繰り越す形)は、出ない
+        // 確かめの1枚には、押したときの中身(3,218円。差額なし)が出る。打ち直した 4,000円(多い分 782円を繰り越す形)は、確かめの1枚には出ない
+        // (入力の欄には、打ち直した額が出たまま、打てなくなる)
         var confirmation = page.GetByTestId("payment-confirmation");
         await confirmation.WaitForAsync();
         Assert.Equal(
@@ -444,6 +525,7 @@ public sealed partial class CustomerPaymentEditTests(ScenarioFixture fixture)
             Assert.EndsWith("/payments/new", first.Url);
             Assert.Equal(Customer, await first.GetByTestId("target-customer").InnerTextAsync());
             Assert.Equal("3218", await first.GetByLabel("入金額").InputValueAsync());
+            Assert.True(await first.GetByLabel("入金額").IsEnabledAsync());
             Assert.True(await RegisterButton(first).IsEnabledAsync());
 
             // 何も登録されていない(2人目の入金だけ。請求の残りは、2人目が消し込んだあとのまま)
