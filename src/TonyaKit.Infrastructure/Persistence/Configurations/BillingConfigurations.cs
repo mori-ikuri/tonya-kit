@@ -222,3 +222,26 @@ internal sealed class CustomerPaymentConfiguration : IEntityTypeConfiguration<Cu
         });
     }
 }
+
+internal sealed class ReceivableVersionConfiguration : IEntityTypeConfiguration<ReceivableVersion>
+{
+    /// <summary>
+    /// 売掛の版の行は、得意先ごとに1行(主キーは、得意先の Id)。同じ得意先の行を、2つの作業が同じ時にはじめて作ると、
+    /// あとの保存を、この主キーが断る。この主キーの名前。
+    /// </summary>
+    public const string PrimaryKeyName = "pk_receivable_versions";
+
+    public void Configure(EntityTypeBuilder<ReceivableVersion> builder)
+    {
+        builder.HasKey(version => version.CustomerId).HasName(PrimaryKeyName);
+        builder.Property(version => version.CustomerId).ValueGeneratedNever();
+        builder.HasOne<Customer>()
+            .WithOne()
+            .HasForeignKey<ReceivableVersion>(version => version.CustomerId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // 行は、その得意先で、はじめて要るときに足す(マイグレーションでは入れない)。
+        // 足すだけの表ではない(進めるたびに書き換える)。数に意味は無いので、DBのトリガーの守りも付けない
+        builder.UseXminAsConcurrencyToken();
+    }
+}

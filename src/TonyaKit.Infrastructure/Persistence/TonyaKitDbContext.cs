@@ -67,6 +67,9 @@ internal sealed class TonyaKitDbContext(DbContextOptions<TonyaKitDbContext> opti
     /// <summary>入金(消込の行といっしょに読み書きする)。</summary>
     public DbSet<CustomerPayment> CustomerPayments => Set<CustomerPayment>();
 
+    /// <summary>売掛の版の行(得意先ごとに1行。入金の登録と、請求書の取り消し・出し直しが進める)。</summary>
+    public DbSet<ReceivableVersion> ReceivableVersions => Set<ReceivableVersion>();
+
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
     public DbSet<StoredDocument> StoredDocuments => Set<StoredDocument>();

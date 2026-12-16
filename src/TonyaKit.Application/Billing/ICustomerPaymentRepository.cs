@@ -2,7 +2,9 @@ using TonyaKit.Domain.Billing;
 
 namespace TonyaKit.Application.Billing;
 
-/// <summary>入金の読み書き(作業のまとまりの中で使う)。入金は足すだけで、書き換え・取り消し・削除の口は無い。</summary>
+/// <summary>
+/// 入金の読み書きと、得意先の売掛の版(作業のまとまりの中で使う)。入金は足すだけで、書き換え・取り消し・削除の口は無い。
+/// </summary>
 public interface ICustomerPaymentRepository
 {
     /// <summary>
@@ -15,6 +17,13 @@ public interface ICustomerPaymentRepository
 
     /// <summary>請求書に、入金を消し込んであるか。</summary>
     Task<bool> HasApplicationsAsync(Guid invoiceId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 得意先の売掛の版を進める(行がまだ無ければ、作って足してから進める)。保存しなければ、進めたことにならない。
+    /// 入金の登録と、請求書の取り消し・出し直しが呼ぶ。同じ得意先で、同じ時に、ほかの作業も進めて先に保存していたら、
+    /// 保存のときに「ぶつかった」になる。
+    /// </summary>
+    Task AdvanceReceivableVersionAsync(Guid customerId, CancellationToken cancellationToken = default);
 
     void Add(CustomerPayment payment);
 }

@@ -23,6 +23,12 @@ public sealed class StoredDocumentScreenTests(ScenarioFixture fixture)
     private const string HtmlContentSecurityPolicy =
         "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 
+    /// <summary>
+    /// PDF と画像を開くときの CSP(よそのサイトの画面の枠の中には出させない。注文書の取り込みの原本を開く口と同じ)。
+    /// 中身の読み込みは止めない(ブラウザの PDF の表示を止めないため)。
+    /// </summary>
+    private const string FramedContentSecurityPolicy = "frame-ancestors 'self'";
+
     /// <summary>1×1 の白い PNG の画像(このテストのために作ったもの)。</summary>
     private static readonly byte[] Png =
     [
@@ -32,11 +38,18 @@ public sealed class StoredDocumentScreenTests(ScenarioFixture fixture)
         0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
     ];
 
-    [Fact(DisplayName = "保存した書類のファイルを開く口:PDF・HTML はそのまま開き、HTML には書類の種類によらず CSP が付く(スクリプトは動かない)。許していない種類(文字・SVG)は application/octet-stream の添付になる。どれも nosniff・no-store。無い書類・無い版は 404、ログインしていなければログインへ")]
+    /// <summary>
+    /// JPEG の頭の印(FF D8 FF E0 と JFIF)で始まり、終わりの印(FF D9)で終わる中身(このテストのために作ったもの。絵は入っていない。
+    /// 開く口の返し方だけを見るので、ブラウザで絵として出さない)。
+    /// </summary>
+    private static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0xFF, 0xD9];
+
+    [Fact(DisplayName = "保存した書類のファイルを開く口:PDF・JPEG・HTML はそのまま開き、PDF と JPEG には、よそのサイトの画面の枠の中に出させない CSP(frame-ancestors 'self')が、HTML には書類の種類によらず、スクリプトも外の読み込みも動かさない CSP が付く(スクリプトは動かない)。許していない種類(文字・SVG)は application/octet-stream の添付になる。どれも nosniff・no-store。無い書類・無い版は 404、ログインしていなければログインへ")]
     public async Task File_endpoint_returns_files_by_content_type()
     {
         var pdf = Pdf("注文書(見本)");
         var pdfId = await StoreAsync("注文書(見本).pdf", "application/pdf", pdf);
+        var jpegId = await StoreAsync("注文書(見本).jpg", "image/jpeg", Jpeg);
         var htmlId = await StoreAsync(
             "注文書(見本).html",
             "text/html; charset=utf-8",
@@ -53,13 +66,25 @@ public sealed class StoredDocumentScreenTests(ScenarioFixture fixture)
         {
             await office.SignInAsync(fixture.OfficeUrl, SampleAccounts.Office);
 
-            // PDF:そのまま開く(inline)。ファイル名は、日本語でも filename* で渡す
+            // PDF:そのまま開く(inline)。ファイル名は、日本語でも filename* で渡す。
+            // よそのサイトの画面の枠の中には出させない(frame-ancestors 'self'。中身の読み込みは止めない)
             var opened = await GetAsync(office, pdfId, 1);
             Assert.Equal(200, opened.Status);
             Assert.Equal("application/pdf", opened.Headers["content-type"]);
+            Assert.Equal(FramedContentSecurityPolicy, opened.Headers["content-security-policy"]);
             AssertNoSniffAndNoStore(opened);
             Assert.Equal(("inline", "注文書(見本).pdf"), Disposition(opened));
             Assert.Equal(pdf, await opened.BodyAsync());
+
+            // JPEG:PDF と同じく、そのまま開き、よそのサイトの画面の枠の中には出させない CSP が付く
+            // (PNG は、差し替えの筋書きで確かめる。ブラウザの中で開く種類の、どれにも付くことを見る)
+            opened = await GetAsync(office, jpegId, 1);
+            Assert.Equal(200, opened.Status);
+            Assert.Equal("image/jpeg", opened.Headers["content-type"]);
+            Assert.Equal(FramedContentSecurityPolicy, opened.Headers["content-security-policy"]);
+            AssertNoSniffAndNoStore(opened);
+            Assert.Equal(("inline", "注文書(見本).jpg"), Disposition(opened));
+            Assert.Equal(Jpeg, await opened.BodyAsync());
 
             // HTML:受け取った書類(注文書)でも、自社の写しと同じ CSP を付けて開く。ブラウザで開いても、スクリプトは動かない
             opened = await GetAsync(office, htmlId, 1);
@@ -81,6 +106,7 @@ public sealed class StoredDocumentScreenTests(ScenarioFixture fixture)
                 opened = await GetAsync(office, id, 1);
                 Assert.Equal(200, opened.Status);
                 Assert.Equal("application/octet-stream", opened.Headers["content-type"]);
+                Assert.False(opened.Headers.ContainsKey("content-security-policy"));
                 AssertNoSniffAndNoStore(opened);
                 Assert.Equal(("attachment", fileName), Disposition(opened));
                 Assert.Equal(content, await opened.TextAsync());
@@ -168,14 +194,17 @@ public sealed class StoredDocumentScreenTests(ScenarioFixture fixture)
             Assert.Equal("55000", await page.GetByLabel("金額(円)").InputValueAsync());
             Assert.Equal("", await page.GetByLabel("差し替えの理由(1行)").InputValueAsync());
 
-            // 版2のファイルは、中身で決めた種類(PNG)で開く。版1(PDF)も、そのまま開ける
+            // 版2のファイルは、中身で決めた種類(PNG)で開く。版1(PDF)も、そのまま開ける。
+            // 画像にも PDF にも、よそのサイトの画面の枠の中には出させない CSP が付く
             var opened = await GetAsync(page, documentId, 2);
             Assert.Equal("image/png", opened.Headers["content-type"]);
+            Assert.Equal(FramedContentSecurityPolicy, opened.Headers["content-security-policy"]);
             AssertNoSniffAndNoStore(opened);
             Assert.Equal(("inline", "chumonsho-0512.png"), Disposition(opened));
             Assert.Equal(Png, await opened.BodyAsync());
             opened = await GetAsync(page, documentId, 1);
             Assert.Equal("application/pdf", opened.Headers["content-type"]);
+            Assert.Equal(FramedContentSecurityPolicy, opened.Headers["content-security-policy"]);
             Assert.Equal(first, await opened.BodyAsync());
 
             // 版1を開いたままの、もう1人の管理者が差し替えると、ぶつかったと出て、何も足さない。読み込み直すと、版2が出る

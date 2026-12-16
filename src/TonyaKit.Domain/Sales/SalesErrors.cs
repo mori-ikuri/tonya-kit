@@ -30,6 +30,14 @@ public static class SalesErrors
     public static readonly Error InvalidUnitPrice =
         new("sales_order.invalid_unit_price", "単価は0以上で、小数は2桁までです。");
 
+    /// <summary>
+    /// 明細の金額(数量 × 単価を、端数処理で円に丸めた額)か、その合計が、上限(<see cref="SalesOrder.MaxAmount"/>)を超える。
+    /// 受注の画面にも、注文書の取り込みの画面にも、金額の欄は無い(数量と単価だけ)ので、金額が何かを言葉に入れる。
+    /// 「12桁まで」は、保存した書類の決まりの言葉(金額は…12桁まで)に合わせた。
+    /// </summary>
+    public static readonly Error AmountTooLarge =
+        new("sales_order.amount_too_large", "明細の金額(数量 × 単価)と、その合計は、12桁までにしてください。");
+
     public static readonly Error NotEditable =
         new("sales_order.not_editable", "確定した受注は書き換えられません。");
 

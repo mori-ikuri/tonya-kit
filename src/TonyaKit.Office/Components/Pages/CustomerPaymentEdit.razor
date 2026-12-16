@@ -24,162 +24,219 @@ else
         当てる額の合計と、入金額(と繰り越しを使う額)の差は、足りなければ手数料か値引き、多ければ繰り越し(次の入金で使えます)として記録します。
     </p>
 
-    <div class="row g-3 mb-3">
-        <div class="col-md-5">
-            <label for="payment-customer" class="form-label">得意先</label>
-            <select id="payment-customer" class="form-select" @bind="customerId" @bind:after="OnCustomerChangedAsync">
-                <option value="">(選んでください)</option>
-                @foreach (var customer in customers)
-                {
-                    <option value="@customer.Id">@customer.Code @customer.Name</option>
-                }
-            </select>
+    @* 確かめの1枚を出している間は、入力の欄を、出したまま打てなくする(直すときは、確かめの1枚の「戻る」で戻ってから直す) *@
+    <fieldset disabled="@(confirmation is not null)">
+        <div class="row g-3 mb-3">
+            <div class="col-md-5">
+                <label for="payment-customer" class="form-label">得意先</label>
+                <select id="payment-customer" class="form-select" @bind="customerId" @bind:after="OnCustomerChangedAsync">
+                    <option value="">(選んでください)</option>
+                    @foreach (var customer in customers)
+                    {
+                        <option value="@customer.Id">@customer.Code @customer.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label for="payment-received-on" class="form-label">入金日</label>
+                <input id="payment-received-on" type="date" class="form-control" @bind="receivedOn" @bind:format="yyyy-MM-dd" />
+            </div>
+            <div class="col-md-4">
+                <label for="payment-received-amount" class="form-label">入金額(円。実際に入った額)</label>
+                @* 打つたびに、下の差額を計算し直す *@
+                <input id="payment-received-amount" type="number" class="form-control text-end" min="0" step="1"
+                       @bind="receivedAmount" @bind:event="oninput" />
+            </div>
         </div>
-        <div class="col-md-3">
-            <label for="payment-received-on" class="form-label">入金日</label>
-            <input id="payment-received-on" type="date" class="form-control" @bind="receivedOn" @bind:format="yyyy-MM-dd" />
-        </div>
-        <div class="col-md-4">
-            <label for="payment-received-amount" class="form-label">入金額(円。実際に入った額)</label>
-            @* 打つたびに、下の差額を計算し直す *@
-            <input id="payment-received-amount" type="number" class="form-control text-end" min="0" step="1"
-                   @bind="receivedAmount" @bind:event="oninput" />
-        </div>
-    </div>
 
-    @if (CustomerLoading)
-    {
-        <p>読み込み中…</p>
-    }
-    else if (target is not null)
-    {
-        <h2 class="h5 mt-4">消し込む請求書(<span data-testid="target-customer">@target.CustomerCode @target.CustomerName</span>)</h2>
-        @if (lines.Count == 0)
+        @if (CustomerLoading)
         {
-            <p data-testid="no-open-invoices">この得意先には、残りのある発行済みの請求書はありません。</p>
+            <p>読み込み中…</p>
         }
-        else
+        else if (target is not null)
         {
-            <table class="table align-middle">
+            <h2 class="h5 mt-4">消し込む請求書(<span data-testid="target-customer">@target.CustomerCode @target.CustomerName</span>)</h2>
+            @if (lines.Count == 0)
+            {
+                <p data-testid="no-open-invoices">この得意先には、残りのある発行済みの請求書はありません。</p>
+            }
+            else
+            {
+                <table class="table align-middle">
+                    <thead>
+                        <tr>
+                            <th>当てる</th>
+                            <th>請求書</th>
+                            <th>請求日</th>
+                            <th>期日</th>
+                            <th class="text-end">請求の金額(税込)</th>
+                            <th class="text-end">消し込んだ額</th>
+                            <th class="text-end">残り</th>
+                            <th class="text-end">当てる額(円)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var line in lines)
+                        {
+                            <tr @key="line.Invoice.InvoiceId" data-testid="open-invoice">
+                                <td>
+                                    <input type="checkbox" class="form-check-input" aria-label="当てる" @bind="line.Apply" />
+                                </td>
+                                <td data-testid="open-invoice-number">@line.Invoice.Number</td>
+                                <td>@DisplayFormat.Date(line.Invoice.IssueDate)</td>
+                                <td>@DisplayFormat.Date(line.Invoice.DueDate)</td>
+                                <td class="text-end">@DisplayFormat.Yen(line.Invoice.TotalAmount)</td>
+                                <td class="text-end">@DisplayFormat.Yen(line.Invoice.AppliedAmount)</td>
+                                <td class="text-end" data-testid="open-amount">@DisplayFormat.Yen(line.Invoice.OpenAmount)</td>
+                                <td>
+                                    <input type="number" class="form-control text-end" aria-label="当てる額" min="1" step="1"
+                                           @bind="line.Amount" @bind:event="oninput" disabled="@(!line.Apply)" />
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+
+            @if (target.NegativeInvoices.Count > 0)
+            {
+                @* 合計がマイナスの請求書(返品や赤の請求書)には、いまの決まりでは消し込めない(消し込む額は1円以上)。売掛の残高には入るので、
+                   得意先がその分を差し引いて払ったときに、差額を手数料や値引きにして、売掛の残高をマイナスにずらさないよう知らせる *@
+                <div class="alert alert-warning" data-testid="negative-invoices">
+                    <p class="mb-1">この得意先には、合計がマイナスの請求書(返品や赤の請求書)があります。マイナスの請求書には、いまは消し込めません(売掛の残高には入っています)。</p>
+                    <ul class="mb-1">
+                        @foreach (var invoice in target.NegativeInvoices)
+                        {
+                            <li data-testid="negative-invoice">@(invoice.Number)(請求日 @(DisplayFormat.Date(invoice.IssueDate)))@(DisplayFormat.Yen(invoice.OpenAmount))</li>
+                        }
+                    </ul>
+                    <p class="mb-0">得意先がこの分を差し引いて払ったときは、差額を手数料や値引きにしないでください(売掛の残高が、マイナスにずれます)。代わりに、ほかの請求書に当てる額を、この分だけ減らしてください。</p>
+                </div>
+            }
+
+            @if (target.CarryForwardBalance > 0)
+            {
+                @* 繰り越しの残り(前の入金で多く入った分)があるときだけ、この入金で使える *@
+                <div class="row g-3 mb-3">
+                    <div class="col-md-4">
+                        <label for="payment-carry-forward-used" class="form-label">繰り越しを使う額(円)</label>
+                        <input id="payment-carry-forward-used" type="number" class="form-control text-end" min="0" step="1"
+                               @bind="carryForwardUsed" @bind:event="oninput" />
+                        <div class="form-text" data-testid="carry-forward-balance">繰り越しの残り @DisplayFormat.Yen(target.CarryForwardBalance)</div>
+                    </div>
+                </div>
+            }
+
+            <dl class="row" data-testid="payment-calculation">
+                <dt class="col-sm-3">当てる額の合計</dt>
+                <dd class="col-sm-9" data-testid="applied-total">@DisplayFormat.Yen(AppliedTotal)</dd>
+                <dt class="col-sm-3">入金額 + 繰り越しを使う額</dt>
+                <dd class="col-sm-9" data-testid="received-total">@DisplayFormat.Yen(ReceivedTotal)</dd>
+                <dt class="col-sm-3">差額</dt>
+                <dd class="col-sm-9">
+                    @if (!HasApplications)
+                    {
+                        @* 消込の行は1行以上(請求書に当てない入金は、登録すると断られる)。多い分を繰り越すとは出さない *@
+                        <span data-testid="no-applications">消し込む請求書がありません(請求書に当てない入金は、登録できません)。</span>
+                    }
+                    else if (Difference > 0)
+                    {
+                        <span data-testid="difference">足りない分 @DisplayFormat.Yen(Difference)</span>
+                        <fieldset class="mt-1" data-testid="shortfall-kind">
+                            <legend class="fs-6 mb-1">足りない分の記録のしかた(選んでください)</legend>
+                            <div class="form-check form-check-inline">
+                                <input id="shortfall-fee" class="form-check-input" type="radio" name="shortfall-kind"
+                                       checked="@(shortfallKind == PaymentDifferenceKind.Fee)"
+                                       @onchange="() => shortfallKind = PaymentDifferenceKind.Fee" />
+                                <label for="shortfall-fee" class="form-check-label">手数料(振込手数料など)</label>
+                            </div>
+                            <div class="form-check form-check-inline">
+                                <input id="shortfall-discount" class="form-check-input" type="radio" name="shortfall-kind"
+                                       checked="@(shortfallKind == PaymentDifferenceKind.Discount)"
+                                       @onchange="() => shortfallKind = PaymentDifferenceKind.Discount" />
+                                <label for="shortfall-discount" class="form-check-label">値引き</label>
+                            </div>
+                        </fieldset>
+                    }
+                    else if (Difference < 0)
+                    {
+                        <span data-testid="difference">多い分 @DisplayFormat.Yen(-Difference)</span>
+                        <span class="text-secondary small ms-1">繰り越し(次の入金で使えます)として記録します。</span>
+                    }
+                    else
+                    {
+                        <span data-testid="difference">差額なし</span>
+                    }
+                </dd>
+            </dl>
+        }
+        else if (customerId is not null)
+        {
+            <p>この得意先は、見つかりませんでした。</p>
+        }
+    </fieldset>
+
+    <p class="text-secondary small mt-3">「入金を登録する」を押すと、この下に、登録する中身が出ます(まだ登録しません。出ている間は、入力の欄を打てません)。確かめてから「登録する」を押すと、登録します。登録した入金は、書き換えも取り消しもできません。</p>
+    @if (confirmation is { } confirming)
+    {
+        @* 確かめの1枚:「入金を登録する」を押したときの、登録する中身(送る中身)を出す。まだ登録していない。
+           「登録する」で、出している中身を、そのまま送る。「戻る」で、何も登録せずに、入力の欄に戻る(打った中身は残っている)。
+           出す場所は、「入金を登録する」のあった所(入力の欄の下)。入力の欄の代わりに出すと、ページが短くなり、ブラウザがスクロールを詰めて、
+           押した場所に、この1枚の「登録する」や、下の「入金に戻る」が来る(ダブルクリックの2回めで、中身を読む前に登録されたり、画面を離れたりした)。
+           ここに出すと、ページは伸びるだけなので、押した場所には、この1枚の見出しか中身が来る(請求書の出し直しの「確かめの欄」と同じ並び) *@
+        <div class="alert alert-warning" data-testid="payment-confirmation">
+            <h2 class="h5">登録する中身(まだ登録していません)</h2>
+            <dl class="row mb-2">
+                <dt class="col-sm-3">得意先</dt>
+                <dd class="col-sm-9" data-testid="confirm-customer">@confirming.Customer</dd>
+                <dt class="col-sm-3">入金日</dt>
+                <dd class="col-sm-9" data-testid="confirm-received-on">@DisplayFormat.Date(confirming.Request.ReceivedOn)</dd>
+                <dt class="col-sm-3">入金額</dt>
+                <dd class="col-sm-9" data-testid="confirm-received-amount">@DisplayFormat.Yen(confirming.Request.ReceivedAmount)</dd>
+                <dt class="col-sm-3">繰り越しを使う額</dt>
+                <dd class="col-sm-9" data-testid="confirm-carry-forward-used">@DisplayFormat.Yen(confirming.Request.CarryForwardUsed)</dd>
+                <dt class="col-sm-3">差額</dt>
+                <dd class="col-sm-9" data-testid="confirm-difference">@DisplayFormat.Difference(confirming.Request.DifferenceKind, confirming.Request.DifferenceAmount)</dd>
+            </dl>
+            <table class="table table-sm align-middle w-auto">
                 <thead>
                     <tr>
-                        <th>当てる</th>
-                        <th>請求書</th>
-                        <th>請求日</th>
-                        <th>期日</th>
-                        <th class="text-end">請求の金額(税込)</th>
-                        <th class="text-end">消し込んだ額</th>
-                        <th class="text-end">残り</th>
-                        <th class="text-end">当てる額(円)</th>
+                        <th>消し込む請求書</th>
+                        <th class="text-end">当てる額</th>
                     </tr>
                 </thead>
                 <tbody>
-                    @foreach (var line in lines)
+                    @foreach (var application in confirming.Request.Applications)
                     {
-                        <tr @key="line.Invoice.InvoiceId" data-testid="open-invoice">
-                            <td>
-                                <input type="checkbox" class="form-check-input" aria-label="当てる" @bind="line.Apply" />
-                            </td>
-                            <td data-testid="open-invoice-number">@line.Invoice.Number</td>
-                            <td>@DisplayFormat.Date(line.Invoice.IssueDate)</td>
-                            <td>@DisplayFormat.Date(line.Invoice.DueDate)</td>
-                            <td class="text-end">@DisplayFormat.Yen(line.Invoice.TotalAmount)</td>
-                            <td class="text-end">@DisplayFormat.Yen(line.Invoice.AppliedAmount)</td>
-                            <td class="text-end" data-testid="open-amount">@DisplayFormat.Yen(line.Invoice.OpenAmount)</td>
-                            <td>
-                                <input type="number" class="form-control text-end" aria-label="当てる額" min="1" step="1"
-                                       @bind="line.Amount" @bind:event="oninput" disabled="@(!line.Apply)" />
-                            </td>
+                        <tr data-testid="confirm-application">
+                            <td>@confirming.InvoiceNumbers[application.InvoiceId]</td>
+                            <td class="text-end">@DisplayFormat.Yen(application.Amount)</td>
                         </tr>
                     }
                 </tbody>
+                <tfoot>
+                    <tr>
+                        <th>当てる額の合計</th>
+                        <th class="text-end" data-testid="confirm-applied-total">@DisplayFormat.Yen(confirming.Request.Applications.Sum(application => application.Amount))</th>
+                    </tr>
+                </tfoot>
             </table>
-        }
-
-        @if (target.NegativeInvoices.Count > 0)
-        {
-            @* 合計がマイナスの請求書(返品や赤の請求書)には、いまの決まりでは消し込めない(消し込む額は1円以上)。売掛の残高には入るので、
-               得意先がその分を差し引いて払ったときに、差額を手数料や値引きにして、売掛の残高をマイナスにずらさないよう知らせる *@
-            <div class="alert alert-warning" data-testid="negative-invoices">
-                <p class="mb-1">この得意先には、合計がマイナスの請求書(返品や赤の請求書)があります。マイナスの請求書には、いまは消し込めません(売掛の残高には入っています)。</p>
-                <ul class="mb-1">
-                    @foreach (var invoice in target.NegativeInvoices)
-                    {
-                        <li data-testid="negative-invoice">@(invoice.Number)(請求日 @(DisplayFormat.Date(invoice.IssueDate)))@(DisplayFormat.Yen(invoice.OpenAmount))</li>
-                    }
-                </ul>
-                <p class="mb-0">得意先がこの分を差し引いて払ったときは、差額を手数料や値引きにしないでください(売掛の残高が、マイナスにずれます)。代わりに、ほかの請求書に当てる額を、この分だけ減らしてください。</p>
+            <p data-testid="confirm-warning"><strong>登録した入金は、書き換えも取り消しもできません。</strong></p>
+            <div class="d-flex gap-2">
+                <button type="button" class="btn btn-primary" disabled="@busy" @onclick="RegisterAsync">登録する</button>
+                <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="CloseConfirmation">戻る</button>
             </div>
-        }
-
-        @if (target.CarryForwardBalance > 0)
-        {
-            @* 繰り越しの残り(前の入金で多く入った分)があるときだけ、この入金で使える *@
-            <div class="row g-3 mb-3">
-                <div class="col-md-4">
-                    <label for="payment-carry-forward-used" class="form-label">繰り越しを使う額(円)</label>
-                    <input id="payment-carry-forward-used" type="number" class="form-control text-end" min="0" step="1"
-                           @bind="carryForwardUsed" @bind:event="oninput" />
-                    <div class="form-text" data-testid="carry-forward-balance">繰り越しの残り @DisplayFormat.Yen(target.CarryForwardBalance)</div>
-                </div>
-            </div>
-        }
-
-        <dl class="row" data-testid="payment-calculation">
-            <dt class="col-sm-3">当てる額の合計</dt>
-            <dd class="col-sm-9" data-testid="applied-total">@DisplayFormat.Yen(AppliedTotal)</dd>
-            <dt class="col-sm-3">入金額 + 繰り越しを使う額</dt>
-            <dd class="col-sm-9" data-testid="received-total">@DisplayFormat.Yen(ReceivedTotal)</dd>
-            <dt class="col-sm-3">差額</dt>
-            <dd class="col-sm-9">
-                @if (!HasApplications)
-                {
-                    @* 消込の行は1行以上(請求書に当てない入金は、登録すると断られる)。多い分を繰り越すとは出さない *@
-                    <span data-testid="no-applications">消し込む請求書がありません(請求書に当てない入金は、登録できません)。</span>
-                }
-                else if (Difference > 0)
-                {
-                    <span data-testid="difference">足りない分 @DisplayFormat.Yen(Difference)</span>
-                    <fieldset class="mt-1" data-testid="shortfall-kind">
-                        <legend class="fs-6 mb-1">足りない分の記録のしかた(選んでください)</legend>
-                        <div class="form-check form-check-inline">
-                            <input id="shortfall-fee" class="form-check-input" type="radio" name="shortfall-kind"
-                                   checked="@(shortfallKind == PaymentDifferenceKind.Fee)"
-                                   @onchange="() => shortfallKind = PaymentDifferenceKind.Fee" />
-                            <label for="shortfall-fee" class="form-check-label">手数料(振込手数料など)</label>
-                        </div>
-                        <div class="form-check form-check-inline">
-                            <input id="shortfall-discount" class="form-check-input" type="radio" name="shortfall-kind"
-                                   checked="@(shortfallKind == PaymentDifferenceKind.Discount)"
-                                   @onchange="() => shortfallKind = PaymentDifferenceKind.Discount" />
-                            <label for="shortfall-discount" class="form-check-label">値引き</label>
-                        </div>
-                    </fieldset>
-                }
-                else if (Difference < 0)
-                {
-                    <span data-testid="difference">多い分 @DisplayFormat.Yen(-Difference)</span>
-                    <span class="text-secondary small ms-1">繰り越し(次の入金で使えます)として記録します。</span>
-                }
-                else
-                {
-                    <span data-testid="difference">差額なし</span>
-                }
-            </dd>
-        </dl>
+        </div>
     }
-    else if (customerId is not null)
+    else
     {
-        <p>この得意先は、見つかりませんでした。</p>
+        <div class="d-flex gap-2">
+            @* 得意先を選んで、その請求書と最後の入金の連番を読み終わるまでは、押せない(前の得意先や、空の中身で、確かめの1枚を開かない) *@
+            <button type="button" class="btn btn-primary" disabled="@(busy || CustomerLoading || target is null)" @onclick="ConfirmAsync">
+                入金を登録する
+            </button>
+        </div>
     }
-
-    <p class="text-secondary small mt-3">登録した入金は、書き換えも取り消しもできません。得意先・入金日・額と、差額の記録のしかたを確かめてから登録してください。</p>
-    <div class="d-flex gap-2">
-        @* 得意先を選んで、その請求書と最後の入金の連番を読み終わるまでは、押せない(前の得意先や、空の中身で登録しない) *@
-        <button type="button" class="btn btn-primary" disabled="@(busy || CustomerLoading || target is null)" @onclick="RegisterAsync">
-            登録する
-        </button>
-    </div>
 }
 
 <p class="mt-4">
@@ -200,13 +257,29 @@ else
     private string? error;
 
     /// <summary>
-    /// 得意先を選んだあとの読み込み(残りのある請求書・繰り越しの残り・最後の入金の連番)。終わるまでは、登録を押せない。
-    /// 押せなくなる前に送られた押し下げを、サーバーが読み込みの途中に扱ったときは、読み込みが終わるのを待ってから、登録せずに、確かめて押し直すよう知らせる
-    /// (受注の画面は、待ってから送る。入金は書き換えも取り消しもできないので、使う人が見ていない中身では送らない)。
+    /// 確かめの1枚に出している中身(「入金を登録する」を押して、登録できるかの確かめが通ったときの、送る中身)。
+    /// あれば、「入金を登録する」の代わりに、確かめの1枚を出し、入力の欄を、出したまま打てなくする。
+    /// 無ければ(初め・「戻る」を押したあと・登録を断られたあと)、入力の欄を打てて、「入金を登録する」を出す。
+    /// </summary>
+    private Confirmation? confirmation;
+
+    /// <summary>
+    /// 得意先を選んだあとの読み込み(残りのある請求書・繰り越しの残り・最後の入金の連番)。終わるまでは、「入金を登録する」を押せない。
+    /// 押せなくなる前に送られた押し下げを、サーバーが読み込みの途中に扱ったときは、読み込みが終わるのを待ってから、確かめの1枚を開かずに、
+    /// 確かめて押し直すよう知らせる(受注の画面は、待ってから送る。入金は書き換えも取り消しもできないので、使う人が押したときに見ていない中身は、
+    /// 確かめの1枚にも出さない)。
     /// 押せなくなる前に送られた押し下げでも、サーバーが扱ったのが読み込みのあと(読み込みがその場で終わったときを含む)なら、
-    /// ふつうの押し下げと見分けられないので、登録する(この隙間は、閉じていない)。
+    /// ふつうの押し下げと見分けられないので、確かめの1枚を開く。開くだけで、登録はしない
+    /// (登録するのは、使う人が、確かめの1枚に出た中身を見てから「登録する」を押したときだけ)。
     /// </summary>
     private Task customerChange = Task.CompletedTask;
+
+    /// <summary>
+    /// 得意先を選び直した回数。登録できるかを確かめている間に選び直されたかを、確かめの前と後の回数を比べて見分ける
+    /// (元の得意先に選び戻したときも、見分けられる)。読み込み(<see cref="customerChange"/>)が同じものかでは見分けない
+    /// (読み込みがその場で終わると、選び直す前と同じ、終わった Task が返ることがある)。
+    /// </summary>
+    private int customerChangeCount;
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
@@ -244,10 +317,11 @@ else
 
     /// <summary>
     /// 得意先を変えたとき:その得意先の、残りのある請求書と、最後の入金の連番を読み直す。
-    /// 読み終わるまでは、登録を押せない。
+    /// 読み終わるまでは、「入金を登録する」を押せない。
     /// </summary>
     private Task OnCustomerChangedAsync()
     {
+        customerChangeCount++;
         customerChange = ApplyCustomerAsync(customerChange);
         return customerChange;
     }
@@ -270,14 +344,16 @@ else
     }
 
     /// <summary>
-    /// 入金を登録する。得意先を選んだときに読んだ、最後の入金の連番を付けて送る。
-    /// その後にほかの人が同じ得意先の入金を登録していたら、「ぶつかった」が返り、何も登録されない。
-    /// 差額は、画面で出した差額のまま送る(足りなければ選んだ手数料か値引き、多ければ繰り越し)。登録できたら、入金の詳しくへ移る。
-    /// 得意先を選んだあとの読み込みの途中に届いた押し下げでは、登録しない(読み込みのあとの中身を出して、押し直してもらう)。
+    /// 「入金を登録する」:確かめの1枚を開く(まだ登録しない)。
+    /// 送る中身を、入力の欄のいまの値から、ここで1回だけ組み立て、その中身で登録できるかを、サーバーで確かめてから開く
+    /// (登録できない中身を、確かめの1枚に出さない。決まりは、登録と同じ所で確かめ、画面に写しを作らない)。
+    /// 断られたら、理由を出すだけにする(確かめの1枚は開かない。打った中身は残る)。
+    /// 得意先を選んだあとの読み込みの途中に扱った押し下げと、確かめている間に得意先が選び直された押し下げでは、開かない
+    /// (読み込みのあとの中身を、入力の欄に出して、押し直してもらう)。
     /// </summary>
-    private async Task RegisterAsync()
+    private async Task ConfirmAsync()
     {
-        if (busy)
+        if (busy || confirmation is not null)
         {
             return;
         }
@@ -286,46 +362,111 @@ else
         error = null;
         try
         {
-            // 押し下げを扱う時点で、まだ得意先の読み込みの途中なら(得意先を選び直してすぐ押し、ボタンが押せなくなる前に送られた押し下げなど)、読み込みが終わるのを待つが、送らない。
+            // 押し下げを扱う時点で、まだ得意先の読み込みの途中なら(得意先を選び直してすぐ押し、ボタンが押せなくなる前に送られた押し下げなど)、読み込みが終わるのを待つが、確かめの1枚は開かない。
             // 読み込むと、選んだ得意先の請求書に残りの全部を当てる形と、それで決まる差額(多ければ繰り越し)に入れ替わる。
-            // 入金は書き換えも取り消しもできないので、使う人がまだ見ていない、その中身では登録しない。
-            // 待つのは、読み込んだ中身が画面に出てから知らせるため(待つ間に選び直されたら、それも待つ)
+            // 使う人が押したときに見ていたのは、その中身ではないので、その中身の確かめの1枚は出さない(入力の欄で確かめて、押し直してもらう)
             if (CustomerLoading)
             {
-                while (CustomerLoading)
-                {
-                    await customerChange;
-                }
-
-                error = "得意先の請求書を読み込んでいる途中だったので、登録していません。当てる請求書と額・差額を確かめてから、もう一度「登録する」を押してください。";
+                await NotifyPressedDuringCustomerChangeAsync();
                 return;
             }
 
-            var difference = Difference;
-            PaymentDifferenceKind? differenceKind = difference switch
-            {
-                > 0 => shortfallKind,
-                < 0 => PaymentDifferenceKind.CarryForward,
-                _ => null,
-            };
-            var request = new CustomerPaymentRequest(
-                customerId ?? Guid.Empty,
-                target?.LastSequence ?? 0,
-                receivedOn ?? default,
-                receivedAmount ?? 0m,
-                CarryForwardUsedAmount,
-                differenceKind,
-                Math.Abs(difference),
-                lines.Where(line => line.Apply)
-                    .Select(line => new PaymentApplicationInput(line.Invoice.InvoiceId, line.Amount ?? 0m))
-                    .ToList());
+            // 送る中身は、押し下げを扱った、このときの入力の欄の値で決める(下の確かめを待つ間に、欄が打ち直されても、変えない)
+            var pending = BuildConfirmation();
+            var customerChangesBeforeCheck = customerChangeCount;
+            var check = await Payments.CheckAsync(pending.Request, (await AuthenticationState).User.ToActor());
 
+            // 確かめている間に、得意先が選び直されていたら、開かない(読み込みの途中の押し下げと同じ扱い)。
+            // 選び直すと、入力の欄は、選び直した得意先の中身に入れ替わる(元の得意先に戻していても、読み直して、はじめの形に戻る)
+            if (customerChangeCount != customerChangesBeforeCheck)
+            {
+                await NotifyPressedDuringCustomerChangeAsync();
+                return;
+            }
+
+            if (check.IsFailure)
+            {
+                // 登録できない中身(消し込む請求書が無い・足りない分の記録のしかたを選んでいない・ほかの人とぶつかった、など)は、
+                // 理由を出すだけにする。打った中身は消さず、自動では読み直さない(読み直すかどうかは、使う人が決める)
+                error = check.Error.Message;
+                return;
+            }
+
+            confirmation = pending;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    /// <summary>
+    /// 得意先の読み込みが終わるのを待ってから、登録していないことと、確かめて押し直すことを知らせる。
+    /// 待つのは、読み込んだ中身が画面に出てから知らせるため(待つ間に選び直されたら、それも待つ)。
+    /// </summary>
+    private async Task NotifyPressedDuringCustomerChangeAsync()
+    {
+        while (CustomerLoading)
+        {
+            await customerChange;
+        }
+
+        error = "得意先の請求書を読み込んでいる途中だったので、登録していません。当てる請求書と額・差額を確かめてから、もう一度「入金を登録する」を押してください。";
+    }
+
+    /// <summary>
+    /// 入力の欄のいまの値から、送る中身と、確かめの1枚に出す名前を組み立てる。
+    /// 得意先を選んだときに読んだ、最後の入金の連番を付ける(その後にほかの人が同じ得意先の入金を登録していたら、「ぶつかった」が返り、何も登録されない)。
+    /// 差額は、画面で出した差額のまま(足りなければ選んだ手数料か値引き、多ければ繰り越し)。
+    /// </summary>
+    private Confirmation BuildConfirmation()
+    {
+        var difference = Difference;
+        PaymentDifferenceKind? differenceKind = difference switch
+        {
+            > 0 => shortfallKind,
+            < 0 => PaymentDifferenceKind.CarryForward,
+            _ => null,
+        };
+        var applied = lines.Where(line => line.Apply).ToList();
+        var request = new CustomerPaymentRequest(
+            customerId ?? Guid.Empty,
+            target?.LastSequence ?? 0,
+            receivedOn ?? default,
+            receivedAmount ?? 0m,
+            CarryForwardUsedAmount,
+            differenceKind,
+            Math.Abs(difference),
+            applied.Select(line => new PaymentApplicationInput(line.Invoice.InvoiceId, line.Amount ?? 0m)).ToList());
+        return new Confirmation(
+            request,
+            target is null ? "" : $"{target.CustomerCode} {target.CustomerName}",
+            applied.ToDictionary(line => line.Invoice.InvoiceId, line => line.Invoice.Number));
+    }
+
+    /// <summary>
+    /// 確かめの1枚の「登録する」:出している中身を、そのまま送る(入力の欄から組み立て直さない。見せた中身と、送る中身を、同じものにする)。
+    /// 登録できたら、入金の詳しくへ移る。断られたら(確かめの1枚を出している間に、ほかの人が同じ得意先の入金を登録して、ぶつかったときも)、
+    /// 何も登録されないので、確かめの1枚を閉じて、入力の欄に戻し、理由を出す。
+    /// </summary>
+    private async Task RegisterAsync()
+    {
+        if (busy || confirmation is not { } confirmed)
+        {
+            return;
+        }
+
+        busy = true;
+        error = null;
+        try
+        {
             // だれが登録したかを、監査の記録に残す
-            var result = await Payments.RegisterAsync(request, (await AuthenticationState).User.ToActor());
+            var result = await Payments.RegisterAsync(confirmed.Request, (await AuthenticationState).User.ToActor());
             if (result.IsFailure)
             {
-                // 失敗したとき(ほかの人とぶつかったときも)は、理由を出すだけにする。
+                // 失敗したとき(ほかの人とぶつかったときも)は、入力の欄に戻して、理由を出すだけにする。
                 // 打った中身は消さず、自動では読み直さない(読み直すかどうかは、使う人が決める)
+                confirmation = null;
                 error = result.Error.Message;
                 return;
             }
@@ -337,6 +478,29 @@ else
             busy = false;
         }
     }
+
+    /// <summary>確かめの1枚の「戻る」:何も登録せずに、入力の欄に戻る(打った中身は、そのまま残っている)。</summary>
+    private void CloseConfirmation()
+    {
+        // 「登録する」を送っている途中は、戻らない(送ったものは、取り消せない。結果が出てから、入力の欄か、入金の詳しくに移る)
+        if (busy)
+        {
+            return;
+        }
+
+        confirmation = null;
+    }
+
+    /// <summary>
+    /// 確かめの1枚の中身。Request は、送る中身(「登録する」で、これを、そのまま送る)。確かめの1枚に出す値は、どれも Request から作る。
+    /// Request に無い名前(得意先のコードと名前・請求書の番号)だけは、組み立てたときに、画面が読んでいた得意先と請求書から写しておく
+    /// (開いたあとに、入力の欄や、画面が読んでいる得意先が変わっても、出している中身は変わらない)。
+    /// </summary>
+    /// <param name="Request">送る中身。</param>
+    /// <param name="Customer">得意先(コードと名前)。</param>
+    /// <param name="InvoiceNumbers">消し込む請求書の番号(請求書の Id ごと)。</param>
+    private sealed record Confirmation(
+        CustomerPaymentRequest Request, string Customer, IReadOnlyDictionary<Guid, string> InvoiceNumbers);
 
     private sealed class LineInput(OpenInvoice invoice)
     {

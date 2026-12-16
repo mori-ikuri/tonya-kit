@@ -12,6 +12,8 @@ namespace TonyaKit.Scenario.Tests;
 /// 得意先Cの請求書は、S07 も出す(筋書きの順しだいで、残りのある請求書として残っている)。入金の登録の画面は、はじめから、
 /// 残りのある請求書の全部に、残りの全部を当てる形で出るので、その全部に、手数料を差し引いた入金を消し込む
 /// (売掛が0になることを、筋書きの順に頼らずに確かめるため)。
+/// 「入金を登録する」を押すと、登録する中身を確かめる1枚が出るので、中身を確かめてから「登録する」を押す
+/// (登録した入金は、書き換えも取り消しもできないため)。
 /// </summary>
 [Collection(ScenarioCollection.Name)]
 public sealed partial class S13Tests(ScenarioFixture fixture)
@@ -21,7 +23,7 @@ public sealed partial class S13Tests(ScenarioFixture fixture)
     /// <summary>振込手数料(入金で差し引かれていた額)。</summary>
     private const decimal TransferFee = 660m;
 
-    [Fact(DisplayName = "S13 振込手数料が差し引かれた入金を、得意先C(都度請求)の請求書に消し込める。差額が手数料として記録され、入金の画面の売掛の残高が0になり、請求書の画面に入金と残り0が出る")]
+    [Fact(DisplayName = "S13 振込手数料が差し引かれた入金を、得意先C(都度請求)の請求書に消し込める。「入金を登録する」を押すと、登録する中身を確かめる1枚が出て、「登録する」で登録する。差額が手数料として記録され、入金の画面の売掛の残高が0になり、請求書の画面に入金と残り0が出る")]
     public Task Payment_net_of_the_transfer_fee_settles_the_receivable() => fixture.RunAsync("S13", async page =>
     {
         // 1/21(木):得意先Cに、さば水煮缶(8%)とトイレットペーパー(10%)を出荷して、都度請求の請求書を出す
@@ -74,11 +76,32 @@ public sealed partial class S13Tests(ScenarioFixture fixture)
         await page.GetByTestId("difference").Filter(new() { HasText = "足りない分 660円" }).WaitForAsync();
         Assert.Equal(PageExtensions.Yen(receivedAmount), await page.GetByTestId("received-total").InnerTextAsync());
 
-        // 足りない分を、手数料として記録する
+        // 足りない分を、手数料として記録する。「入金を登録する」を押すと、登録する中身を確かめる1枚が出る(まだ登録していない)
         await page.GetByLabel("手数料").CheckAsync();
-        await page.GetByRole(AriaRole.Button, new() { Name = "登録する" }).ClickAsync();
+        var openNumbers = await page.GetByTestId("open-invoice-number").AllInnerTextsAsync();
+        await page.GetByRole(AriaRole.Button, new() { Name = "入金を登録する", Exact = true }).ClickAsync();
 
-        // 登録すると、入金の詳しくへ移る。番号は CP、差額は手数料 660円
+        // 確かめの1枚:得意先・入金日・入金額・繰り越しを使う額・差額と、消し込む請求書(残りのある請求書の全部に、残りの全部)・
+        // 当てる額の合計と、「登録した入金は、書き換えも取り消しもできません。」が出る。場所は、入金の登録のまま
+        var confirmation = page.GetByTestId("payment-confirmation");
+        await confirmation.WaitForAsync();
+        Assert.EndsWith("/payments/new", page.Url);
+        Assert.Equal(Customer, await confirmation.GetByTestId("confirm-customer").InnerTextAsync());
+        Assert.Equal("2027/01/27", await confirmation.GetByTestId("confirm-received-on").InnerTextAsync());
+        Assert.Equal(PageExtensions.Yen(receivedAmount), await confirmation.GetByTestId("confirm-received-amount").InnerTextAsync());
+        Assert.Equal("0円", await confirmation.GetByTestId("confirm-carry-forward-used").InnerTextAsync());
+        Assert.Equal("手数料 660円", await confirmation.GetByTestId("confirm-difference").InnerTextAsync());
+        var confirmedApplications =
+            (await confirmation.GetByTestId("confirm-application").AllInnerTextsAsync()).Select(Normalize).ToList();
+        Assert.Equal(openNumbers.Zip(openAmounts, (number, amount) => $"{number} {PageExtensions.Yen(amount)}"), confirmedApplications);
+        Assert.Contains($"{invoiceNumber} 9,514円", confirmedApplications);
+        Assert.Equal(PageExtensions.Yen(appliedTotal), await confirmation.GetByTestId("confirm-applied-total").InnerTextAsync());
+        Assert.Equal(
+            "登録した入金は、書き換えも取り消しもできません。",
+            await confirmation.GetByTestId("confirm-warning").InnerTextAsync());
+
+        // 中身を確かめて「登録する」を押すと、登録して、入金の詳しくへ移る。番号は CP、差額は手数料 660円
+        await confirmation.GetByRole(AriaRole.Button, new() { Name = "登録する", Exact = true }).ClickAsync();
         await page.WaitForURLAsync(PaymentUrl());
         var paymentNumber = await page.GetByTestId("payment-number").InnerTextAsync();
         Assert.Matches(@"^CP-2701-\d{4}$", paymentNumber);

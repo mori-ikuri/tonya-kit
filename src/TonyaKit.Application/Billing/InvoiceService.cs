@@ -15,6 +15,11 @@ namespace TonyaKit.Application.Billing;
 /// 発行と取り消しは、監査の記録といっしょに行う。
 /// 発行した請求書の写し(描き出したファイル)は、発行と同じ作業のまとまりで、書類の保存(種類は請求書)に入れる。
 /// 入金を消し込んだ請求書は、取り消しも出し直しもできない(<see cref="BillingErrors.InvoiceHasPayments"/>)。
+/// 取り消しと出し直しは、得意先の売掛の版を進める(同じ得意先の入金の登録と重なったら、あとから保存したほうが「ぶつかった」になる。
+/// 版は得意先ごとなので、同じ得意先なら、別の請求書の取り消し・出し直しどうしが重なったときも、あとから保存したほうが「ぶつかった」になる)。
+/// 発行(締め・都度)は進めない:新しい請求書を足すだけで、いまある請求書の状態も残りも変えない。入金の登録の判断
+/// (最後の連番・繰り越しの残り・消し込む請求書の残り)は、発行が足す請求書に左右されず、発行は、入金の表を読まない。
+/// 入金の登録の決まりが、得意先の請求の合計(発行で変わる数)を使うようになったら、発行でも版を進める。
 /// </summary>
 public sealed class InvoiceService(
     IUnitOfWorkFactory unitOfWorkFactory,
@@ -146,7 +151,7 @@ public sealed class InvoiceService(
     /// <summary>
     /// 請求書を取り消す。中身と番号は残る。入れていた売上は、まだ請求していない売上に戻る(次に出す請求書に入る)。
     /// 画面で読み出したあとに、ほかの人が取り消していたら、何も変えずに「ぶつかった」を返す。
-    /// 入金を消し込んだ請求書は、取り消せない。
+    /// 入金を消し込んだ請求書は、取り消せない。同じ得意先の入金の登録と、同じ時に重なったら、あとから保存したほうが「ぶつかった」になる。
     /// </summary>
     public async Task<Result<InvoiceCancelled>> CancelAsync(
         InvoiceCancelRequest request, Actor actor, CancellationToken cancellationToken = default)
@@ -169,7 +174,7 @@ public sealed class InvoiceService(
         }
 
         var now = clock.GetUtcNow();
-        var cancelled = Cancel(unitOfWork, actor, now, invoice);
+        var cancelled = await CancelInvoiceAsync(unitOfWork, actor, now, invoice, cancellationToken);
         if (cancelled.IsFailure)
         {
             return cancelled.Error;
@@ -189,7 +194,8 @@ public sealed class InvoiceService(
     /// 出し直した請求書は、前の請求書を指し、締め請求なら同じ締めの日までの、都度請求なら同じ売上の、いまの中身で出す。
     /// 画面で読み出したあとに、ほかの人が取り消していたら、何も変えずに「ぶつかった」を返す。
     /// 確かめの欄で見ていた売上と、いまの売上が違っても(確かめを開いたあとに、その期間の売上が立った)、「ぶつかった」を返す。
-    /// 入金を消し込んだ請求書は、出し直せない(取り消せないため)。
+    /// 入金を消し込んだ請求書は、出し直せない(取り消せないため)。同じ得意先の入金の登録と、同じ時に重なったら、
+    /// あとから保存したほうが「ぶつかった」になる(出し直しが「ぶつかった」ときは、請求書の番号も進まない)。
     /// </summary>
     public async Task<Result<InvoiceReissued>> ReissueAsync(
         InvoiceReissueRequest request, Actor actor, CancellationToken cancellationToken = default)
@@ -251,7 +257,7 @@ public sealed class InvoiceService(
         }
 
         var now = clock.GetUtcNow();
-        var cancelled = Cancel(unitOfWork, actor, now, previous);
+        var cancelled = await CancelInvoiceAsync(unitOfWork, actor, now, previous, cancellationToken);
         if (cancelled.IsFailure)
         {
             return cancelled.Error;
@@ -308,8 +314,9 @@ public sealed class InvoiceService(
     /// <summary>
     /// 入金を消し込んだ請求書は、取り消せない(取り消すと、入金が、取り消した請求書に当たったまま残る。仮決め)。
     /// 取り消した請求書は、ここでは見ない(取り消しの決まりが「もう取り消してある」を返す)。
-    /// 同じ時に、入金の登録が、この請求書に消し込んでいたら、ここでは見えない(REPEATABLE READ では防げない重なり)。
-    /// そのときも、取り消した請求書への消込の額は、繰り越しの残りに入るので、売掛の数は崩れない(<see cref="ReceivableRule"/>)。
+    /// 同じ時に、入金の登録が、この請求書に消し込んでいたら、ここでは見えない(読み出しは、はじめに読んだ時点の中身)。
+    /// その重なりは、取り消しも入金の登録も、得意先の売掛の版を進めることで防ぐ(<see cref="CancelInvoiceAsync"/>。
+    /// あとから保存したほうが「ぶつかった」になり、取り消した請求書に、消込は残らない)。
     /// </summary>
     private static async Task<Result> EnsureNoPaymentsAsync(IUnitOfWork unitOfWork, Invoice invoice, CancellationToken cancellationToken)
     {
@@ -407,8 +414,14 @@ public sealed class InvoiceService(
         return invoice;
     }
 
-    /// <summary>請求書を取り消し、監査の記録を足す(保存は呼ぶ側)。</summary>
-    private static Result Cancel(IUnitOfWork unitOfWork, Actor actor, DateTimeOffset now, Invoice invoice)
+    /// <summary>
+    /// 請求書を取り消し、監査の記録を足し、得意先の売掛の版を進める(保存は呼ぶ側)。取り消しも出し直しも、ここを通る
+    /// (出し直しは、取り消しと発行を1つの作業のまとまりで行うので、版を進めるのは、ここでの1回だけ)。
+    /// 版を進めるので、同じ得意先の入金の登録が、同じ時に走っていたら、あとから保存したほうが「ぶつかった」になる
+    /// (「消込は無い」と読んだあとに消し込まれた請求書を、取り消さない)。
+    /// </summary>
+    private static async Task<Result> CancelInvoiceAsync(
+        IUnitOfWork unitOfWork, Actor actor, DateTimeOffset now, Invoice invoice, CancellationToken cancellationToken)
     {
         var before = InvoiceSnapshot.Of(invoice);
         var cancelled = invoice.Cancel(now);
@@ -418,6 +431,7 @@ public sealed class InvoiceService(
         }
 
         unitOfWork.AuditLogs.Record(actor, now, TargetOf(invoice), AuditAction.Cancel, before, InvoiceSnapshot.Of(invoice));
+        await unitOfWork.CustomerPayments.AdvanceReceivableVersionAsync(invoice.CustomerId, cancellationToken);
         return Result.Success();
     }
 

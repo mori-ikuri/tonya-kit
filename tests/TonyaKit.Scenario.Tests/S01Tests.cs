@@ -162,6 +162,7 @@ public sealed partial class S01Tests(ScenarioFixture fixture)
             $"{fixture.OfficeUrl}/{await version.GetByTestId("open-file").GetAttributeAsync("href")}");
         Assert.Equal(200, stored.Status);
         Assert.Equal("application/pdf", stored.Headers["content-type"]);
+        Assert.Equal("frame-ancestors 'self'", stored.Headers["content-security-policy"]);
         Assert.Equal(pdfSha256, Convert.ToHexStringLower(SHA256.HashData(await stored.BodyAsync())));
 
         // 同じ注文書を、もう一度(PNG で)取り込むと、2行目の候補は、確定で覚えた呼び名の表から「P0002 麦茶 2L」になる。

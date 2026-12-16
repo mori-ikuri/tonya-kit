@@ -302,6 +302,24 @@ internal sealed class EfUnitOfWork
             .AnyAsync(application => application.InvoiceId == invoiceId, cancellationToken);
     }
 
+    // 売掛の版の行を、追跡したまま読んで進める(請求書の番号の行と同じ形。保存で、行を書く)。
+    // まだ無ければ、作って足す(保存で INSERT)。FindAsync は、この作業のまとまりで足したばかりの行も返すので、2度呼ばれても行は1つ。
+    // 同じ得意先で、ほかの作業のまとまりも進めて先に保存していたら、保存のときにDBが断る
+    // (行があれば、同じ行の書き換えどうし。まだ無ければ、主キーの重なり。どちらも SaveChangesAsync が「ぶつかった」にする)。
+    // 生の文で先に書かない(保存の前に断られると、SaveChangesAsync の読み替えを通らない)
+    async Task ICustomerPaymentRepository.AdvanceReceivableVersionAsync(Guid customerId, CancellationToken cancellationToken)
+    {
+        await BeginIfNotStartedAsync(cancellationToken);
+        var version = await db.ReceivableVersions.FindAsync([customerId], cancellationToken);
+        if (version is null)
+        {
+            version = ReceivableVersion.StartFor(customerId);
+            db.ReceivableVersions.Add(version);
+        }
+
+        version.Advance();
+    }
+
     void ICustomerPaymentRepository.Add(CustomerPayment payment) => db.CustomerPayments.Add(payment);
 
     // 会社の設定は1件だけ持つ(MasterDataQueries と同じ選び方にする)
@@ -515,6 +533,13 @@ internal sealed class EfUnitOfWork
             // 同じ得意先の同じ書き方を、ほかの人が先に呼び名の表に覚えていた(別の注文書の確定。得意先ごとに、同じ書き方は1つだけ)
             return ApplicationErrors.Conflict;
         }
+        catch (DbUpdateException exception)
+            when (IsUniqueViolationOf(exception, ReceivableVersionConfiguration.PrimaryKeyName))
+        {
+            // 同じ得意先の売掛の版の行を、ほかの人が先に作っていた(その得意先で、入金の登録か、請求書の取り消し・出し直しが、
+            // はじめて、同じ時に走った。行がもうあるときの重なりは、下の「同時に変えられた」になる)
+            return ApplicationErrors.Conflict;
+        }
         catch (Exception exception) when (IsConcurrencyFailure(exception))
         {
             // 読み出したあとに、ほかの人が同じ行を変えて、先に保存していた。
@@ -563,7 +588,7 @@ internal sealed class EfUnitOfWork
         return false;
     }
 
-    /// <summary>保存が、決めた名前の一意の索引に断られたか。</summary>
+    /// <summary>保存が、決めた名前の一意の索引(か主キー)に断られたか。</summary>
     private static bool IsUniqueViolationOf(DbUpdateException exception, string indexName) =>
         exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } postgres
         && postgres.ConstraintName == indexName;

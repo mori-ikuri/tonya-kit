@@ -12,8 +12,10 @@ public static class ReceivableRule
 
     /// <summary>
     /// 繰り越しの残り(得意先ごと)= 繰り越し(差額の種類が繰り越し)の額の合計 − 繰り越しを使った額の合計 + 取り消した請求書への消込の合計。
-    /// 消込のある請求書は取り消せないが、取り消しと入金の登録が同時に走ると、取り消した請求書に消込が残ることがある
-    /// (REPEATABLE READ では防げない重なり)。その消込の額は、売掛から消えないように、繰り越しの残りに入れる(次の入金で使える)。
+    /// 消込のある請求書は取り消せず、取り消し・出し直しと入金の登録が同じ時に重なっても、あとから保存したほうが「ぶつかった」に
+    /// なるので(得意先の売掛の版。<see cref="ReceivableVersion"/>)、いまは、取り消した請求書に消込は残らない。
+    /// 3つめの項は、その守りを入れる前に、重なって残った消込のためのもの。その額が、売掛から消えないように、
+    /// 繰り越しの残りに入れる(次の入金で使える)。
     /// </summary>
     public static decimal CarryForwardBalance(decimal carriedForward, decimal carryForwardUsed, decimal appliedToCancelledInvoices) =>
         carriedForward - carryForwardUsed + appliedToCancelledInvoices;

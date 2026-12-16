@@ -66,8 +66,13 @@ public sealed record OrderIntakeConfirmation(
 /// <summary>
 /// 確定する明細の1行。DraftLineNumber は、下書きのどの行から来たか(手で足した行は null)。
 /// 数量は、Unit で選んだ単位(バラかケース)の数。
+/// CandidateProductId は、画面が、その行に見せていた商品の候補(確定する得意先で出したもの。
+/// <see cref="OrderIntakeService.ListCandidateLinesAsync"/>。下書きの得意先のままなら、下書きの候補)。
+/// 候補が無かった行と、手で足した行は null。確定は、これを、確定する得意先でいま出した候補と比べ、
+/// 違えば(画面が候補を出したあとに、呼び名の表が変わっていたら)、何も変えずに「ぶつかった」を返す。
 /// </summary>
-public sealed record OrderIntakeConfirmationLine(int? DraftLineNumber, Guid ProductId, int Quantity, QuantityUnit Unit);
+public sealed record OrderIntakeConfirmationLine(
+    int? DraftLineNumber, Guid ProductId, int Quantity, QuantityUnit Unit, Guid? CandidateProductId);
 
 /// <summary>確定が通ったあとに返すもの:作った受注(Id と番号)・原本を入れた保存した書類・直した所。</summary>
 public sealed record OrderIntakeConfirmed(

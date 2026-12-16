@@ -20,7 +20,8 @@ internal sealed class SalesOrderWriter(IMasterDataQueries masterData, IDocumentN
     /// confirmedBy があれば、続けて確定し、使える在庫の範囲で引き当て、引き当てた分から出荷待ちの出荷を用意し、
     /// その人の操作として監査の記録を足す。
     /// すでにある下書きが、画面を開いたときの版(draft.Version)から変わっていたら、何も変えずに「ぶつかった」を返す。
-    /// 業務の決まりに反していれば、失敗を返す(番号を採る前に確かめられるものは、先に確かめる)。
+    /// 業務の決まりに反していれば、失敗を返す(番号を採る前に確かめられるものは、先に確かめる。
+    /// 金額の上限(<see cref="SalesOrder.MaxAmount"/>)も、番号を採る前に、会社の設定の端数処理で確かめる)。
     /// </summary>
     /// <param name="unitOfWork">呼ぶ側の作業のまとまり。保存はしない。</param>
     /// <param name="draft">画面の中身。</param>
@@ -109,7 +110,7 @@ internal sealed class SalesOrderWriter(IMasterDataQueries masterData, IDocumentN
 
         var today = JapanCalendar.DateOf(now);
 
-        // 番号を採る前に、明細と希望の納期を確かめる(入力のまちがいで、番号を無駄に進めないため)
+        // 番号を採る前に、明細と希望の納期と金額の上限を確かめる(入力のまちがいで、番号を無駄に進めないため)
         var validated = SalesOrder.ValidateLines(lines.Value);
         if (validated.IsFailure)
         {
@@ -126,6 +127,17 @@ internal sealed class SalesOrderWriter(IMasterDataQueries masterData, IDocumentN
         if (datesChecked.IsFailure)
         {
             return datesChecked.Error;
+        }
+
+        // 番号を採る前に、金額の上限も確かめる(けた外れの数量や単価で、番号を無駄に進めないため)。
+        // 端数処理は、売上や、注文書の取り込みの原本の金額と同じく、この作業のまとまりで読んだ会社の設定のもの。
+        // 取り込みの確定は、このあと同じ作業のまとまりで、同じ式・同じ端数処理で原本の金額を出すので、
+        // ここを通った受注は、番号を採ったあとに、保存した書類の金額の上限で断られない
+        var settings = await unitOfWork.CompanySettings.FindAsync(cancellationToken);
+        var amountsChecked = SalesOrder.ValidateAmounts(lines.Value, settings?.RoundingMode ?? RoundingMode.Floor);
+        if (amountsChecked.IsFailure)
+        {
+            return amountsChecked.Error;
         }
 
         SalesOrder order;

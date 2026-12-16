@@ -276,6 +276,7 @@ public sealed class S18Tests(ScenarioFixture fixture)
                 $"{fixture.OfficeUrl}/{await version.GetByTestId("open-file").GetAttributeAsync("href")}");
             Assert.Equal(200, opened.Status);
             Assert.Equal(contentType, opened.Headers["content-type"]);
+            Assert.Equal("frame-ancestors 'self'", opened.Headers["content-security-policy"]);
             var body = await opened.BodyAsync();
             Assert.Equal(content, body);
             Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(body)), await version.GetByTestId("version-sha256").InnerTextAsync());

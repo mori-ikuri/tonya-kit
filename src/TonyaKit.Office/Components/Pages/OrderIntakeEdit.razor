@@ -210,8 +210,14 @@ else
                 <p class="text-secondary small">
                     出どころは、商品の候補をどこから出したか(読み取り役:読み取り役の候補。呼び名の表:前に人が直して確定したときに覚えた対応。
                     手で足した:この画面で足した行)。商品を直して確定すると、その得意先の書き方と商品の対応を、呼び名の表に覚えます。
+                    得意先を選び直すと、まだ直していない行の商品の候補を、選び直した得意先の呼び名の表(表に無ければ、読み取り役の候補)で出し直します。
                     単価は、バラ1つの値段(税抜)です。得意先ごとの単価があればそれ、なければ商品の標準の単価で、受注に入ります(この画面では直せません)。
                 </p>
+                @* 得意先を選び直して、商品の候補を出し直したときの一言(確定や失敗の知らせとは別の欄。画面を読み込み直すと消える) *@
+                @if (candidateNotice is not null)
+                {
+                    <div class="alert alert-warning" role="status" data-testid="candidate-notice">@candidateNotice</div>
+                }
                 @* 明細は、1行ずつの枠で出す(原本の横の、狭い欄でも崩れないように) *@
                 @foreach (var line in lines)
                 {
@@ -229,7 +235,7 @@ else
                         <div class="row g-2 align-items-end">
                             <div class="col-sm-5">
                                 <div class="small text-secondary">商品</div>
-                                <select class="form-select" aria-label="商品" @bind="line.ProductId">
+                                <select class="form-select" aria-label="商品" @bind="line.ProductId" @bind:after="() => OnProductChanged(line)">
                                     <option value="">(選んでください)</option>
                                     @foreach (var option in products)
                                     {
@@ -272,7 +278,7 @@ else
                     確定すると、取り込みは書き換えられません(受注を取り消すときは、受注の画面から取り消します)。
                     得意先・納品先・日付・明細を、原本と見比べてから確定してください。
                 </p>
-                @* 得意先を選び直したあとの読み込み(納品先と単価)が終わるまでは、押せない *@
+                @* 得意先を選び直したあとの読み込み(納品先・単価・商品の候補)が終わるまでは、押せない *@
                 <button type="button" class="btn btn-primary" disabled="@(busy || CustomerLoading)" data-testid="confirm" @onclick="ConfirmAsync">
                     確定する
                 </button>
@@ -288,6 +294,10 @@ else
 @code {
     /// <summary>手で足した行の出どころ(下書きに無い行)。</summary>
     private const string AddedSource = "手で足した";
+
+    /// <summary>得意先を選び直して、まだ直していない行の商品の候補を出し直したときの一言。</summary>
+    private const string CandidatesRederived =
+        "得意先を選び直したので、まだ直していない行の商品の候補を、この得意先の呼び名の表で出し直しました。原本と見比べて、明細を見直してください。";
 
     private IReadOnlyList<CustomerOption> customers = [];
     private IReadOnlyList<ProductOption> products = [];
@@ -306,8 +316,11 @@ else
     private string? notice;
     private string? error;
 
+    /// <summary>商品の候補を出し直したときの一言(出し直していなければ null)。確定や失敗の知らせ(notice・error)とは別に持つ。</summary>
+    private string? candidateNotice;
+
     /// <summary>
-    /// 得意先を選び直したあとの読み込み(納品先と単価)。終わるまでは、確定を押せない。
+    /// 得意先を選び直したあとの読み込み(納品先・単価・商品の候補)。終わるまでは、確定を押せない。
     /// 押せなくなる前に送られた押し下げを、サーバーが読み込みの途中に扱ったときは、読み込みが終わるのを待ってから、確定せずに、確かめて押し直すよう知らせる
     /// (受注の画面は、待ってから送る。取り込みの確定は、受注を作って確定し、原本を保存した書類にするので、
     /// 取り消しの手間が大きい。入金の登録の画面と同じく、使う人がまだ見ていない中身では確定しない)。
@@ -353,9 +366,11 @@ else
 
     /// <summary>
     /// 取り込みを読む。まだ確定していなければ、下書きを欄に入れる(得意先は候補、納品先は、その得意先の納品先が1つだけなら、それ)。
+    /// 商品の候補は、下書きのもの(下書きの得意先で出したもの)。ここでは出し直さない。
     /// </summary>
     private async Task LoadAsync()
     {
+        candidateNotice = null;
         detail = await Intakes.FindAsync(Id);
         if (detail is not { Status: OrderDocumentIntakeStatus.Read })
         {
@@ -370,8 +385,8 @@ else
         {
             DraftLineNumber = line.LineNumber,
             WrittenName = line.WrittenName,
-            DraftSource = line.ProductSource,
-            HasCandidate = line.Product is not null,
+            CandidateProductId = line.Product?.Id,
+            CandidateSource = line.ProductSource,
             ProductId = line.Product?.Id,
             Unit = line.Unit,
             Quantity = line.Quantity,
@@ -397,7 +412,8 @@ else
     }
 
     /// <summary>
-    /// 得意先を選び直したとき:納品先を選び直し(1つだけなら、それを選ぶ)、単価を、その得意先のものにする。
+    /// 得意先を選び直したとき:納品先を選び直し(1つだけなら、それを選ぶ)、単価を、その得意先のものにし、
+    /// まだ直していない下書きの行の商品の候補を、その得意先の呼び名の表(表に無ければ、読み取り役の候補)で出し直す。
     /// 読み終わるまでは、確定を押せない。
     /// </summary>
     private Task OnCustomerChangedAsync()
@@ -410,9 +426,56 @@ else
     {
         // 続けて選び直したときは、前の読み込みが終わってから読む(読み終わる順が入れ替わって、前の得意先の納品先で終わらないように)
         await previous;
+
+        // 納品先(はじめに読む)→ 単価 → 商品の候補の順に読む。候補は、納品先と単価を読んだのと同じ得意先(読み始めたときに選ばれていたもの)で出す
+        var selected = customerId;
         await LoadCustomerOptionsAsync();
+        var candidates = await LoadCandidateLinesAsync(selected);
+
+        // 全部読み終わってから、待ちをはさまずに、納品先と明細に入れる(納品先・単価・商品の候補が、同じ描き直しで出る)
         shipToId = shipTos.Count == 1 ? shipTos[0].Id : null;
+        ApplyCandidates(candidates);
     }
+
+    /// <summary>
+    /// その得意先で出した、下書きの明細の候補を読む(確定が、覚えるかどうかを比べる相手と同じもの)。
+    /// 得意先を選んでいないか、下書きの行が1つも残っていなければ、読まない(null)。
+    /// </summary>
+    private async Task<IReadOnlyList<IntakeDraftLine>?> LoadCandidateLinesAsync(Guid? selected) =>
+        selected is { } id && detail is not null && lines.Any(line => line.DraftLineNumber is not null)
+            ? await Intakes.ListCandidateLinesAsync(detail.Id, id)
+            : null;
+
+    /// <summary>
+    /// 出し直した候補を、下書きの行に入れる。人がまだ商品を選び直していない行だけ、商品を、出し直した候補に入れ替える
+    /// (候補が無ければ、商品は空になる)。人が商品を選び直した行と、手で足した行の商品は、上書きしない。単位と数量は、どの行も触らない。
+    /// 出どころの表示(と、確定で送る候補)は、下書きの行ぜんぶを、出し直した候補に合わせる(人が直した行も。確定が比べる相手と、同じものを見せる)。
+    /// 出し直した行(まだ直していない下書きの行)が1つでもあれば、その一言を出す。読まなかったとき(null)は、行はそのままで、一言は消す。
+    /// </summary>
+    private void ApplyCandidates(IReadOnlyList<IntakeDraftLine>? candidates)
+    {
+        var rederived = false;
+        foreach (var line in lines)
+        {
+            if (candidates?.FirstOrDefault(candidate => candidate.LineNumber == line.DraftLineNumber) is not { } candidate)
+            {
+                continue;
+            }
+
+            line.CandidateProductId = candidate.Product?.Id;
+            line.CandidateSource = candidate.ProductSource;
+            if (!line.ProductChosen)
+            {
+                line.ProductId = candidate.Product?.Id;
+                rederived = true;
+            }
+        }
+
+        candidateNotice = rederived ? CandidatesRederived : null;
+    }
+
+    /// <summary>人が商品を選び直したとき:その行に印を付ける(得意先を選び直しても、その行の商品は上書きしない)。</summary>
+    private static void OnProductChanged(LineInput line) => line.ProductChosen = true;
 
     private void AddLine() => lines.Add(new LineInput { Unit = QuantityUnit.Case });
 
@@ -435,7 +498,7 @@ else
         try
         {
             // 押し下げを扱う時点で、まだ得意先の読み込みの途中なら(得意先を選び直してすぐ押し、ボタンが押せなくなる前に送られた押し下げなど)、読み込みが終わるのを待つが、送らない。
-            // 読み込むと、納品先(選び直した得意先のもの)と単価が入れ替わる。確定は受注を作るので、使う人がまだ見ていない、その中身では確定しない。
+            // 読み込むと、納品先(選び直した得意先のもの)と単価と、まだ直していない行の商品の候補が入れ替わる。確定は受注を作るので、使う人がまだ見ていない、その中身では確定しない。
             // 待つのは、読み込んだ中身が画面に出てから知らせるため(待つ間に選び直されたら、それも待つ)
             if (CustomerLoading)
             {
@@ -448,6 +511,8 @@ else
                 return;
             }
 
+            // 明細には、その行に見せていた候補(いま選んでいる得意先で出したもの)も付けて送る。
+            // 確定は、それを、いま出した候補と比べ、違えば(候補を出したあとに、呼び名の表が変わっていたら)「ぶつかった」を返す
             var confirmation = new OrderIntakeConfirmation(
                 detail.Id,
                 detail.Version,
@@ -456,7 +521,7 @@ else
                 documentDate ?? default,
                 requestedDeliveryDate,
                 lines.Select(line => new OrderIntakeConfirmationLine(
-                    line.DraftLineNumber, line.ProductId ?? Guid.Empty, line.Quantity ?? 0, line.Unit)).ToList());
+                    line.DraftLineNumber, line.ProductId ?? Guid.Empty, line.Quantity ?? 0, line.Unit, line.CandidateProductId)).ToList());
 
             // だれが確定したかを、監査の記録に残す
             var confirmed = await Intakes.ConfirmAsync(confirmation, (await AuthenticationState).User.ToActor());
@@ -486,11 +551,13 @@ else
             ? DisplayFormat.UnitPrice(unitPrice)
             : "—";
 
-    /// <summary>出どころ:下書きの行は、候補の出どころ(候補が無かった行は、そう添える)。この画面で足した行は「手で足した」。</summary>
+    /// <summary>
+    /// 出どころ:下書きの行は、いま選んでいる得意先で出した候補の出どころ(候補が無い行は、そう添える)。この画面で足した行は「手で足した」。
+    /// </summary>
     private static string SourceText(LineInput line) =>
         line.DraftLineNumber is null
             ? AddedSource
-            : DisplayFormat.Source(line.DraftSource) + (line.HasCandidate ? "" : "(候補なし)");
+            : DisplayFormat.Source(line.CandidateSource) + (line.CandidateProductId is null ? "(候補なし)" : "");
 
     private static bool IsImage(string contentType) => contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
 
@@ -511,11 +578,20 @@ else
         /// <summary>書いてある品名(得意先の書き方)。足した行には無い。</summary>
         public string? WrittenName { get; init; }
 
-        /// <summary>下書きの、商品の候補の出どころ。</summary>
-        public IntakeProductSource DraftSource { get; init; }
+        /// <summary>
+        /// いま選んでいる得意先で出した、商品の候補(無ければ null)。はじめは、下書きの候補。得意先を選び直すと、その得意先で出し直したものに入れ替わる。
+        /// 確定のときに、そのまま送る(確定は、これを、いま出した候補と比べる)。足した行には無い。
+        /// </summary>
+        public Guid? CandidateProductId { get; set; }
 
-        /// <summary>下書きに、商品の候補があったか。</summary>
-        public bool HasCandidate { get; init; }
+        /// <summary>その候補の出どころ。</summary>
+        public IntakeProductSource CandidateSource { get; set; }
+
+        /// <summary>
+        /// 人が、この画面で、この行の商品を選び直したか。選び直した行の商品は、得意先を選び直しても、上書きしない。
+        /// 印で持つ(商品が候補と違うかでは見分けない。人が選んだ商品が、たまたま候補と同じになった行を、次の選び直しで上書きしてしまうため)。
+        /// </summary>
+        public bool ProductChosen { get; set; }
 
         public Guid? ProductId { get; set; }
 
