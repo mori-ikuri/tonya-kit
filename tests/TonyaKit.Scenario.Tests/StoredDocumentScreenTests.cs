@@ -38,11 +38,18 @@ public sealed class StoredDocumentScreenTests(ScenarioFixture fixture)
         0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
     ];
 
-    [Fact(DisplayName = "保存した書類のファイルを開く口:PDF・HTML はそのまま開き、PDF には、よそのサイトの画面の枠の中に出させない CSP(frame-ancestors 'self')が、HTML には書類の種類によらず、スクリプトも外の読み込みも動かさない CSP が付く(スクリプトは動かない)。許していない種類(文字・SVG)は application/octet-stream の添付になる。どれも nosniff・no-store。無い書類・無い版は 404、ログインしていなければログインへ")]
+    /// <summary>
+    /// JPEG の頭の印(FF D8 FF E0 と JFIF)で始まり、終わりの印(FF D9)で終わる中身(このテストのために作ったもの。絵は入っていない。
+    /// 開く口の返し方だけを見るので、ブラウザで絵として出さない)。
+    /// </summary>
+    private static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0xFF, 0xD9];
+
+    [Fact(DisplayName = "保存した書類のファイルを開く口:PDF・JPEG・HTML はそのまま開き、PDF と JPEG には、よそのサイトの画面の枠の中に出させない CSP(frame-ancestors 'self')が、HTML には書類の種類によらず、スクリプトも外の読み込みも動かさない CSP が付く(スクリプトは動かない)。許していない種類(文字・SVG)は application/octet-stream の添付になる。どれも nosniff・no-store。無い書類・無い版は 404、ログインしていなければログインへ")]
     public async Task File_endpoint_returns_files_by_content_type()
     {
         var pdf = Pdf("注文書(見本)");
         var pdfId = await StoreAsync("注文書(見本).pdf", "application/pdf", pdf);
+        var jpegId = await StoreAsync("注文書(見本).jpg", "image/jpeg", Jpeg);
         var htmlId = await StoreAsync(
             "注文書(見本).html",
             "text/html; charset=utf-8",
@@ -68,6 +75,16 @@ public sealed class StoredDocumentScreenTests(ScenarioFixture fixture)
             AssertNoSniffAndNoStore(opened);
             Assert.Equal(("inline", "注文書(見本).pdf"), Disposition(opened));
             Assert.Equal(pdf, await opened.BodyAsync());
+
+            // JPEG:PDF と同じく、そのまま開き、よそのサイトの画面の枠の中には出させない CSP が付く
+            // (PNG は、差し替えの筋書きで確かめる。ブラウザの中で開く種類の、どれにも付くことを見る)
+            opened = await GetAsync(office, jpegId, 1);
+            Assert.Equal(200, opened.Status);
+            Assert.Equal("image/jpeg", opened.Headers["content-type"]);
+            Assert.Equal(FramedContentSecurityPolicy, opened.Headers["content-security-policy"]);
+            AssertNoSniffAndNoStore(opened);
+            Assert.Equal(("inline", "注文書(見本).jpg"), Disposition(opened));
+            Assert.Equal(Jpeg, await opened.BodyAsync());
 
             // HTML:受け取った書類(注文書)でも、自社の写しと同じ CSP を付けて開く。ブラウザで開いても、スクリプトは動かない
             opened = await GetAsync(office, htmlId, 1);
